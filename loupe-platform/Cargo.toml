@@ -6,7 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 loupe-core = { path = "../loupe-core" }
-ed25519-dalek = "2.2"
+minisign-verify = "0.2"
 serde.workspace = true
 serde_json = "1.0"
 sysinfo = "0.32.1"
@@ -16,4 +16,5 @@ thiserror.workspace = true
 winapi-util = "0.1.11"
 
 [dev-dependencies]
+minisign = "0.7"
 tempfile = "3.27"

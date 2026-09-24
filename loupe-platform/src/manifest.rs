@@ -1,8 +1,13 @@
 //! Signed supported-configuration manifest.
 //!
-//! The manifest is a JSON document signed with a detached Ed25519 signature
-//! over its exact bytes. The signature is checked before any byte is parsed,
-//! and a `SupportManifest` can only be obtained through
+//! The manifest is a JSON document signed with an offline Ed25519 minisign
+//! key (implementation plan §6.3). The detached minisign signature covers the
+//! manifest's exact bytes and is checked before any byte is parsed. Trusted
+//! public keys are minisign public-key strings compiled into the application;
+//! a key is rotated by shipping a build that trusts both the old and new key.
+//! Only prehashed minisign signatures are accepted.
+//!
+//! A `SupportManifest` can only be obtained through
 //! [`verify_support_manifest`], so holding one means it was signed by a
 //! trusted key and passed schema validation.
 //!
@@ -14,7 +19,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use ed25519_dalek::{PUBLIC_KEY_LENGTH, Signature, VerifyingKey};
+use minisign_verify::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -33,7 +38,7 @@ const MAX_HALLUCINATION_RATE: f64 = 0.05;
 pub enum ManifestError {
     #[error("no trusted manifest keys were supplied")]
     NoTrustedKeys,
-    #[error("trusted manifest key {index} is not a usable Ed25519 public key")]
+    #[error("trusted manifest key {index} is not a valid minisign public key")]
     InvalidTrustedKey { index: usize },
     #[error("manifest signature is malformed")]
     MalformedSignature,
@@ -255,9 +260,13 @@ pub struct ManifestRow {
 }
 
 /// A verified, validated manifest. Only [`verify_support_manifest`] creates
-/// one.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// one; it deliberately implements neither `Deserialize` nor a public
+/// constructor, so unsigned JSON cannot become a `SupportManifest`.
+///
+/// ```compile_fail
+/// let _: loupe_platform::SupportManifest = serde_json::from_str("{}").unwrap();
+/// ```
+#[derive(Clone, Debug, PartialEq)]
 pub struct SupportManifest {
     schema_version: u32,
     matrix_version: u64,
@@ -279,13 +288,17 @@ impl SupportManifest {
     }
 }
 
-/// Verify `signature` over the exact `manifest_json` bytes with any of
-/// `trusted_keys`, then parse and validate the manifest. Several keys may be
-/// trusted during key rotation.
+/// Verify the minisign `signature` text (the contents of a `.minisig` file)
+/// over the exact `manifest_json` bytes with any of `trusted_keys`, then parse
+/// and validate the manifest.
+///
+/// Each trusted key is a minisign public key, either the bare base64 line or
+/// the full two-line public-key file. Several keys may be trusted during key
+/// rotation.
 pub fn verify_support_manifest(
     manifest_json: &[u8],
-    signature: &[u8],
-    trusted_keys: &[[u8; PUBLIC_KEY_LENGTH]],
+    signature: &str,
+    trusted_keys: &[&str],
 ) -> Result<SupportManifest, ManifestError> {
     verify_signature(manifest_json, signature, trusted_keys)?;
     parse_manifest(manifest_json)
@@ -293,8 +306,8 @@ pub fn verify_support_manifest(
 
 fn verify_signature(
     message: &[u8],
-    signature: &[u8],
-    trusted_keys: &[[u8; PUBLIC_KEY_LENGTH]],
+    signature: &str,
+    trusted_keys: &[&str],
 ) -> Result<(), ManifestError> {
     if trusted_keys.is_empty() {
         return Err(ManifestError::NoTrustedKeys);
@@ -302,16 +315,16 @@ fn verify_signature(
     let keys = trusted_keys
         .iter()
         .enumerate()
-        .map(|(index, bytes)| match VerifyingKey::from_bytes(bytes) {
-            Ok(key) if !key.is_weak() => Ok(key),
-            _ => Err(ManifestError::InvalidTrustedKey { index }),
+        .map(|(index, text)| {
+            parse_trusted_key(text).ok_or(ManifestError::InvalidTrustedKey { index })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let signature =
-        Signature::from_slice(signature).map_err(|_| ManifestError::MalformedSignature)?;
+    let signature = Signature::decode(signature).map_err(|_| ManifestError::MalformedSignature)?;
+    // Legacy (non-prehashed) signatures are refused; minisign has produced
+    // prehashed signatures by default since 0.10.
     let verified = keys
         .iter()
-        .any(|key| key.verify_strict(message, &signature).is_ok());
+        .any(|key| key.verify(message, &signature, false).is_ok());
     if verified {
         Ok(())
     } else {
@@ -319,10 +332,29 @@ fn verify_signature(
     }
 }
 
+fn parse_trusted_key(text: &str) -> Option<PublicKey> {
+    let text = text.trim();
+    let key = if text.contains('\n') {
+        PublicKey::decode(text)
+    } else {
+        PublicKey::from_base64(text)
+    };
+    key.ok()
+}
+
 fn parse_manifest(manifest_json: &[u8]) -> Result<SupportManifest, ManifestError> {
     #[derive(Deserialize)]
     struct SchemaProbe {
         schema_version: u64,
+    }
+
+    /// Wire form; converted into a `SupportManifest` only after validation.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct RawManifest {
+        schema_version: u32,
+        matrix_version: u64,
+        rows: Vec<ManifestRow>,
     }
 
     let probe: SchemaProbe =
@@ -332,8 +364,13 @@ fn parse_manifest(manifest_json: &[u8]) -> Result<SupportManifest, ManifestError
             found: probe.schema_version,
         });
     }
-    let manifest: SupportManifest =
+    let raw: RawManifest =
         serde_json::from_slice(manifest_json).map_err(ManifestError::Malformed)?;
+    let manifest = SupportManifest {
+        schema_version: raw.schema_version,
+        matrix_version: raw.matrix_version,
+        rows: raw.rows,
+    };
     manifest.validate()?;
     Ok(manifest)
 }
@@ -520,7 +557,9 @@ fn is_https_url(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use ed25519_dalek::{Signer, SigningKey};
+    use std::io::Cursor;
+
+    use minisign::KeyPair;
     use serde_json::Value;
 
     use super::*;
@@ -536,20 +575,37 @@ mod tests {
         device_id: 0x2684,
     };
 
-    fn signing_key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn keypair() -> KeyPair {
+        KeyPair::generate_unencrypted_keypair().unwrap()
     }
 
-    fn trusted(seed: u8) -> [u8; PUBLIC_KEY_LENGTH] {
-        signing_key(seed).verifying_key().to_bytes()
+    /// Minisign signature file text, as `minisign -S` writes it.
+    fn sign(key: &KeyPair, bytes: &[u8]) -> String {
+        minisign::sign(
+            Some(&key.pk),
+            &key.sk,
+            Cursor::new(bytes),
+            Some("loupe test manifest"),
+            None,
+        )
+        .unwrap()
+        .into_string()
     }
 
-    fn sign(bytes: &[u8]) -> [u8; 64] {
-        signing_key(1).sign(bytes).to_bytes()
+    /// Bare base64 public-key line, as compiled into the application.
+    fn trusted(key: &KeyPair) -> String {
+        key.pk.to_base64()
     }
 
     fn verify(bytes: &[u8]) -> Result<SupportManifest, ManifestError> {
-        verify_support_manifest(bytes, &sign(bytes), &[trusted(1)])
+        let key = keypair();
+        verify_support_manifest(bytes, &sign(&key, bytes), &[trusted(&key).as_str()])
+    }
+
+    fn replace_line(text: &str, index: usize, replacement: &str) -> String {
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines[index] = replacement;
+        lines.join("\n") + "\n"
     }
 
     fn pin(artifact_id: &str, size_bytes: u64) -> ArtifactPin {
@@ -637,11 +693,11 @@ mod tests {
     }
 
     fn manifest_bytes(rows: Vec<ManifestRow>) -> Vec<u8> {
-        let manifest = SupportManifest {
-            schema_version: SUPPORT_MANIFEST_SCHEMA_VERSION,
-            matrix_version: 1,
-            rows,
-        };
+        let manifest = serde_json::json!({
+            "schema_version": SUPPORT_MANIFEST_SCHEMA_VERSION,
+            "matrix_version": 1,
+            "rows": rows,
+        });
         serde_json::to_vec_pretty(&manifest).unwrap()
     }
 
@@ -692,14 +748,18 @@ mod tests {
 
     #[test]
     fn any_byte_change_breaks_the_signature() {
+        let key = keypair();
+        let trusted = trusted(&key);
+        let keys = [trusted.as_str()];
         let bytes = manifest_bytes(vec![candidate_row("test-cpu")]);
-        let signature = sign(&bytes);
+        let signature = sign(&key, &bytes);
+        assert!(verify_support_manifest(&bytes, &signature, &keys).is_ok());
 
         let mut tampered = bytes.clone();
         let position = tampered.iter().position(|&byte| byte == b'4').unwrap();
         tampered[position] = b'8';
         assert!(matches!(
-            verify_support_manifest(&tampered, &signature, &[trusted(1)]),
+            verify_support_manifest(&tampered, &signature, &keys),
             Err(ManifestError::SignatureMismatch)
         ));
 
@@ -708,52 +768,151 @@ mod tests {
         let reformatted = serde_json::to_vec(&value).unwrap();
         assert_ne!(reformatted, bytes);
         assert!(matches!(
-            verify_support_manifest(&reformatted, &signature, &[trusted(1)]),
+            verify_support_manifest(&reformatted, &signature, &keys),
             Err(ManifestError::SignatureMismatch)
         ));
 
-        let mut flipped = signature;
-        flipped[0] ^= 1;
+        // A valid signature over other bytes does not transfer.
+        let other = sign(&key, &manifest_bytes(Vec::new()));
         assert!(matches!(
-            verify_support_manifest(&bytes, &flipped, &[trusted(1)]),
+            verify_support_manifest(&bytes, &other, &keys),
             Err(ManifestError::SignatureMismatch)
         ));
     }
 
     #[test]
-    fn untrusted_signer_is_rejected_and_rotation_keys_are_accepted() {
+    fn tampered_signature_text_is_rejected() {
+        let key = keypair();
+        let trusted = trusted(&key);
+        let keys = [trusted.as_str()];
         let bytes = manifest_bytes(vec![candidate_row("test-cpu")]);
-        let signature = sign(&bytes);
+        let signature = sign(&key, &bytes);
+        let lines: Vec<&str> = signature.lines().collect();
+        assert_eq!(lines.len(), 4, "{signature}");
+
+        // The trusted comment is covered by the global signature.
+        let comment = replace_line(&signature, 2, "trusted comment: loupe forged manifest");
         assert!(matches!(
-            verify_support_manifest(&bytes, &signature, &[trusted(2)]),
+            verify_support_manifest(&bytes, &comment, &keys),
             Err(ManifestError::SignatureMismatch)
         ));
-        let rotated = verify_support_manifest(&bytes, &signature, &[trusted(2), trusted(1)]);
-        assert!(rotated.is_ok());
+
+        // Change one base64 character inside the Ed25519 signature bytes.
+        let mut signature_line = lines[1].to_owned();
+        let position = signature_line.len() - 20;
+        let replacement = if &signature_line[position..=position] == "A" {
+            "B"
+        } else {
+            "A"
+        };
+        signature_line.replace_range(position..=position, replacement);
+        let flipped = replace_line(&signature, 1, &signature_line);
+        assert!(matches!(
+            verify_support_manifest(&bytes, &flipped, &keys),
+            Err(ManifestError::SignatureMismatch)
+        ));
+
+        // The untrusted comment is not covered and may change freely.
+        let untrusted = replace_line(&signature, 0, "untrusted comment: relabelled");
+        assert!(verify_support_manifest(&bytes, &untrusted, &keys).is_ok());
     }
 
     #[test]
-    fn malformed_signatures_and_keys_are_rejected() {
+    fn wrong_key_is_rejected_and_rotation_keys_are_accepted() {
+        let old = keypair();
+        let new = keypair();
+        let (old_key, new_key) = (trusted(&old), trusted(&new));
         let bytes = manifest_bytes(vec![candidate_row("test-cpu")]);
-        let signature = sign(&bytes);
-        let malformed: [&[u8]; 3] = [&signature[..63], &[], &[0; 65]];
-        for malformed in malformed {
-            assert!(matches!(
-                verify_support_manifest(&bytes, malformed, &[trusted(1)]),
-                Err(ManifestError::MalformedSignature)
-            ));
+        let old_signature = sign(&old, &bytes);
+        let new_signature = sign(&new, &bytes);
+
+        assert!(matches!(
+            verify_support_manifest(&bytes, &old_signature, &[new_key.as_str()]),
+            Err(ManifestError::SignatureMismatch)
+        ));
+        assert!(matches!(
+            verify_support_manifest(&bytes, &new_signature, &[old_key.as_str()]),
+            Err(ManifestError::SignatureMismatch)
+        ));
+
+        // A rotation build trusts both keys, in either order.
+        for keys in [
+            [old_key.as_str(), new_key.as_str()],
+            [new_key.as_str(), old_key.as_str()],
+        ] {
+            assert!(verify_support_manifest(&bytes, &old_signature, &keys).is_ok());
+            assert!(verify_support_manifest(&bytes, &new_signature, &keys).is_ok());
         }
+    }
+
+    #[test]
+    fn full_public_key_file_text_is_accepted() {
+        let key = keypair();
+        let bytes = manifest_bytes(vec![candidate_row("test-cpu")]);
+        let key_file = format!(
+            "untrusted comment: minisign public key\n{}\n",
+            trusted(&key)
+        );
+        let verified = verify_support_manifest(&bytes, &sign(&key, &bytes), &[key_file.as_str()]);
+        assert!(verified.is_ok());
+    }
+
+    #[test]
+    fn malformed_signatures_are_rejected() {
+        let key = keypair();
+        let trusted = trusted(&key);
+        let keys = [trusted.as_str()];
+        let bytes = manifest_bytes(vec![candidate_row("test-cpu")]);
+        let signature = sign(&key, &bytes);
+        let truncated = signature.lines().take(2).collect::<Vec<_>>().join("\n");
+        for malformed in [
+            String::new(),
+            "untrusted comment: nothing else\n".to_owned(),
+            truncated,
+            replace_line(&signature, 1, "not base64!"),
+            // Valid base64 of the two bytes "Ed": far too short.
+            replace_line(&signature, 1, "RWQ="),
+            replace_line(&signature, 3, "not base64!"),
+        ] {
+            assert!(
+                matches!(
+                    verify_support_manifest(&bytes, &malformed, &keys),
+                    Err(ManifestError::MalformedSignature)
+                ),
+                "{malformed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn missing_or_malformed_trusted_keys_are_rejected() {
+        let key = keypair();
+        let trusted = trusted(&key);
+        let bytes = manifest_bytes(vec![candidate_row("test-cpu")]);
+        let signature = sign(&key, &bytes);
         assert!(matches!(
             verify_support_manifest(&bytes, &signature, &[]),
             Err(ManifestError::NoTrustedKeys)
         ));
-        // The identity point is a weak key.
-        let mut identity = [0; PUBLIC_KEY_LENGTH];
-        identity[0] = 1;
-        assert!(matches!(
-            verify_support_manifest(&bytes, &signature, &[trusted(1), identity]),
-            Err(ManifestError::InvalidTrustedKey { index: 1 })
-        ));
+
+        let signature_line = signature.lines().nth(1).unwrap().to_owned();
+        let truncated_key = trusted[..trusted.len() - 4].to_owned();
+        for malformed in [
+            String::new(),
+            "not a key".to_owned(),
+            truncated_key,
+            // A signature line is not a public key.
+            signature_line,
+        ] {
+            let keys = [trusted.as_str(), malformed.as_str()];
+            assert!(
+                matches!(
+                    verify_support_manifest(&bytes, &signature, &keys),
+                    Err(ManifestError::InvalidTrustedKey { index: 1 })
+                ),
+                "{malformed:?}"
+            );
+        }
     }
 
     #[test]
