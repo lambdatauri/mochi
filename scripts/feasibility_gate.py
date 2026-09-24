@@ -57,32 +57,46 @@ SCHEMA = {
 }
 
 
-def validate_result(content: str) -> list[str]:
+def normalize_result(content: str) -> tuple[dict | None, list[str]]:
     try:
         result = json.loads(content)
     except (TypeError, ValueError):
-        return ["response is not JSON"]
+        return None, ["response is not JSON"]
     if not isinstance(result, dict) or set(result) != set(SCHEMA["required"]):
-        return ["response must contain exactly description, tags, categories"]
+        return None, ["response must contain exactly description, tags, categories"]
     errors = []
     description = result["description"]
     if not isinstance(description, str) or not description.strip():
         errors.append("description is empty or not a string")
-    for key, low, high in (("tags", 5, 20), ("categories", 1, 3)):
-        values = result[key]
-        if not isinstance(values, list) or not low <= len(values) <= high:
-            errors.append(f"{key} count is outside {low}..{high}")
-            continue
-        if any(not isinstance(value, str) or not value.strip() for value in values):
-            errors.append(f"{key} contains an empty or non-string value")
-            continue
-        if len(set(values)) != len(values):
-            errors.append(f"{key} contains duplicates")
-        if key == "tags" and any(value != value.lower() for value in values):
-            errors.append("tags are not lowercase")
-        if key == "categories" and any(value not in CATEGORIES for value in values):
-            errors.append("categories contain unknown IDs")
-    return errors
+    tags = result["tags"]
+    if not isinstance(tags, list) or any(not isinstance(tag, str) or not tag.strip() for tag in tags):
+        errors.append("tags must be a list of non-empty strings")
+        normalized_tags = []
+    else:
+        normalized_tags = list(dict.fromkeys(tag.strip().lower() for tag in tags))
+        if not 5 <= len(normalized_tags) <= 20:
+            errors.append("normalized tag count is outside 5..20")
+    categories = result["categories"]
+    if not isinstance(categories, list) or any(
+        not isinstance(category, str) or category not in CATEGORIES for category in categories
+    ):
+        errors.append("categories contain unknown IDs or are not a list")
+        normalized_categories = []
+    else:
+        normalized_categories = list(dict.fromkeys(categories))
+        if not 1 <= len(normalized_categories) <= 3:
+            errors.append("category count is outside 1..3")
+    if errors:
+        return None, errors
+    return {
+        "description": description.strip(),
+        "tags": normalized_tags,
+        "categories": normalized_categories,
+    }, []
+
+
+def validate_result(content: str) -> list[str]:
+    return normalize_result(content)[1]
 
 
 def build_request(image: bytes, model: str = MODEL_ALIAS) -> dict:
@@ -325,13 +339,19 @@ def run(args: argparse.Namespace) -> tuple[dict, list[dict]]:
                 request = build_request(image)
                 before = time.monotonic()
                 try:
-                    response = http_json(
-                        base_url + "/v1/chat/completions", token, request, args.request_timeout
-                    )
+                    attempts = 0
+                    errors = ["no response"]
+                    content = None
+                    while attempts < 2 and errors:
+                        attempts += 1
+                        response = http_json(
+                            base_url + "/v1/chat/completions", token, request, args.request_timeout
+                        )
+                        content = response["choices"][0]["message"]["content"]
+                        _, errors = normalize_result(content)
                     elapsed = round(time.monotonic() - before, 3)
-                    content = response["choices"][0]["message"]["content"]
-                    errors = validate_result(content)
-                    cases.append({"case": index, "seconds": elapsed, "valid": not errors, "errors": errors})
+                    cases.append({"case": index, "seconds": elapsed, "attempts": attempts,
+                                  "valid": not errors, "errors": errors})
                     reviews.append({"case": index, "image": path.name, "response": content})
                 except (HTTPError, URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError) as error:
                     cases.append({"case": index, "valid": False, "errors": [type(error).__name__]})

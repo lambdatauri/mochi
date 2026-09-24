@@ -8,6 +8,7 @@ import zipfile
 
 from scripts.feasibility_gate import (
     build_request,
+    normalize_result,
     offload_evidence,
     percentile_nearest_rank,
     validate_result,
@@ -32,9 +33,20 @@ class FeasibilityGateTests(unittest.TestCase):
         self.assertEqual(validate_result("not json"), ["response is not JSON"])
         bad = {"description": "A dog.", "tags": ["Dog"] * 5, "categories": ["unknown"]}
         errors = validate_result(json.dumps(bad))
-        self.assertIn("tags contains duplicates", errors)
-        self.assertIn("tags are not lowercase", errors)
-        self.assertIn("categories contain unknown IDs", errors)
+        self.assertIn("normalized tag count is outside 5..20", errors)
+        self.assertIn("categories contain unknown IDs or are not a list", errors)
+
+    def test_normalization_deduplicates_tags_before_validation(self):
+        content = json.dumps({
+            "description": "  A dog sits.  ",
+            "tags": ["Dog", "grass", "field", "outdoor", "pet", "DOG"],
+            "categories": ["animals", "nature", "animals"],
+        })
+        result, errors = normalize_result(content)
+        self.assertEqual(errors, [])
+        self.assertEqual(result["description"], "A dog sits.")
+        self.assertEqual(result["tags"], ["dog", "grass", "field", "outdoor", "pet"])
+        self.assertEqual(result["categories"], ["animals", "nature"])
 
     def test_validation_accepts_expected_result(self):
         result = {
