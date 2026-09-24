@@ -1,4 +1,5 @@
-//! Platform capability detection and supported-configuration matching.
+//! Platform adapters: application directories, lossless path keys, physical
+//! file identity, capability detection, and supported-configuration matching.
 //!
 //! Detection reports what the host exposes; anything it cannot read stays
 //! unknown. Matching a support row only decides whether a device is eligible
@@ -9,8 +10,10 @@
 
 mod capabilities;
 mod cpu;
+mod file_identity;
 mod manifest;
 mod nvidia;
+mod paths;
 mod support;
 mod version;
 
@@ -19,6 +22,7 @@ pub use capabilities::{
     detect,
 };
 pub use cpu::{CpuFeature, CpuFeatures, FeatureState};
+pub use file_identity::{NativeFileIdentityProvider, filesystem_is_trusted};
 pub use manifest::{
     ArtifactPin, ArtifactRole, Backend, EvidenceKind, EvidenceRecord, EvidenceStatus,
     InvalidSha256Digest, ManifestError, ManifestRow, Measurements, Quality, ReleaseEvidence,
@@ -28,6 +32,10 @@ pub use manifest::{
 pub use nvidia::{
     NVIDIA_PCI_VENDOR_ID, NvidiaGpu, NvidiaSmiError, NvidiaSmiOptions, QueryShape,
     parse_nvidia_smi_csv, query_nvidia_smi,
+};
+pub use paths::{
+    CaseSensitivity, NativePlatformPaths, PathKeyError, PlatformPathsError, is_within,
+    path_from_key, path_key, roots_overlap,
 };
 pub use support::{
     GpuRequirement, GpuVendor, Incompatibility, MatchOutcome, Requirement, RowMatch, SupportRow,

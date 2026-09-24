@@ -5,6 +5,12 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+mod identity;
+mod paths;
+
+pub use identity::{FileIdentity, FileIdentityProvider, FileLocatorFingerprint};
+pub use paths::{CacheRelativePath, InvalidCacheRelativePath, PathKey, PlatformPaths};
+
 /// The hash algorithm is part of a durable image identity.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
