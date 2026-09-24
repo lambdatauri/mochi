@@ -50,4 +50,5 @@ Desktop.ini
 /coverage/
 /test-results/
 /playwright-report/
-
+__pycache__/
+*.pyc
