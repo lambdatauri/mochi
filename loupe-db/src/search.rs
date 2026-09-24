@@ -1,0 +1,165 @@
+use rusqlite::{OptionalExtension, params};
+use uuid::Uuid;
+
+use crate::{Database, DbError};
+
+pub struct SearchDocument<'a> {
+    pub description: &'a str,
+    pub tags: &'a str,
+    pub categories: &'a str,
+    pub filename: &'a str,
+    pub folder: &'a str,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct SearchHit {
+    pub document_id: i64,
+    pub asset_id: Uuid,
+}
+
+impl Database {
+    pub fn upsert_search_document(
+        &mut self,
+        asset_id: Uuid,
+        document: &SearchDocument<'_>,
+    ) -> Result<(), DbError> {
+        self.connection.execute(
+            "INSERT INTO search_documents(asset_id, description, tags, categories, filename, folder) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+             ON CONFLICT(asset_id) DO UPDATE SET \
+             description = excluded.description, tags = excluded.tags, \
+             categories = excluded.categories, filename = excluded.filename, \
+             folder = excluded.folder",
+            params![
+                asset_id.to_string(),
+                document.description,
+                document.tags,
+                document.categories,
+                document.filename,
+                document.folder
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_search_document(&mut self, asset_id: Uuid) -> Result<bool, DbError> {
+        Ok(self.connection.execute(
+            "DELETE FROM search_documents WHERE asset_id = ?1",
+            [asset_id.to_string()],
+        )? == 1)
+    }
+
+    /// Stable keyset order by document ID. Search ranking may be added separately.
+    pub fn search_assets(
+        &self,
+        query: &str,
+        after_document_id: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<SearchHit>, DbError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare(
+            "SELECT d.id, d.asset_id FROM search_fts f \
+             JOIN search_documents d ON d.id = f.rowid \
+             WHERE search_fts MATCH ?1 AND d.id > ?2 \
+             AND EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = d.asset_id) \
+             ORDER BY d.id LIMIT ?3",
+        )?;
+        let rows = statement.query_map(
+            params![query, after_document_id.unwrap_or(0), i64::from(limit)],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )?;
+        rows.map(|row| {
+            let (document_id, id) = row?;
+            Ok(SearchHit {
+                document_id,
+                asset_id: Uuid::parse_str(&id)?,
+            })
+        })
+        .collect()
+    }
+
+    pub fn search_document_id(&self, asset_id: Uuid) -> Result<Option<i64>, DbError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT id FROM search_documents WHERE asset_id = ?1",
+                [asset_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use loupe_core::ContentHash;
+
+    use super::{Database, SearchDocument};
+
+    fn document<'a>(description: &'a str, tags: &'a str) -> SearchDocument<'a> {
+        SearchDocument {
+            description,
+            tags,
+            categories: "nature",
+            filename: "photo.raw",
+            folder: "library",
+        }
+    }
+
+    #[test]
+    fn fts_tracks_insert_update_delete_and_keyset_pages() {
+        let mut db =
+            Database::from_connection(rusqlite::Connection::open_in_memory().unwrap()).unwrap();
+        let source = db.add_source(b"/photos", "/photos").unwrap();
+        let first = db
+            .register_hashed_location(
+                source,
+                b"a.raw",
+                "a.raw",
+                ContentHash::blake3([1; 32], 10),
+                "2026-01-01T00:00:00Z",
+            )
+            .unwrap();
+        let second = db
+            .register_hashed_location(
+                source,
+                b"b.raw",
+                "b.raw",
+                ContentHash::blake3([2; 32], 10),
+                "2026-01-01T00:00:00Z",
+            )
+            .unwrap();
+        db.upsert_search_document(first, &document("oak forest", "trees"))
+            .unwrap();
+        db.upsert_search_document(second, &document("pine forest", "trees"))
+            .unwrap();
+        let page = db.search_assets("forest", None, 1).unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(
+            db.search_assets("forest", Some(page[0].document_id), 1)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        db.upsert_search_document(first, &document("desert dunes", "sand"))
+            .unwrap();
+        assert_eq!(db.search_assets("oak", None, 10).unwrap().len(), 0);
+        assert_eq!(db.search_assets("desert", None, 10).unwrap().len(), 1);
+        assert!(db.delete_search_document(second).unwrap());
+        assert_eq!(db.search_assets("pine", None, 10).unwrap().len(), 0);
+
+        db.register_hashed_location(
+            source,
+            b"a.raw",
+            "a.raw",
+            ContentHash::blake3([3; 32], 10),
+            "2026-01-02T00:00:00Z",
+        )
+        .unwrap();
+        assert!(db.search_document_id(first).unwrap().is_some());
+        assert_eq!(db.search_assets("desert", None, 10).unwrap().len(), 0);
+    }
+}
