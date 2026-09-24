@@ -1,4 +1,4 @@
-//! Full-file hashing for the indexing pipeline.
+//! Full-file BLAKE3 hashing that refuses results from a file changing mid-read.
 
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
