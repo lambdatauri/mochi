@@ -56,18 +56,31 @@ impl Database {
         after_document_id: Option<i64>,
         limit: u32,
     ) -> Result<Vec<SearchHit>, DbError> {
-        if limit == 0 {
+        if limit == 0 || query.trim().is_empty() {
             return Ok(Vec::new());
         }
+        // User text is a literal search, not FTS5 query syntax. Quote each
+        // whitespace-delimited term so punctuation and column names cannot
+        // change the query or produce a syntax error.
+        let literal_query = query
+            .split_whitespace()
+            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" ");
         let mut statement = self.connection.prepare(
             "SELECT d.id, d.asset_id FROM search_fts f \
              JOIN search_documents d ON d.id = f.rowid \
              WHERE search_fts MATCH ?1 AND d.id > ?2 \
-             AND EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = d.asset_id) \
+             AND EXISTS (SELECT 1 FROM file_locations l \
+              WHERE l.asset_id = d.asset_id AND l.availability != 'missing') \
              ORDER BY d.id LIMIT ?3",
         )?;
         let rows = statement.query_map(
-            params![query, after_document_id.unwrap_or(0), i64::from(limit)],
+            params![
+                literal_query,
+                after_document_id.unwrap_or(0),
+                i64::from(limit)
+            ],
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
         )?;
         rows.map(|row| {
@@ -137,5 +150,41 @@ mod tests {
         register(&mut db, source, "a.raw", 3, 0);
         assert!(db.search_document_id(first).unwrap().is_some());
         assert_eq!(db.search_assets("desert", None, 10).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn search_hides_assets_whose_only_locations_are_missing() {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let asset = register(&mut db, source, "a.raw", 1, 0);
+        db.upsert_search_document(asset, &document("oak forest", "trees"))
+            .unwrap();
+        assert_eq!(db.search_assets("oak", None, 10).unwrap().len(), 1);
+
+        db.connection
+            .execute(
+                "UPDATE file_locations SET availability = 'missing' WHERE asset_id = ?1",
+                [asset.to_string()],
+            )
+            .unwrap();
+        assert!(db.search_assets("oak", None, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_treats_user_text_as_literals_not_fts_syntax() {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let asset = register(&mut db, source, "a.raw", 1, 0);
+        db.upsert_search_document(asset, &document("forest", "night sky"))
+            .unwrap();
+
+        assert!(db.search_assets("\"", None, 10).unwrap().is_empty());
+        assert!(
+            db.search_assets("folder:forest", None, 10)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(db.search_assets("night sky", None, 10).unwrap().len(), 1);
+        assert!(db.search_assets("   ", None, 10).unwrap().is_empty());
     }
 }

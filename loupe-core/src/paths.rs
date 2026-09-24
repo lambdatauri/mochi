@@ -29,6 +29,40 @@ impl PathKey {
     }
 }
 
+/// Keys cross process boundaries as lowercase hex, because native paths need
+/// not be valid Unicode.
+impl serde::Serialize for PathKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use std::fmt::Write;
+        let mut hex = String::with_capacity(self.0.len() * 2);
+        for byte in &self.0 {
+            write!(hex, "{byte:02x}").expect("writing to String cannot fail");
+        }
+        serializer.serialize_str(&hex)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for PathKey {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let hex = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+        let invalid = || serde::de::Error::custom("path key must be non-empty lowercase hex");
+        if hex.is_empty() || hex.len() % 2 != 0 {
+            return Err(invalid());
+        }
+        let digit = |byte: u8| match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            _ => None,
+        };
+        hex.as_bytes()
+            .chunks_exact(2)
+            .map(|pair| Some(digit(pair[0])? << 4 | digit(pair[1])?))
+            .collect::<Option<Vec<u8>>>()
+            .map(Self)
+            .ok_or_else(invalid)
+    }
+}
+
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum InvalidCacheRelativePath {
     #[error("cache path is empty")]
@@ -128,7 +162,21 @@ pub trait PlatformPaths {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{CacheRelativePath, InvalidCacheRelativePath, PlatformPaths};
+    use super::{CacheRelativePath, InvalidCacheRelativePath, PathKey, PlatformPaths};
+
+    #[test]
+    fn path_keys_round_trip_through_json_as_hex() {
+        let key = PathKey::from_bytes(vec![0x00, 0x2f, 0xff, 0x80]);
+        let json = serde_json::to_string(&key).unwrap();
+        assert_eq!(json, "\"002fff80\"");
+        assert_eq!(serde_json::from_str::<PathKey>(&json).unwrap(), key);
+        for invalid in ["\"\"", "\"abc\"", "\"ABCD\"", "\"zz\"", "12"] {
+            assert!(
+                serde_json::from_str::<PathKey>(invalid).is_err(),
+                "{invalid}"
+            );
+        }
+    }
 
     struct FixedPaths(PathBuf);
 

@@ -48,6 +48,12 @@ pub trait EntryClassifier {
     fn classify(&self, metadata: &Metadata) -> EntryClass;
 }
 
+/// Directory-aware filename comparison supplied by the platform adapter.
+/// Case behavior may differ between volumes or even directories.
+pub trait FileNameMatcher {
+    fn equivalent(&self, directory: &Path, left: &OsStr, right: &OsStr) -> bool;
+}
+
 /// Lossless conversion between native paths and persisted [`PathKey`]s.
 pub trait PathCodec {
     type Error: std::error::Error + Send + Sync + 'static;

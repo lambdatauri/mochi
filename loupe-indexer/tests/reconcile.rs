@@ -77,8 +77,12 @@ impl Library {
     fn run_hash_jobs(&mut self) -> Vec<HashOutcome> {
         let identity = self.identity();
         let mut outcomes = Vec::new();
-        while let Some(claim) = self.database.claim_job(0, 60).unwrap() {
-            assert_eq!(claim.kind, JobKind::FullFileHashing);
+        // Registration also queues preview jobs; only hashing is run here.
+        while let Some(claim) = self
+            .database
+            .claim_job_of_kind(JobKind::FullFileHashing, 0, 60)
+            .unwrap()
+        {
             let request = hash_request_from_payload(&claim.payload_json).unwrap();
             let relative = NativePathCodec.decode(&request.relative_path).unwrap();
             let outcome = hash_location(

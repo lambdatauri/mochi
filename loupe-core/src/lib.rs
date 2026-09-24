@@ -8,14 +8,15 @@ use serde::{Deserialize, Serialize};
 mod identity;
 mod jobs;
 mod paths;
+pub mod preview;
 mod scan;
 
 pub use identity::{FileIdentity, FileIdentityProvider, FileLocatorFingerprint};
 pub use jobs::{JobClaim, JobRepository, JobState};
 pub use paths::{CacheRelativePath, InvalidCacheRelativePath, PathKey, PlatformPaths};
 pub use scan::{
-    EntryClass, EntryClassifier, HashRequest, HashedLocation, LocationRepository, PathCodec,
-    RAW_EXTENSIONS, ScanSummary, is_raw_candidate,
+    EntryClass, EntryClassifier, FileNameMatcher, HashRequest, HashedLocation, LocationRepository,
+    PathCodec, RAW_EXTENSIONS, ScanSummary, is_raw_candidate,
 };
 
 /// The hash algorithm is part of a durable image identity.

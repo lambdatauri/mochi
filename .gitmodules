@@ -1,0 +1,4 @@
+[submodule "loupe-preview-worker/libraw"]
+	path = loupe-preview-worker/libraw
+	url = https://github.com/LibRaw/LibRaw.git
+	shallow = true

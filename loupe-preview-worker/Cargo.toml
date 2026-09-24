@@ -1,0 +1,22 @@
+[package]
+name = "loupe-preview-worker"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[dependencies]
+# Deflate-compressed DNG (for example Lightroom panoramas and HDR merges).
+libz-sys = { version = "1.1", default-features = false, features = ["static"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+loupe-core = { path = "../loupe-core" }
+loupe-platform = { path = "../loupe-platform" }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror.workspace = true
+
+[build-dependencies]
+cc = "1.2"
+
+[dev-dependencies]
+tempfile = "3.27"

@@ -4,7 +4,9 @@ use uuid::Uuid;
 
 use crate::{Database, DbError};
 
-const MAX_ATTEMPTS: i64 = 4; // Initial claim plus three retries.
+/// Claims a job may consume: the initial claim plus three retries.
+pub const MAX_JOB_ATTEMPTS: u32 = 4;
+const MAX_ATTEMPTS: i64 = MAX_JOB_ATTEMPTS as i64;
 
 /// Stored failure reasons are truncated to this many characters.
 const MAX_ERROR_CHARS: usize = 1000;
@@ -236,6 +238,26 @@ impl Database {
              WHERE state = 'running' AND lease_expires_at <= ?1",
             params![now, MAX_ATTEMPTS],
         )?)
+    }
+
+    /// Jobs that are queued or running, of any kind (the dashboard's queue depth).
+    pub fn count_unfinished_jobs(&self) -> Result<u64, DbError> {
+        let count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM jobs WHERE state IN ('queued', 'running')",
+            [],
+            |row| row.get(0),
+        )?;
+        u64::try_from(count).map_err(|_| DbError::InvalidStoredValue("jobs"))
+    }
+
+    /// Jobs of `kind` ever persisted, in any state.
+    pub fn count_jobs(&self, kind: JobKind) -> Result<u64, DbError> {
+        let count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM jobs WHERE kind = ?1",
+            [kind.as_str()],
+            |row| row.get(0),
+        )?;
+        u64::try_from(count).map_err(|_| DbError::InvalidStoredValue("jobs"))
     }
 
     pub fn job_state(&self, id: Uuid) -> Result<Option<JobState>, DbError> {

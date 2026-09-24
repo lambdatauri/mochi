@@ -1,0 +1,230 @@
+//! Source add, reconciliation, and hashing through the real job runner.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use loupe_app::{AddSourceError, IndexingConcurrency, SourceService, indexing_runner};
+use loupe_core::{JobKind, JobState};
+use loupe_db::{Database, DatabaseWriter, LibraryCounts, WriterThread};
+use loupe_jobs::{RunnerConfig, ShutdownTrigger, SystemClock, shutdown_channel};
+use loupe_platform::NativeFileIdentityProvider;
+use tokio::task::JoinHandle;
+
+struct App {
+    directory: tempfile::TempDir,
+    writer: DatabaseWriter,
+    sources: SourceService,
+    shutdown: ShutdownTrigger,
+    runner: JoinHandle<()>,
+    thread: WriterThread,
+}
+
+impl App {
+    fn start() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir(directory.path().join("photos")).unwrap();
+        Self::open(directory)
+    }
+
+    /// Start the application over an existing data directory.
+    fn open(directory: tempfile::TempDir) -> Self {
+        let database = Database::open(&directory.path().join("library.sqlite")).unwrap();
+        let (writer, thread) = DatabaseWriter::spawn(database).unwrap();
+        let config = RunnerConfig {
+            lease_seconds: 60,
+            heartbeat: Duration::from_millis(50),
+            idle_poll: Duration::from_millis(20),
+            recovery_interval: Duration::from_secs(1),
+        };
+        let (runner, sources) = indexing_runner(
+            writer.clone(),
+            config,
+            Arc::new(SystemClock),
+            IndexingConcurrency::default(),
+        )
+        .unwrap();
+        let (shutdown, signal) = shutdown_channel();
+        let runner = tokio::spawn(runner.run(signal));
+        Self {
+            directory,
+            writer,
+            sources,
+            shutdown,
+            runner,
+            thread,
+        }
+    }
+
+    fn root(&self) -> PathBuf {
+        self.directory.path().join("photos")
+    }
+
+    fn write(&self, relative: &str, bytes: &[u8]) {
+        let path = self.root().join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    async fn wait_until_done(&self, job: uuid::Uuid) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let state = self
+                .writer
+                .call(move |db| db.job_state(job))
+                .await
+                .unwrap()
+                .unwrap();
+            if state == Some(JobState::Completed) {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "job stuck at {state:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn counts(&self) -> LibraryCounts {
+        self.writer.call(|db| db.counts()).await.unwrap().unwrap()
+    }
+
+    /// Wait until the library reaches `expected`, as the UI would by polling.
+    async fn wait_for(&self, expected: LibraryCounts) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let counts = self.counts().await;
+            if counts == expected {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "library stuck at {counts:?}, expected {expected:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn hash_jobs(&self) -> u64 {
+        self.writer
+            .call(|db| db.count_jobs(JobKind::FullFileHashing))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    /// Stop the runner and the writer, returning the data directory.
+    async fn stop(self) -> tempfile::TempDir {
+        self.shutdown.shutdown();
+        self.runner.await.unwrap();
+        drop((self.sources, self.writer));
+        tokio::task::spawn_blocking(move || self.thread.join())
+            .await
+            .unwrap();
+        self.directory
+    }
+}
+
+fn counts(unique: u64, copies: u64, offline: u64) -> LibraryCounts {
+    LibraryCounts {
+        unique_images: unique,
+        file_copies: copies,
+        duplicate_copies: copies - unique,
+        offline_images: offline,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn added_source_is_scanned_hashed_and_deduplicated() {
+    let app = App::start();
+    app.write("2026/a.CR3", b"same raw bytes");
+    app.write("copies/a-copy.cr3", b"same raw bytes");
+    app.write("b.nef", b"different raw bytes");
+    app.write("notes.txt", b"not a raw file");
+
+    let added = app.sources.add_source(&app.root()).await.unwrap();
+    assert!(added.created);
+    app.wait_for(counts(2, 3, 0)).await;
+
+    // Adding the same folder again, spelled differently, only rescans it.
+    let again = app
+        .sources
+        .add_source(&app.root().join("2026").join(".."))
+        .await
+        .unwrap();
+    assert_eq!(again.id, added.id);
+    assert!(!again.created);
+
+    // A rename keeps the logical image; the old path is reconciled away.
+    fs::rename(app.root().join("b.nef"), app.root().join("b-renamed.nef")).unwrap();
+    let rescan = app.sources.rescan(added.id).await.unwrap();
+    app.wait_until_done(rescan).await;
+    // A rename must not create a second image or leave the old path retained.
+    app.wait_for(counts(2, 3, 0)).await;
+
+    app.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn overlapping_and_invalid_roots_are_rejected() {
+    let app = App::start();
+    app.write("nested/a.cr3", b"a");
+    let added = app.sources.add_source(&app.root()).await.unwrap();
+
+    for overlapping in [
+        app.root().join("nested"),
+        app.directory.path().to_path_buf(),
+    ] {
+        match app.sources.add_source(&overlapping).await {
+            Err(AddSourceError::Overlaps { existing }) => assert_eq!(existing, added.id),
+            other => panic!("expected an overlap, got {other:?}"),
+        }
+    }
+    assert!(matches!(
+        app.sources
+            .add_source(&app.root().join("nested/a.cr3"))
+            .await,
+        Err(AddSourceError::NotADirectory)
+    ));
+    assert!(matches!(
+        app.sources
+            .add_source(Path::new("/definitely/not/here"))
+            .await,
+        Err(AddSourceError::Unavailable(_))
+    ));
+    let sources = app
+        .writer
+        .call(|db| db.list_sources())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sources.len(), 1);
+    app.wait_for(counts(1, 1, 0)).await;
+
+    app.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn completed_hashes_survive_restart_without_rehashing() {
+    let app = App::start();
+    app.write("a.arw", b"first");
+    app.write("b.arw", b"second");
+    let added = app.sources.add_source(&app.root()).await.unwrap();
+    app.wait_for(counts(2, 2, 0)).await;
+    let hashed = app.hash_jobs().await;
+    assert_eq!(hashed, 2);
+    let trusted = NativeFileIdentityProvider::for_source_root(&app.root())
+        .is_ok_and(|identity| identity.is_trusted());
+
+    let app = App::open(app.stop().await);
+    let rescan = app.sources.rescan(added.id).await.unwrap();
+    app.wait_until_done(rescan).await;
+    app.wait_for(counts(2, 2, 0)).await;
+    if trusted {
+        // Verified fingerprints are reused; nothing is read again.
+        assert_eq!(app.hash_jobs().await, hashed);
+    }
+    app.stop().await;
+}

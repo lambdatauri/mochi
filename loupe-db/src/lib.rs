@@ -12,16 +12,29 @@ const JOBS_MIGRATION: &str = include_str!("../migrations/0002_jobs.sql");
 const SEARCH_MIGRATION: &str = include_str!("../migrations/0003_search.sql");
 const RECONCILIATION_MIGRATION: &str = include_str!("../migrations/0004_reconciliation.sql");
 const JOB_ERRORS_MIGRATION: &str = include_str!("../migrations/0005_job_errors.sql");
-const SCHEMA_VERSION: i64 = 5;
+const BROWSE_INDEX_MIGRATION: &str = include_str!("../migrations/0006_browse_index.sql");
+const PREVIEWS_MIGRATION: &str = include_str!("../migrations/0007_previews.sql");
+const SCHEMA_VERSION: i64 = 7;
 
 mod jobs;
+pub use jobs::MAX_JOB_ATTEMPTS;
 mod probes;
 pub use probes::{CapabilityProbe, ProbeKey, ProbeOutcome};
 mod reconcile;
 pub use reconcile::hash_request_from_payload;
+mod browse;
+pub use browse::{AssetAvailability, AssetCursor, AssetPage, LibraryAsset, MAX_BROWSE_PAGE};
+mod read_pool;
+pub use read_pool::{MAX_READ_CONNECTIONS, PooledReader, ReadPool, ReadPoolOptions};
+mod previews;
+pub use previews::{
+    PreviewCandidate, PreviewRecord, StoredPreviewImage, preview_asset_from_payload,
+};
 mod search;
+mod sources;
 mod writer;
 pub use search::{SearchDocument, SearchHit};
+pub use sources::{SourceAddition, SourceRecord, scan_source_from_payload};
 pub use writer::{DatabaseWriter, WriterError, WriterThread};
 
 #[derive(Debug, Error)]
@@ -52,6 +65,14 @@ pub enum DbError {
     InvalidHashRequest,
     #[error("scan generation {scan} was superseded by generation {current}")]
     StaleScan { scan: u64, current: u64 },
+    #[error("read pool size {0} is outside 1..={max}", max = MAX_READ_CONNECTIONS)]
+    InvalidReadPoolSize(usize),
+    #[error("timed out waiting for a read connection")]
+    ReadPoolTimeout,
+    #[error("database schema version {0} has not been migrated by the writer")]
+    SchemaNotMigrated(i64),
+    #[error("read connections require a WAL-mode database")]
+    NotWal,
 }
 
 /// A single owner serializes writes through one connection.
@@ -103,6 +124,8 @@ impl Database {
             (3, SEARCH_MIGRATION),
             (4, RECONCILIATION_MIGRATION),
             (5, JOB_ERRORS_MIGRATION),
+            (6, BROWSE_INDEX_MIGRATION),
+            (7, PREVIEWS_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -225,6 +248,7 @@ impl Database {
             "UPDATE content_assets SET orphaned_at = NULL WHERE id = ?1",
             [&stored_asset_id],
         )?;
+        previews::enqueue_if_missing(&transaction, &stored_asset_id)?;
         if let Some(previous_id) = previous_asset_id.filter(|id| id != &stored_asset_id) {
             reconcile::orphan_if_unretained(&transaction, &previous_id)?;
         }
@@ -401,6 +425,42 @@ mod tests {
                 offline_images: 0,
             }
         );
+    }
+
+    #[test]
+    fn browse_index_migration_upgrades_existing_database() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("library.sqlite");
+        let database = Database::open(&path).unwrap();
+        database
+            .connection
+            .execute_batch(
+                // Recreate a version-5 database: undo every later migration.
+                "DROP TABLE asset_raw_metadata; DROP TABLE previews; \
+                 DROP INDEX content_assets_discovered_at_id; \
+                 DELETE FROM schema_migrations WHERE version >= 6;",
+            )
+            .unwrap();
+        drop(database);
+
+        let upgraded = Database::open(&path).unwrap();
+        let index_count: i64 = upgraded
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
+                 AND name = 'content_assets_discovered_at_id'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(index_count, 1);
+        let version: i64 = upgraded
+            .connection
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(version, super::SCHEMA_VERSION);
     }
 
     #[test]

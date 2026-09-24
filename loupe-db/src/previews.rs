@@ -1,0 +1,527 @@
+//! Preview records, RAW metadata, and preview-generation scheduling.
+
+use loupe_core::preview::{
+    EncodedImage, PREVIEW_GENERATOR_VERSION, PreviewErrorKind, PreviewFailure, PreviewOrigin,
+    RawMetadata,
+};
+use loupe_core::{CacheRelativePath, ContentHash, JobKind, PathKey};
+use rusqlite::{OptionalExtension, Transaction, params};
+use uuid::Uuid;
+
+use crate::{Database, DbError};
+
+/// A physical copy the preview worker may read.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PreviewCandidate {
+    pub source_id: Uuid,
+    pub source_root: PathKey,
+    pub relative_path: PathKey,
+}
+
+/// A cached file and what the worker reported about it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredPreviewImage {
+    pub path: CacheRelativePath,
+    pub image: EncodedImage,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PreviewRecord {
+    Ready {
+        origin: PreviewOrigin,
+        preview: StoredPreviewImage,
+        thumbnail: StoredPreviewImage,
+    },
+    Failed(PreviewFailure),
+}
+
+/// Queue preview generation for `asset_id` unless a preview row (ready or
+/// permanently failed) exists for the current generator. A finished job with
+/// the same key is requeued, so an asset whose copies were all offline gets
+/// another chance when a copy is registered again.
+pub(crate) fn enqueue_if_missing(
+    transaction: &Transaction<'_>,
+    asset_id: &str,
+) -> Result<(), DbError> {
+    let key = format!(
+        "{}:{asset_id}:{PREVIEW_GENERATOR_VERSION}",
+        JobKind::PreviewGeneration.as_str()
+    );
+    let payload = serde_json::json!({ "asset_id": asset_id }).to_string();
+    transaction.execute(
+        "INSERT INTO jobs(id, kind, idempotency_key, payload_json, available_at) \
+         SELECT ?1, ?2, ?3, ?4, 0 \
+         WHERE NOT EXISTS (SELECT 1 FROM previews \
+                           WHERE asset_id = ?5 AND generator_version = ?6) \
+         ON CONFLICT(idempotency_key) DO UPDATE SET \
+         state = 'queued', attempts = 0, available_at = 0, \
+         lease_expires_at = NULL, lease_token = NULL, \
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+         WHERE jobs.state IN ('completed', 'failed', 'cancelled')",
+        params![
+            Uuid::new_v4().to_string(),
+            JobKind::PreviewGeneration.as_str(),
+            key,
+            payload,
+            asset_id,
+            PREVIEW_GENERATOR_VERSION
+        ],
+    )?;
+    Ok(())
+}
+
+impl Database {
+    /// The asset's content hash and its online copies in online sources, in
+    /// the order they should be tried. `None` when the asset does not exist.
+    pub fn preview_candidates(
+        &self,
+        asset_id: Uuid,
+    ) -> Result<Option<(ContentHash, Vec<PreviewCandidate>)>, DbError> {
+        let asset = asset_id.to_string();
+        let hash: Option<(Vec<u8>, i64)> = self
+            .connection
+            .query_row(
+                "SELECT content_hash, byte_length FROM content_assets WHERE id = ?1",
+                [&asset],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((digest, byte_length)) = hash else {
+            return Ok(None);
+        };
+        let digest: [u8; 32] = digest
+            .try_into()
+            .map_err(|_| DbError::InvalidStoredValue("content_assets.content_hash"))?;
+        let byte_length = u64::try_from(byte_length)
+            .map_err(|_| DbError::InvalidStoredValue("content_assets.byte_length"))?;
+        let mut statement = self.connection.prepare(
+            "SELECT s.id, s.path_key, l.relative_path_key FROM file_locations l \
+             JOIN library_sources s ON s.id = l.source_id \
+             WHERE l.asset_id = ?1 AND l.availability = 'online' AND s.availability = 'online' \
+             ORDER BY l.rowid",
+        )?;
+        let candidates = statement
+            .query_map([&asset], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Vec<u8>>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                ))
+            })?
+            .map(|row| {
+                let (source, root, relative) = row?;
+                Ok(PreviewCandidate {
+                    source_id: Uuid::parse_str(&source)?,
+                    source_root: PathKey::from_bytes(root),
+                    relative_path: PathKey::from_bytes(relative),
+                })
+            })
+            .collect::<Result<Vec<_>, DbError>>()?;
+        Ok(Some((ContentHash::blake3(digest, byte_length), candidates)))
+    }
+
+    /// Record a generated preview and the RAW metadata read with it.
+    pub fn record_preview(
+        &mut self,
+        asset_id: Uuid,
+        origin: PreviewOrigin,
+        preview: &StoredPreviewImage,
+        thumbnail: &StoredPreviewImage,
+        metadata: &RawMetadata,
+    ) -> Result<(), DbError> {
+        let asset = asset_id.to_string();
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO previews(asset_id, generator_version, status, origin, \
+             preview_path, preview_sha256, preview_width, preview_height, preview_bytes, \
+             thumbnail_path, thumbnail_sha256, thumbnail_width, thumbnail_height, \
+             thumbnail_bytes) \
+             VALUES (?1, ?2, 'ready', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+             ON CONFLICT(asset_id, generator_version) DO UPDATE SET \
+             status = 'ready', origin = excluded.origin, \
+             preview_path = excluded.preview_path, preview_sha256 = excluded.preview_sha256, \
+             preview_width = excluded.preview_width, preview_height = excluded.preview_height, \
+             preview_bytes = excluded.preview_bytes, \
+             thumbnail_path = excluded.thumbnail_path, \
+             thumbnail_sha256 = excluded.thumbnail_sha256, \
+             thumbnail_width = excluded.thumbnail_width, \
+             thumbnail_height = excluded.thumbnail_height, \
+             thumbnail_bytes = excluded.thumbnail_bytes, \
+             error_kind = NULL, error_message = NULL, \
+             generated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+            params![
+                asset,
+                PREVIEW_GENERATOR_VERSION,
+                origin_name(origin),
+                preview.path.as_str(),
+                preview.image.sha256,
+                preview.image.width,
+                preview.image.height,
+                sql_bytes(preview.image.byte_length)?,
+                thumbnail.path.as_str(),
+                thumbnail.image.sha256,
+                thumbnail.image.width,
+                thumbnail.image.height,
+                sql_bytes(thumbnail.image.byte_length)?
+            ],
+        )?;
+        transaction.execute(
+            "INSERT INTO asset_raw_metadata(asset_id, camera_make, camera_model, lens, \
+             captured_at, iso, shutter_seconds, aperture, focal_length_mm, raw_width, \
+             raw_height) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+             ON CONFLICT(asset_id) DO UPDATE SET \
+             camera_make = excluded.camera_make, camera_model = excluded.camera_model, \
+             lens = excluded.lens, captured_at = excluded.captured_at, iso = excluded.iso, \
+             shutter_seconds = excluded.shutter_seconds, aperture = excluded.aperture, \
+             focal_length_mm = excluded.focal_length_mm, raw_width = excluded.raw_width, \
+             raw_height = excluded.raw_height, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+            params![
+                asset,
+                metadata.make,
+                metadata.model,
+                metadata.lens,
+                metadata.captured_at,
+                metadata.iso,
+                metadata.shutter_seconds,
+                metadata.aperture,
+                metadata.focal_length_mm,
+                metadata.raw_width,
+                metadata.raw_height
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Record that no copy could produce a preview. A ready preview is never
+    /// replaced by a failure.
+    pub fn record_preview_failure(
+        &mut self,
+        asset_id: Uuid,
+        failure: &PreviewFailure,
+    ) -> Result<(), DbError> {
+        self.connection.execute(
+            "INSERT INTO previews(asset_id, generator_version, status, error_kind, error_message) \
+             VALUES (?1, ?2, 'failed', ?3, ?4) \
+             ON CONFLICT(asset_id, generator_version) DO UPDATE SET \
+             error_kind = excluded.error_kind, error_message = excluded.error_message, \
+             generated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+             WHERE previews.status = 'failed'",
+            params![
+                asset_id.to_string(),
+                PREVIEW_GENERATOR_VERSION,
+                error_kind_name(failure.kind),
+                failure.message
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The current generator's preview record for `asset_id`.
+    pub fn preview(&self, asset_id: Uuid) -> Result<Option<PreviewRecord>, DbError> {
+        type Row = (
+            String,
+            Option<String>,
+            [Option<String>; 4],
+            [Option<i64>; 6],
+            Option<String>,
+            Option<String>,
+        );
+        let row: Option<Row> = self
+            .connection
+            .query_row(
+                "SELECT status, origin, preview_path, preview_sha256, thumbnail_path, \
+                 thumbnail_sha256, preview_width, preview_height, preview_bytes, \
+                 thumbnail_width, thumbnail_height, thumbnail_bytes, error_kind, error_message \
+                 FROM previews WHERE asset_id = ?1 AND generator_version = ?2",
+                params![asset_id.to_string(), PREVIEW_GENERATOR_VERSION],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        [row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?],
+                        [
+                            row.get(6)?,
+                            row.get(7)?,
+                            row.get(8)?,
+                            row.get(9)?,
+                            row.get(10)?,
+                            row.get(11)?,
+                        ],
+                        row.get(12)?,
+                        row.get(13)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((status, origin, texts, numbers, error_kind, error_message)) = row else {
+            return Ok(None);
+        };
+        let invalid = || DbError::InvalidStoredValue("previews");
+        if status == "failed" {
+            return Ok(Some(PreviewRecord::Failed(PreviewFailure {
+                kind: error_kind
+                    .as_deref()
+                    .and_then(error_kind_from_name)
+                    .ok_or_else(invalid)?,
+                message: error_message.unwrap_or_default(),
+            })));
+        }
+        let [
+            Some(preview_path),
+            Some(preview_sha),
+            Some(thumb_path),
+            Some(thumb_sha),
+        ] = texts
+        else {
+            return Err(invalid());
+        };
+        let [
+            Some(preview_width),
+            Some(preview_height),
+            Some(preview_bytes),
+            Some(thumb_width),
+            Some(thumb_height),
+            Some(thumb_bytes),
+        ] = numbers
+        else {
+            return Err(invalid());
+        };
+        let image = |path: String, sha256: String, width: i64, height: i64, bytes: i64| {
+            Ok::<_, DbError>(StoredPreviewImage {
+                path: CacheRelativePath::parse(&path).map_err(|_| invalid())?,
+                image: EncodedImage {
+                    width: u32::try_from(width).map_err(|_| invalid())?,
+                    height: u32::try_from(height).map_err(|_| invalid())?,
+                    byte_length: u64::try_from(bytes).map_err(|_| invalid())?,
+                    sha256,
+                },
+            })
+        };
+        Ok(Some(PreviewRecord::Ready {
+            origin: origin
+                .as_deref()
+                .and_then(origin_from_name)
+                .ok_or_else(invalid)?,
+            preview: image(
+                preview_path,
+                preview_sha,
+                preview_width,
+                preview_height,
+                preview_bytes,
+            )?,
+            thumbnail: image(
+                thumb_path,
+                thumb_sha,
+                thumb_width,
+                thumb_height,
+                thumb_bytes,
+            )?,
+        }))
+    }
+
+    pub fn raw_metadata(&self, asset_id: Uuid) -> Result<Option<RawMetadata>, DbError> {
+        self.connection
+            .query_row(
+                "SELECT camera_make, camera_model, lens, captured_at, iso, shutter_seconds, \
+                 aperture, focal_length_mm, raw_width, raw_height \
+                 FROM asset_raw_metadata WHERE asset_id = ?1",
+                [asset_id.to_string()],
+                |row| {
+                    Ok(RawMetadata {
+                        make: row.get(0)?,
+                        model: row.get(1)?,
+                        lens: row.get(2)?,
+                        captured_at: row.get(3)?,
+                        iso: row.get(4)?,
+                        shutter_seconds: row.get(5)?,
+                        aperture: row.get(6)?,
+                        focal_length_mm: row.get(7)?,
+                        raw_width: row.get(8)?,
+                        raw_height: row.get(9)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(DbError::from)
+    }
+}
+
+/// Decode the payload of a claimed `preview_generation` job.
+pub fn preview_asset_from_payload(payload_json: &str) -> Result<Uuid, DbError> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Payload {
+        asset_id: String,
+    }
+
+    let payload: Payload = serde_json::from_str(payload_json)?;
+    Ok(Uuid::parse_str(&payload.asset_id)?)
+}
+
+fn sql_bytes(value: u64) -> Result<i64, DbError> {
+    i64::try_from(value).map_err(|_| DbError::FileTooLarge)
+}
+
+const fn origin_name(origin: PreviewOrigin) -> &'static str {
+    match origin {
+        PreviewOrigin::Embedded => "embedded",
+        PreviewOrigin::HalfSizeDemosaic => "half_size_demosaic",
+    }
+}
+
+fn origin_from_name(name: &str) -> Option<PreviewOrigin> {
+    match name {
+        "embedded" => Some(PreviewOrigin::Embedded),
+        "half_size_demosaic" => Some(PreviewOrigin::HalfSizeDemosaic),
+        _ => None,
+    }
+}
+
+const ERROR_KINDS: [(PreviewErrorKind, &str); 6] = [
+    (PreviewErrorKind::Unsupported, "unsupported"),
+    (PreviewErrorKind::Corrupt, "corrupt"),
+    (PreviewErrorKind::Io, "io"),
+    (PreviewErrorKind::TooLarge, "too_large"),
+    (PreviewErrorKind::InvalidRequest, "invalid_request"),
+    (PreviewErrorKind::Internal, "internal"),
+];
+
+fn error_kind_name(kind: PreviewErrorKind) -> &'static str {
+    ERROR_KINDS
+        .iter()
+        .find(|(candidate, _)| *candidate == kind)
+        .map_or("internal", |(_, name)| name)
+}
+
+fn error_kind_from_name(name: &str) -> Option<PreviewErrorKind> {
+    ERROR_KINDS
+        .iter()
+        .find(|(_, candidate)| *candidate == name)
+        .map(|(kind, _)| *kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use loupe_core::preview::{
+        EncodedImage, PreviewErrorKind, PreviewFailure, PreviewOrigin, RawMetadata,
+    };
+    use loupe_core::{CacheRelativePath, JobKind, JobState};
+
+    use super::{PreviewRecord, StoredPreviewImage, preview_asset_from_payload};
+    use crate::Database;
+    use crate::test_support::{key, register};
+
+    fn stored(path: &str) -> StoredPreviewImage {
+        StoredPreviewImage {
+            path: CacheRelativePath::parse(path).unwrap(),
+            image: EncodedImage {
+                width: 1536,
+                height: 1024,
+                byte_length: 42,
+                sha256: "ab".repeat(32),
+            },
+        }
+    }
+
+    fn preview_job(db: &mut Database) -> Option<(uuid::Uuid, loupe_core::JobClaim)> {
+        let claim = db
+            .claim_job_of_kind(JobKind::PreviewGeneration, 0, 60)
+            .unwrap()?;
+        Some((
+            preview_asset_from_payload(&claim.payload_json).unwrap(),
+            claim,
+        ))
+    }
+
+    #[test]
+    fn hashing_queues_one_preview_job_per_asset_until_a_record_exists() {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let asset = register(&mut db, source, "a.cr3", 7, 0);
+        // A byte-identical copy shares the asset and its job.
+        assert_eq!(register(&mut db, source, "copy.cr3", 7, 0), asset);
+        let (queued, claim) = preview_job(&mut db).unwrap();
+        assert_eq!(queued, asset);
+        assert!(preview_job(&mut db).is_none(), "one job per asset");
+
+        let (hash, candidates) = db.preview_candidates(asset).unwrap().unwrap();
+        assert_eq!(hash.digest, [7; 32]);
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].source_root, key("/photos"));
+
+        // Completing without a record (every copy offline) allows a requeue.
+        assert!(db.complete_job(&claim, 0).unwrap());
+        register(&mut db, source, "a.cr3", 7, 0);
+        let (_, claim) = preview_job(&mut db).unwrap();
+        assert_eq!(db.job_state(claim.id).unwrap(), Some(JobState::Running));
+
+        db.record_preview(
+            asset,
+            PreviewOrigin::Embedded,
+            &stored("previews/v1/ab/a.jpg"),
+            &stored("previews/v1/ab/a.thumb.jpg"),
+            &RawMetadata {
+                make: Some("Canon".to_owned()),
+                raw_width: 6000,
+                raw_height: 4000,
+                ..RawMetadata::default()
+            },
+        )
+        .unwrap();
+        assert!(db.complete_job(&claim, 0).unwrap());
+        register(&mut db, source, "a.cr3", 7, 0);
+        assert!(
+            preview_job(&mut db).is_none(),
+            "a ready preview is not regenerated"
+        );
+        assert!(matches!(
+            db.preview(asset).unwrap(),
+            Some(PreviewRecord::Ready {
+                origin: PreviewOrigin::Embedded,
+                ..
+            })
+        ));
+        assert_eq!(
+            db.raw_metadata(asset).unwrap().unwrap().make.as_deref(),
+            Some("Canon")
+        );
+
+        // A failure never replaces a ready preview.
+        let failure = PreviewFailure {
+            kind: PreviewErrorKind::Corrupt,
+            message: "bad".to_owned(),
+        };
+        db.record_preview_failure(asset, &failure).unwrap();
+        assert!(matches!(
+            db.preview(asset).unwrap(),
+            Some(PreviewRecord::Ready { .. })
+        ));
+    }
+
+    #[test]
+    fn permanent_failures_are_recorded_and_not_requeued() {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let asset = register(&mut db, source, "a.cr3", 3, 0);
+        let (_, claim) = preview_job(&mut db).unwrap();
+        let failure = PreviewFailure {
+            kind: PreviewErrorKind::Unsupported,
+            message: "not a readable RAW file".to_owned(),
+        };
+        db.record_preview_failure(asset, &failure).unwrap();
+        assert!(db.complete_job(&claim, 0).unwrap());
+        register(&mut db, source, "a.cr3", 3, 0);
+        assert!(preview_job(&mut db).is_none());
+        assert_eq!(
+            db.preview(asset).unwrap(),
+            Some(PreviewRecord::Failed(failure))
+        );
+        assert!(
+            db.preview_candidates(uuid::Uuid::new_v4())
+                .unwrap()
+                .is_none()
+        );
+    }
+}
