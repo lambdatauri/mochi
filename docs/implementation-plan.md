@@ -172,6 +172,9 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `install_artifact`
 - `cancel_download`
 - `reprocess_existing`
+- `analyze_assets`
+- `cancel_analysis`
+- `set_source_analysis_mode`
 - `set_xmp_writeback`
 - `sync_xmp`
 - `restore_xmp_backup`
@@ -203,7 +206,7 @@ Store lossless native path keys produced by `loupe-platform` as BLOBs for source
 Principal tables:
 
 - `library_sources`
-  - Source path, canonical path, platform volume identity, availability, XMP write-back setting, scan generation, and timestamps.
+  - Source path, canonical path, platform volume identity, availability, XMP write-back setting, AI analysis mode (`manual` or `automatic`), scan generation, and timestamps.
 - `content_assets`
   - Logical image ID, BLAKE3 digest, byte length, discovery time, RAW metadata, and aggregate availability.
   - Unique constraint on `(hash_algorithm, content_hash, byte_length)`.
@@ -242,7 +245,7 @@ discover location
   -> attach to or create logical asset
   -> read metadata and XMP
   -> generate preview
-  -> run inference
+  -> run inference (automatic sources, or when the user requests it)
   -> update search projection
 ```
 
@@ -257,7 +260,9 @@ For each newly discovered location:
 7. Attach the physical location to that logical asset.
 8. Reuse an existing preview and analysis when the content identity already exists.
 
-Ordering is per asset: each location moves through hash, preview, and inference independently. Inference never waits for the whole library to finish hashing. A duplicate discovered later attaches to the existing logical asset and reuses its work.
+Ordering is per asset: each location moves through hash, preview, and inference independently. Inference never waits for the whole library to finish hashing.
+
+AI analysis is user-scoped (§7.4). Hashing, metadata/XMP import, preview generation, and search projection always run automatically. An analysis job is created only when the asset has a location in a source whose analysis mode is `automatic`, or when the user requests analysis for a scope that contains it. A duplicate discovered later attaches to the existing logical asset and reuses its work.
 
 Before its hash is known, a discovered location is shown in the UI as a provisional entry. Provisional entries are a presentation state only. They carry no logical identity, are excluded from unique-image statistics, and trigger no preview or inference.
 
@@ -288,7 +293,7 @@ Hard links with the same platform identity may reuse a verified hash immediately
 - Retain metadata and previews as offline when every location is unavailable.
 - Network sources (SMB/NAS) are allowed but labeled experimental. They are scan-only (no watchers), read-only for XMP write-back, and fully rehashed on reconciliation unless a future adapter establishes a trustworthy stable identity. Relative path, size, and modification time alone never authorize hash reuse; [network file information may be partial](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle).
 - Skip cloud-sync placeholders (OneDrive Files On-Demand, Dropbox, iCloud dataless files) by default, because reading them makes the sync client download the whole file. Detect them through platform attributes such as `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` and `FILE_ATTRIBUTE_OFFLINE`, report the skipped count, and offer a per-source opt-in to download and index them.
-- If a RAW's camera is not supported by LibRaw yet, index it from its embedded preview and mark it limited support, provided embedded-preview extraction is cheap to add. Otherwise reject it in the MVP. Decide during the preview-worker milestone.
+- If a RAW's camera is not supported by LibRaw yet, the MVP keeps its location and content identity but reports its preview as `unsupported`; LibRaw rejects such files before exposing an embedded preview (ADR 0006). Embedded-preview-only support may be added after the MVP.
 
 ### 3.4 Statistics
 
@@ -299,7 +304,7 @@ Display:
 - **Duplicate copies:** file copies minus unique images.
 - **Processed:** unique images with any completed analysis, including analyses from a previously active model.
 - **Analyzed with older model:** processed images whose analysis does not come from the active model.
-- **Unprocessed:** unique images without a completed analysis.
+- **Unprocessed:** unique images without a completed analysis, split into **queued for analysis** and **not requested**.
 - **Offline images:** unique images for which every known location is unavailable.
 - **Processing progress:** processed unique images divided by total unique images.
 
@@ -474,12 +479,12 @@ Require consent before large downloads. Support disk-space preflight, resume, ca
 
 ### 6.4 Analysis schema
 
-Use prompt schema `loupe-photo-v1`:
+Use prompt schema `loupe-photo-v3` (ADR 0004 records why v1 and v2 were replaced):
 
 ```json
 {
   "description": "One or two objective sentences.",
-  "tags": ["5–20 lowercase searchable tags"],
+  "tags": ["5–12 distinct lowercase searchable tags"],
   "categories": ["1–3 controlled category IDs"]
 }
 ```
@@ -492,7 +497,9 @@ travel, events, sports, food, product, vehicles, art-abstract,
 documents, other
 ```
 
-Use temperature `0.1`, a 256-token output limit, and direct/non-thinking mode when supported. Validate in Rust, normalize and deduplicate tags, reject unknown categories, and retry malformed output once.
+The prompt defines each category in one line (for example, `interiors` is indoor spaces only, and `nature` counts the sky only as a main subject). It asks for tags naming distinct visible things, and names a species, celestial object, or season only when it is unmistakable. The exact text lives with the harness in `scripts/feasibility_gate.py` until `loupe-inference` owns it.
+
+Use temperature `0.1`, a 256-token output limit, and direct/non-thinking mode when supported. Validate in Rust. Trim and lowercase tags, turn underscores into spaces, collapse whitespace, and deduplicate them. Reject unknown categories, deduplicate the rest, and drop `other` whenever another category is present. Retry malformed output once.
 
 An analysis is keyed by:
 
@@ -547,7 +554,8 @@ Library:
 
 - Virtualized thumbnail grid.
 - Full-text search across description, tags, categories, filename, and folder.
-- Source, status, category, and tag filters.
+- Source, folder, status, category, and tag filters.
+- Multi-selection with an **Analyze** action and a folder tree with **Analyze folder**.
 - Detail panel with AI description, tags, RAW metadata, locations, availability, and errors.
 - Duplicate-locations panel with show-in-folder actions.
 
@@ -559,6 +567,19 @@ Lightroom/XMP settings per source:
 - Conflicts and errors.
 - Last synchronization time.
 - Restore previous sidecar action.
+
+### 7.4 User-scoped AI analysis
+
+AI inference is expensive (CPU rates are tens of images per hour), so the user decides which photos are analyzed.
+
+- Each source has an AI analysis mode. New sources default to `manual`: indexing, previews, XMP import, and search run, but no analysis job is created. In `automatic` mode, every newly hashed asset in the source is queued for analysis once its preview exists.
+- `analyze_assets(scope)` accepts a scope of selected asset IDs, a source folder (source ID plus relative folder path key, recursive), a whole source, or every unprocessed asset. Rust resolves the scope to logical assets in SQLite and persists one analysis job per asset for the active model and prompt; the frontend never enumerates files.
+- Before a run, show the number of assets that still need analysis for the active model, already-analyzed assets that will be skipped, and an estimated duration from the measured local rate for the active backend.
+- A scope request is idempotent. Analyses are keyed by content hash, model identity, and prompt version, so requesting an asset twice, or requesting a duplicate whose other copy is already analyzed, creates no second analysis. Assets without a preview get one first.
+- Analysis selects logical assets, not locations: analyzing a folder analyzes each image in it once, and any copies in other folders or sources show the same result.
+- `cancel_analysis(scope)` cancels queued analysis jobs for the scope; the running image finishes or is interrupted, and completed analyses are kept.
+- Switching a source from `manual` to `automatic` asks whether to queue its existing unanalyzed images or only new ones. Each analysis job records its origin (`automatic` or `user`). Switching to `manual` cancels queued `automatic` jobs for its assets unless another automatic source also contains them; `user` jobs are kept.
+- Model changes still never trigger reprocessing; `reprocess_existing` stays explicit and accepts the same scopes.
 
 ## 8. Packaging and updates
 
