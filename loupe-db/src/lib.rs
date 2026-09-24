@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use loupe_core::{ContentHash, FileIdentity, FileLocatorFingerprint, HashAlgorithm, PathKey};
+use loupe_core::{FileIdentity, HashAlgorithm, HashedLocation, PathKey};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use thiserror::Error;
 use uuid::Uuid;
@@ -18,7 +18,7 @@ pub use jobs::{JobClaim, JobState};
 mod probes;
 pub use probes::{CapabilityProbe, ProbeKey, ProbeOutcome};
 mod reconcile;
-pub use reconcile::ScanSummary;
+pub use reconcile::hash_request_from_payload;
 mod search;
 pub use search::{SearchDocument, SearchHit};
 
@@ -46,6 +46,8 @@ pub enum DbError {
     GenerationOutOfRange,
     #[error("library source does not exist")]
     UnknownSource,
+    #[error("hash job payload is invalid")]
+    InvalidHashRequest,
     #[error("scan generation {scan} was superseded by generation {current}")]
     StaleScan { scan: u64, current: u64 },
 }
@@ -185,7 +187,8 @@ impl Database {
              asset_id = excluded.asset_id, byte_length = excluded.byte_length, \
              relative_display_path = excluded.relative_display_path, \
              modified_ns = excluded.modified_ns, file_identity = excluded.file_identity, \
-             last_seen_generation = excluded.last_seen_generation, availability = 'online'",
+             last_seen_generation = MAX(last_seen_generation, excluded.last_seen_generation), \
+             availability = 'online'",
             params![
                 Uuid::new_v4().to_string(),
                 stored_asset_id,
@@ -249,18 +252,6 @@ impl Database {
     }
 }
 
-/// A fully hashed location ready to attach to its logical asset.
-pub struct HashedLocation<'a> {
-    pub source_id: Uuid,
-    pub relative_path: &'a PathKey,
-    pub display_path: &'a str,
-    pub hash: ContentHash,
-    /// Fingerprint captured before hashing; the hasher guarantees it held throughout.
-    pub fingerprint: &'a FileLocatorFingerprint,
-    /// Scan generation that observed this location.
-    pub generation: u64,
-}
-
 const fn algorithm_name(algorithm: HashAlgorithm) -> &'static str {
     match algorithm {
         HashAlgorithm::Blake3 => "blake3",
@@ -302,7 +293,9 @@ pub(crate) mod test_support {
     use loupe_core::{ContentHash, FileIdentity, FileLocatorFingerprint, PathKey};
     use uuid::Uuid;
 
-    use crate::{Database, HashedLocation};
+    use loupe_core::HashedLocation;
+
+    use crate::Database;
 
     pub fn key(value: &str) -> PathKey {
         PathKey::from_bytes(value.as_bytes().to_vec())
@@ -368,7 +361,9 @@ mod tests {
     use loupe_core::{ContentHash, PathKey};
 
     use super::test_support::{fingerprint, key, register, register_with, time};
-    use super::{Database, DbError, HashedLocation, LibraryCounts};
+    use loupe_core::HashedLocation;
+
+    use super::{Database, DbError, LibraryCounts};
 
     fn orphaned_at(database: &Database, asset: uuid::Uuid) -> Option<String> {
         database

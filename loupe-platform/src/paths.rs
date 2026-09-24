@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
-use loupe_core::{PathKey, PlatformPaths};
+use loupe_core::{PathCodec, PathKey, PlatformPaths};
 use thiserror::Error;
 
 /// Leading byte of a [`PathKey`] naming its encoding, so a database copied
@@ -82,6 +82,22 @@ fn decode_native(tag: u8, body: &[u8]) -> Result<PathBuf, PathKeyError> {
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect();
     Ok(PathBuf::from(OsString::from_wide(&units)))
+}
+
+/// [`PathCodec`] over [`path_key`] and [`path_from_key`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NativePathCodec;
+
+impl PathCodec for NativePathCodec {
+    type Error = PathKeyError;
+
+    fn encode(&self, path: &Path) -> PathKey {
+        path_key(path)
+    }
+
+    fn decode(&self, key: &PathKey) -> Result<PathBuf, PathKeyError> {
+        path_from_key(key)
+    }
 }
 
 /// How path components compare when deciding whether roots overlap.

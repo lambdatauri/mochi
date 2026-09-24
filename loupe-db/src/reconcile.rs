@@ -5,19 +5,14 @@
 //! rest missing. An unavailable source is marked offline instead, so its files
 //! are never reported missing merely because the disk is disconnected.
 
-use loupe_core::{ContentHash, FileLocatorFingerprint, PathKey};
+use loupe_core::{
+    ContentHash, FileLocatorFingerprint, HashRequest, HashedLocation, JobKind, LocationRepository,
+    PathKey, ScanSummary,
+};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use uuid::Uuid;
 
 use crate::{Database, DbError, sql_generation, sql_length, unix_nanos};
-
-#[derive(Debug, Eq, PartialEq)]
-pub struct ScanSummary {
-    /// Locations newly marked missing by this scan.
-    pub missing_locations: u64,
-    /// Assets left without any retained location.
-    pub orphaned_assets: u64,
-}
 
 impl Database {
     /// Start an authoritative scan of an available source.
@@ -176,6 +171,112 @@ impl Database {
     }
 }
 
+impl LocationRepository for Database {
+    type Error = DbError;
+
+    fn begin_source_scan(&mut self, source_id: Uuid) -> Result<u64, DbError> {
+        Database::begin_source_scan(self, source_id)
+    }
+
+    fn reusable_hash(
+        &self,
+        fingerprint: &FileLocatorFingerprint,
+    ) -> Result<Option<ContentHash>, DbError> {
+        Database::reusable_hash(self, fingerprint)
+    }
+
+    fn register_hashed_location(&mut self, location: &HashedLocation<'_>) -> Result<Uuid, DbError> {
+        Database::register_hashed_location(self, location)
+    }
+
+    fn touch_location(
+        &mut self,
+        source_id: Uuid,
+        relative_path: &PathKey,
+        generation: u64,
+    ) -> Result<bool, DbError> {
+        Database::touch_location(self, source_id, relative_path, generation)
+    }
+
+    /// Keyed by generation so every authoritative scan rehashes a file whose
+    /// identity cannot be trusted, while a repeated scan step does not.
+    fn enqueue_hash(&mut self, request: &HashRequest, now: i64) -> Result<Uuid, DbError> {
+        let path_hex = hex(request.relative_path.as_bytes());
+        let key = format!(
+            "{}:{}:{}:{path_hex}",
+            JobKind::FullFileHashing.as_str(),
+            request.source_id,
+            request.generation
+        );
+        let payload = serde_json::json!({
+            "source_id": request.source_id.to_string(),
+            "relative_path_key": path_hex,
+            "display_path": request.display_path,
+            "generation": request.generation,
+        })
+        .to_string();
+        self.enqueue_job(JobKind::FullFileHashing, &key, &payload, now)
+    }
+
+    fn finish_source_scan(
+        &mut self,
+        source_id: Uuid,
+        generation: u64,
+    ) -> Result<ScanSummary, DbError> {
+        Database::finish_source_scan(self, source_id, generation)
+    }
+
+    fn mark_source_offline(&mut self, source_id: Uuid) -> Result<(), DbError> {
+        Database::mark_source_offline(self, source_id)
+    }
+}
+
+/// Decode the payload of a claimed `full_file_hashing` job.
+pub fn hash_request_from_payload(payload_json: &str) -> Result<HashRequest, DbError> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Payload {
+        source_id: String,
+        relative_path_key: String,
+        display_path: String,
+        generation: u64,
+    }
+
+    let payload: Payload = serde_json::from_str(payload_json)?;
+    let relative_path = unhex(&payload.relative_path_key).ok_or(DbError::InvalidHashRequest)?;
+    if relative_path.is_empty() {
+        return Err(DbError::InvalidHashRequest);
+    }
+    Ok(HashRequest {
+        source_id: Uuid::parse_str(&payload.source_id)?,
+        relative_path: PathKey::from_bytes(relative_path),
+        display_path: payload.display_path,
+        generation: payload.generation,
+    })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+
+    bytes.iter().fold(
+        String::with_capacity(bytes.len() * 2),
+        |mut output, byte| {
+            write!(output, "{byte:02x}").expect("writing to String cannot fail");
+            output
+        },
+    )
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).ok())
+        .collect()
+}
+
 fn current_generation(transaction: &Transaction<'_>, source: &str) -> Result<u64, DbError> {
     let generation: Option<i64> = transaction
         .query_row(
@@ -209,7 +310,9 @@ mod tests {
     use uuid::Uuid;
 
     use crate::test_support::{fingerprint, key, register, register_with, time};
-    use crate::{Database, DbError, LibraryCounts, ScanSummary};
+    use loupe_core::{HashRequest, LocationRepository, ScanSummary};
+
+    use crate::{Database, DbError, LibraryCounts, hash_request_from_payload};
 
     fn availability(database: &Database, source: Uuid, path: &str) -> String {
         database
@@ -411,5 +514,68 @@ mod tests {
             database.mark_source_offline(Uuid::new_v4()),
             Err(DbError::UnknownSource)
         ));
+    }
+
+    #[test]
+    fn hash_jobs_round_trip_and_are_idempotent_per_generation() {
+        let mut database = Database::open_in_memory_for_tests();
+        let source = database.add_source(&key("/photos"), "/photos").unwrap();
+        let request = HashRequest {
+            source_id: source,
+            relative_path: loupe_core::PathKey::from_bytes(b"\x01\xffa.raw".to_vec()),
+            display_path: "\u{fffd}a.raw".to_owned(),
+            generation: 1,
+        };
+        let first = database.enqueue_hash(&request, 10).unwrap();
+        assert_eq!(database.enqueue_hash(&request, 10).unwrap(), first);
+        let next = HashRequest {
+            generation: 2,
+            ..request.clone()
+        };
+        assert_ne!(database.enqueue_hash(&next, 10).unwrap(), first);
+
+        let claim = database.claim_job(10, 60).unwrap().unwrap();
+        assert_eq!(claim.kind, loupe_core::JobKind::FullFileHashing);
+        assert_eq!(
+            hash_request_from_payload(&claim.payload_json).unwrap(),
+            request
+        );
+        let nil = "00000000-0000-0000-0000-000000000000";
+        for invalid in [
+            r#"{"source_id":"x","relative_path_key":"01","display_path":"a","generation":1}"#
+                .to_owned(),
+            format!(
+                r#"{{"source_id":"{nil}","relative_path_key":"0g","display_path":"a","generation":1}}"#
+            ),
+            format!(
+                r#"{{"source_id":"{nil}","relative_path_key":"","display_path":"a","generation":1}}"#
+            ),
+            format!(
+                r#"{{"source_id":"{nil}","relative_path_key":"01","display_path":"a","generation":1,"extra":1}}"#
+            ),
+        ] {
+            assert!(hash_request_from_payload(&invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn stale_hash_job_cannot_roll_back_a_newer_scan_stamp() {
+        let mut database = Database::open_in_memory_for_tests();
+        let source = database.add_source(&key("/photos"), "/photos").unwrap();
+        let first = database.begin_source_scan(source).unwrap();
+        register(&mut database, source, "a.raw", 1, first);
+        let second = database.begin_source_scan(source).unwrap();
+        assert!(
+            database
+                .touch_location(source, &key("a.raw"), second)
+                .unwrap()
+        );
+        // A hashing job queued by the first scan finishes late.
+        register(&mut database, source, "a.raw", 1, first);
+        assert_eq!(
+            database.finish_source_scan(source, second).unwrap(),
+            ScanSummary::default()
+        );
+        assert_eq!(availability(&database, source, "a.raw"), "online");
     }
 }

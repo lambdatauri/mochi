@@ -35,6 +35,12 @@ pub fn filesystem_is_trusted(file_system: &str) -> bool {
         .any(|trusted| trusted.eq_ignore_ascii_case(file_system))
 }
 
+/// Stable key of the physical volume holding `path`, for per-volume limits.
+/// It is not an identity: network shares may report colliding values.
+pub fn volume_key(path: &Path) -> io::Result<u64> {
+    volume_id(path)
+}
+
 /// Fingerprints files beneath one source root.
 #[derive(Clone, Debug)]
 pub struct NativeFileIdentityProvider {

@@ -384,6 +384,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -392,6 +393,7 @@ version = "0.1.0"
 dependencies = [
  "loupe-core",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -404,8 +406,11 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "loupe-core",
+ "loupe-db",
+ "loupe-platform",
  "tempfile",
  "thiserror",
+ "uuid",
 ]
 
 [[package]]
