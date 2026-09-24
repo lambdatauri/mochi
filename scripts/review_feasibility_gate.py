@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+import hashlib
 from html import escape
 import json
 from pathlib import Path
@@ -80,7 +82,8 @@ def scorecard_html(reviews: list[dict]) -> str:
     )
 
 
-def quality_summary(scores: list[dict], technical_report: dict) -> dict:
+def quality_summary(scores: list[dict], technical_report: dict,
+                    method: str = "per_case") -> dict:
     count = technical_report.get("image_count")
     if not isinstance(count, int) or count < MIN_IMAGES or len(scores) != count:
         raise ValueError("scores must cover every case in a 50+-image technical report")
@@ -96,8 +99,11 @@ def quality_summary(scores: list[dict], technical_report: dict) -> dict:
     tag_mean = sum(score["tags"] for score in scores) / count
     hallucination_rate = sum(score["hallucination"] for score in scores) / count
     quality_passed = description_mean >= 1.5 and tag_mean >= 1.5 and hallucination_rate <= 0.05
+    if method not in ("per_case", "uniform"):
+        raise ValueError("scoring method must be per_case or uniform")
     return {
         "image_count": count,
+        "scoring_method": method,
         "mean_description_score": round(description_mean, 3),
         "mean_tag_score": round(tag_mean, 3),
         "hallucination_rate": round(hallucination_rate, 3),
@@ -106,6 +112,22 @@ def quality_summary(scores: list[dict], technical_report: dict) -> dict:
         "feasibility_passed": quality_passed and technical_report.get("passed") is True,
         "native_package_smoke_pending": True,
     }
+
+
+def uniform_scores(report: dict, description: int, tags: int,
+                   hallucination: bool) -> list[dict]:
+    count = report.get("image_count")
+    if type(count) is not int or count < MIN_IMAGES:
+        raise ValueError("uniform scoring requires a 50+-image technical report")
+    if (type(description) is not int or description not in (0, 1, 2)
+            or type(tags) is not int or tags not in (0, 1, 2)
+            or type(hallucination) is not bool):
+        raise ValueError("uniform scores must be 0, 1, or 2")
+    return [
+        {"case": case, "description": description, "tags": tags,
+         "hallucination": hallucination}
+        for case in range(1, count + 1)
+    ]
 
 
 def main() -> int:
@@ -119,6 +141,14 @@ def main() -> int:
     score.add_argument("--scores", type=Path, required=True)
     score.add_argument("--report", type=Path, required=True)
     score.add_argument("--output", type=Path, required=True)
+    uniform = sub.add_parser(
+        "uniform-score", help="record an owner's explicitly uniform per-image scores"
+    )
+    uniform.add_argument("--report", type=Path, required=True)
+    uniform.add_argument("--output", type=Path, required=True)
+    uniform.add_argument("--description", type=int, choices=(0, 1, 2), required=True)
+    uniform.add_argument("--tags", type=int, choices=(0, 1, 2), required=True)
+    uniform.add_argument("--hallucination", choices=("yes", "no"), required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error("refusing to overwrite an existing output")
@@ -133,10 +163,26 @@ def main() -> int:
             validate_review_cases(reviews, args.images)
             args.output.write_text(scorecard_html(reviews), encoding="utf-8")
             print(f"Private scorecard ready: {args.output}")
-        else:
-            scores = json.loads(args.scores.read_text(encoding="utf-8"))["scores"]
+        elif args.command == "uniform-score":
             report = json.loads(args.report.read_text(encoding="utf-8"))
-            summary = quality_summary(scores, report)
+            scores = uniform_scores(
+                report, args.description, args.tags, args.hallucination == "yes"
+            )
+            quality_summary(scores, report, "uniform")
+            record = {
+                "method": "uniform",
+                "owner_attested_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "technical_report_sha256": hashlib.sha256(args.report.read_bytes()).hexdigest(),
+                "scores": scores,
+            }
+            args.output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+            print(f"Recorded {len(scores)} owner-confirmed uniform scores: {args.output}")
+        else:
+            exported = json.loads(args.scores.read_text(encoding="utf-8"))
+            report = json.loads(args.report.read_text(encoding="utf-8"))
+            summary = quality_summary(
+                exported["scores"], report, exported.get("method", "per_case")
+            )
             args.output.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
             print(json.dumps(summary, indent=2))
             return 0 if summary["feasibility_passed"] else 1

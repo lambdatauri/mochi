@@ -5,6 +5,7 @@ import unittest
 from scripts.review_feasibility_gate import (
     quality_summary,
     scorecard_html,
+    uniform_scores,
     validate_review_cases,
 )
 
@@ -43,6 +44,25 @@ class ReviewFeasibilityGateTests(unittest.TestCase):
         scores[0]["description"] = True
         with self.assertRaisesRegex(ValueError, "invalid description"):
             quality_summary(scores, report)
+
+    def test_uniform_owner_scores_expand_to_every_case(self):
+        report = {"image_count": 50, "passed": True}
+        scores = uniform_scores(report, 2, 2, False)
+        self.assertEqual(len(scores), 50)
+        self.assertEqual(scores[0], {
+            "case": 1, "description": 2, "tags": 2, "hallucination": False
+        })
+        self.assertEqual(scores[-1]["case"], 50)
+        summary = quality_summary(scores, report, "uniform")
+        self.assertTrue(summary["feasibility_passed"])
+        self.assertEqual(summary["scoring_method"], "uniform")
+        self.assertEqual(quality_summary(scores, report)["scoring_method"], "per_case")
+        with self.assertRaisesRegex(ValueError, "scoring method"):
+            quality_summary(scores, report, "guess")
+        with self.assertRaisesRegex(ValueError, r"50\+-image"):
+            uniform_scores({"image_count": 49}, 2, 2, False)
+        with self.assertRaisesRegex(ValueError, "0, 1, or 2"):
+            uniform_scores(report, True, 2, False)
 
 
 if __name__ == "__main__":

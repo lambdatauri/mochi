@@ -30,34 +30,97 @@ CATEGORIES = frozenset(
     "people animals nature landscape architecture interiors street travel events "
     "sports food product vehicles art-abstract documents other".split()
 )
-PROMPT_VERSION = "loupe-photo-v1"
+PROMPT_V1 = "loupe-photo-v1"
+PROMPT_V2 = "loupe-photo-v2"
+PROMPT_V3 = "loupe-photo-v3"
+PROMPT_VERSION = PROMPT_V3
+# Most tags each prompt version allows; v3 lowered it to stop padding.
+MAX_TAGS = {PROMPT_V1: 20, PROMPT_V2: 20, PROMPT_V3: 12}
 MODEL_ALIAS = "loupe-bonsai-gate"
 SEED = 1234
 MIN_GATE_IMAGES = 50
-PROMPT = (
-    "Describe the photograph in one or two objective sentences. Return only JSON with "
-    "description, 5 to 20 lowercase searchable tags, and 1 to 3 categories. "
-    "Use only these category IDs: " + ", ".join(sorted(CATEGORIES)) + ". "
-    "Do not speculate about identity, location, or unseen events."
-)
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "description": {"type": "string"},
-        "tags": {"type": "array", "items": {"type": "string"}, "minItems": 5, "maxItems": 20},
-        "categories": {
-            "type": "array",
-            "items": {"type": "string", "enum": sorted(CATEGORIES)},
-            "minItems": 1,
-            "maxItems": 3,
-        },
-    },
-    "required": ["description", "tags", "categories"],
-    "additionalProperties": False,
+CATEGORY_DEFINITIONS = {
+    "people": "people are a main subject",
+    "animals": "animals are a main subject",
+    "nature": "natural scenery, plants, sky, or stars",
+    "landscape": "a wide outdoor view of land, water, or terrain",
+    "architecture": "buildings or structures, including cityscapes",
+    "interiors": "indoor rooms and spaces only, never an outdoor view",
+    "street": "everyday life in a public street",
+    "travel": "tourism, such as landmarks, luggage, or transport hubs",
+    "events": "a gathering, ceremony, concert, or party",
+    "sports": "athletic activity",
+    "food": "food or drink as a main subject",
+    "product": "an object photographed as a product",
+    "vehicles": "cars, boats, aircraft, or other vehicles as a main subject",
+    "art-abstract": "abstract patterns, light trails, or artwork",
+    "documents": "text, paper, screens, or signs as a main subject",
+    "other": "only when no other category applies",
 }
+assert set(CATEGORY_DEFINITIONS) == CATEGORIES
+# v3 narrows `nature`, which v2 applied to every photo with sky in it.
+CATEGORY_DEFINITIONS_V3 = CATEGORY_DEFINITIONS | {
+    "nature": "natural scenery or plants; the sky counts only as the main subject",
+}
+PROMPTS = {
+    PROMPT_V1: (
+        "Describe the photograph in one or two objective sentences. Return only JSON with "
+        "description, 5 to 20 lowercase searchable tags, and 1 to 3 categories. "
+        "Use only these category IDs: " + ", ".join(sorted(CATEGORIES)) + ". "
+        "Do not speculate about identity, location, or unseen events."
+    ),
+    PROMPT_V2: (
+        "Describe the photograph in one or two objective sentences. Return only JSON with "
+        "description, tags, and categories. Tags: 5 to 20 lowercase searchable tags, each "
+        "naming one distinct thing, quality, or scene visible in the photograph; never repeat "
+        "a concept with small wording changes, and never tag objects, people, equipment, or "
+        "seasons that are not visible. Categories: 1 to 3 IDs that clearly apply, chosen from: "
+        + "; ".join(f"{name} = {meaning}" for name, meaning in CATEGORY_DEFINITIONS.items())
+        + ". Never combine other with another category. "
+        "Do not speculate about identity, location, or unseen events."
+    ),
+    PROMPT_V3: (
+        "Describe the photograph in one or two objective sentences. Return only JSON with "
+        "description, tags, and categories. Tags: 5 to 12 lowercase searchable tags, each "
+        "naming one distinct thing, quality, or scene visible in the photograph; never repeat "
+        "a concept with small wording changes, and never tag objects, people, equipment, or "
+        "seasons that are not visible. Name a species, celestial object, or season only when "
+        "it is unmistakable. Categories: 1 to 3 IDs that clearly apply, chosen from: "
+        + "; ".join(f"{name} = {meaning}" for name, meaning in CATEGORY_DEFINITIONS_V3.items())
+        + ". Never combine other with another category. "
+        "Do not speculate about identity, location, or unseen events."
+    ),
+}
+PROMPT = PROMPTS[PROMPT_VERSION]
+def schema_for(prompt_version: str) -> dict:
+    return {
+        "type": "object",
+        "properties": {
+            "description": {"type": "string"},
+            "tags": {
+                "type": "array",
+                "items": {"type": "string"},
+                "minItems": 5,
+                "maxItems": MAX_TAGS[prompt_version],
+            },
+            "categories": {
+                "type": "array",
+                "items": {"type": "string", "enum": sorted(CATEGORIES)},
+                "minItems": 1,
+                "maxItems": 3,
+            },
+        },
+        "required": ["description", "tags", "categories"],
+        "additionalProperties": False,
+    }
 
 
-def normalize_result(content: str) -> tuple[dict | None, list[str]]:
+SCHEMA = schema_for(PROMPT_V1)
+
+
+def normalize_result(
+    content: str, prompt_version: str = PROMPT_V1
+) -> tuple[dict | None, list[str]]:
     try:
         result = json.loads(content)
     except (TypeError, ValueError):
@@ -73,9 +136,14 @@ def normalize_result(content: str) -> tuple[dict | None, list[str]]:
         errors.append("tags must be a list of non-empty strings")
         normalized_tags = []
     else:
-        normalized_tags = list(dict.fromkeys(tag.strip().lower() for tag in tags))
-        if not 5 <= len(normalized_tags) <= 20:
-            errors.append("normalized tag count is outside 5..20")
+        cleaned = (tag.strip().lower() for tag in tags)
+        if prompt_version == PROMPT_V3:
+            # Loupe stores words separated by spaces, as users type them.
+            cleaned = (" ".join(tag.replace("_", " ").split()) for tag in cleaned)
+        normalized_tags = list(dict.fromkeys(tag for tag in cleaned if tag))
+        maximum = MAX_TAGS[prompt_version]
+        if not 5 <= len(normalized_tags) <= maximum:
+            errors.append(f"normalized tag count is outside 5..{maximum}")
     categories = result["categories"]
     if not isinstance(categories, list) or any(
         not isinstance(category, str) or category not in CATEGORIES for category in categories
@@ -84,6 +152,9 @@ def normalize_result(content: str) -> tuple[dict | None, list[str]]:
         normalized_categories = []
     else:
         normalized_categories = list(dict.fromkeys(categories))
+        # v2 treats `other` as "nothing else applies", as Loupe will store it.
+        if prompt_version != PROMPT_V1 and len(normalized_categories) > 1:
+            normalized_categories = [c for c in normalized_categories if c != "other"]
         if not 1 <= len(normalized_categories) <= 3:
             errors.append("category count is outside 1..3")
     if errors:
@@ -95,11 +166,13 @@ def normalize_result(content: str) -> tuple[dict | None, list[str]]:
     }, []
 
 
-def validate_result(content: str) -> list[str]:
-    return normalize_result(content)[1]
+def validate_result(content: str, prompt_version: str = PROMPT_V1) -> list[str]:
+    return normalize_result(content, prompt_version)[1]
 
 
-def build_request(image: bytes, model: str = MODEL_ALIAS) -> dict:
+def build_request(
+    image: bytes, model: str = MODEL_ALIAS, prompt_version: str = PROMPT_V1
+) -> dict:
     return {
         "model": model,
         "messages": [
@@ -107,7 +180,7 @@ def build_request(image: bytes, model: str = MODEL_ALIAS) -> dict:
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": PROMPT},
+                    {"type": "text", "text": PROMPTS[prompt_version]},
                     {
                         "type": "image_url",
                         "image_url": {
@@ -118,7 +191,7 @@ def build_request(image: bytes, model: str = MODEL_ALIAS) -> dict:
                 ],
             },
         ],
-        "response_format": {"type": "json_object", "schema": SCHEMA},
+        "response_format": {"type": "json_object", "schema": schema_for(prompt_version)},
         "temperature": 0.1,
         "seed": SEED,
         "max_tokens": 256,
@@ -336,7 +409,7 @@ def run(args: argparse.Namespace) -> tuple[dict, list[dict]]:
                     reviews.append({"case": index, "image": path.name, "response": None})
                     print(f"Completed case {index}/{len(images)}: valid=False", file=sys.stderr, flush=True)
                     continue
-                request = build_request(image)
+                request = build_request(image, prompt_version=args.prompt_version)
                 before = time.monotonic()
                 try:
                     attempts = 0
@@ -348,11 +421,14 @@ def run(args: argparse.Namespace) -> tuple[dict, list[dict]]:
                             base_url + "/v1/chat/completions", token, request, args.request_timeout
                         )
                         content = response["choices"][0]["message"]["content"]
-                        _, errors = normalize_result(content)
+                        normalized, errors = normalize_result(content, args.prompt_version)
                     elapsed = round(time.monotonic() - before, 3)
                     cases.append({"case": index, "seconds": elapsed, "attempts": attempts,
                                   "valid": not errors, "errors": errors})
-                    reviews.append({"case": index, "image": path.name, "response": content})
+                    # Review what Loupe would store; keep the raw output beside it.
+                    shown = json.dumps(normalized) if normalized is not None else content
+                    reviews.append({"case": index, "image": path.name, "response": shown,
+                                    "raw_response": content})
                 except (HTTPError, URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError) as error:
                     cases.append({"case": index, "valid": False, "errors": [type(error).__name__]})
                     reviews.append({"case": index, "image": path.name, "response": None})
@@ -373,7 +449,7 @@ def run(args: argparse.Namespace) -> tuple[dict, list[dict]]:
     successful = sum(case["valid"] for case in cases)
     sustained_rate = 3600 * successful / benchmark_seconds if benchmark_seconds else 0
     report = {
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": args.prompt_version,
         "hardware": hardware_snapshot(),
         "backend": args.backend,
         "runtime_commit": args.runtime_commit,
@@ -428,6 +504,7 @@ def main() -> int:
     parser.add_argument("--model-revision", required=True, help="publisher model repository revision")
     parser.add_argument("--images", type=Path, required=True, help="directory of representative JPEG previews")
     parser.add_argument("--backend", choices=("cpu", "cuda"), required=True)
+    parser.add_argument("--prompt-version", choices=sorted(PROMPTS), default=PROMPT_VERSION)
     parser.add_argument("--image-max-tokens", type=int, default=1024)
     parser.add_argument("--startup-timeout", type=int, default=300)
     parser.add_argument("--request-timeout", type=int, default=300)

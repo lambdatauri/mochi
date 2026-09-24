@@ -7,6 +7,8 @@ import unittest
 import zipfile
 
 from scripts.feasibility_gate import (
+    PROMPT_V2,
+    PROMPT_V3,
     build_request,
     normalize_result,
     offload_evidence,
@@ -47,6 +49,42 @@ class FeasibilityGateTests(unittest.TestCase):
         self.assertEqual(result["description"], "A dog sits.")
         self.assertEqual(result["tags"], ["dog", "grass", "field", "outdoor", "pet"])
         self.assertEqual(result["categories"], ["animals", "nature"])
+
+    def test_v2_prompt_defines_categories_and_drops_redundant_other(self):
+        request = build_request(b"\xff\xd8\xff", "bonsai", PROMPT_V2)
+        text = request["messages"][1]["content"][0]["text"]
+        self.assertIn("interiors = indoor rooms and spaces only", text)
+        self.assertIn("Never combine other with another category", text)
+        self.assertNotEqual(text, build_request(b"\xff\xd8\xff", "bonsai")["messages"][1]["content"][0]["text"])
+        content = json.dumps({
+            "description": "A city at night.",
+            "tags": ["city", "night", "lights", "fog", "buildings"],
+            "categories": ["architecture", "other"],
+        })
+        self.assertEqual(normalize_result(content, PROMPT_V2)[0]["categories"], ["architecture"])
+        self.assertEqual(normalize_result(content)[0]["categories"], ["architecture", "other"])
+        only_other = content.replace('"architecture", ', "")
+        self.assertEqual(normalize_result(only_other, PROMPT_V2)[0]["categories"], ["other"])
+
+    def test_v3_limits_tags_and_normalizes_underscores(self):
+        request = build_request(b"\xff\xd8\xff", "bonsai", PROMPT_V3)
+        self.assertEqual(request["response_format"]["schema"]["properties"]["tags"]["maxItems"], 12)
+        text = request["messages"][1]["content"][0]["text"]
+        self.assertIn("5 to 12", text)
+        self.assertIn("the sky counts only as the main subject", text)
+        tags = ["Mountain_Range", "mountain range", "night  sky", "stars", "valley"]
+        content = json.dumps({"description": "Stars.", "tags": tags, "categories": ["nature"]})
+        result, errors = normalize_result(content, PROMPT_V3)
+        self.assertEqual(errors, ["normalized tag count is outside 5..12"])
+        tags.append("peaks")
+        content = json.dumps({"description": "Stars.", "tags": tags, "categories": ["nature"]})
+        result, errors = normalize_result(content, PROMPT_V3)
+        self.assertEqual(errors, [])
+        self.assertEqual(result["tags"], ["mountain range", "night sky", "stars", "valley", "peaks"])
+        many = json.dumps({"description": "Stars.", "tags": [f"t{i}" for i in range(13)],
+                           "categories": ["nature"]})
+        self.assertIn("normalized tag count is outside 5..12", validate_result(many, PROMPT_V3))
+        self.assertEqual(validate_result(many, PROMPT_V2), [])
 
     def test_validation_accepts_expected_result(self):
         result = {
