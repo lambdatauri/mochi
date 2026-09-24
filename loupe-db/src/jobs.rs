@@ -81,8 +81,7 @@ impl Database {
             transaction.commit()?;
             return Ok(None);
         };
-        let kind =
-            JobKind::from_stored(&kind).ok_or(DbError::InvalidStoredJobValue("jobs.kind"))?;
+        let kind = JobKind::from_stored(&kind).ok_or(DbError::InvalidStoredValue("jobs.kind"))?;
         let lease_expires_at = now.saturating_add(lease_seconds);
         let lease_token = Uuid::new_v4();
         transaction.execute(
@@ -214,7 +213,7 @@ impl Database {
                 "completed" => Ok(JobState::Completed),
                 "failed" => Ok(JobState::Failed),
                 "cancelled" => Ok(JobState::Cancelled),
-                _ => Err(DbError::InvalidStoredJobValue("jobs.state")),
+                _ => Err(DbError::InvalidStoredValue("jobs.state")),
             })
             .transpose()
     }

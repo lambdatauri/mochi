@@ -1,8 +1,8 @@
 //! SQLite authority for source and content identity records.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use loupe_core::{ContentHash, HashAlgorithm};
+use loupe_core::{ContentHash, FileIdentity, FileLocatorFingerprint, HashAlgorithm, PathKey};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use thiserror::Error;
 use uuid::Uuid;
@@ -10,10 +10,15 @@ use uuid::Uuid;
 const INITIAL_MIGRATION: &str = include_str!("../migrations/0001_initial.sql");
 const JOBS_MIGRATION: &str = include_str!("../migrations/0002_jobs.sql");
 const SEARCH_MIGRATION: &str = include_str!("../migrations/0003_search.sql");
-const SCHEMA_VERSION: i64 = 3;
+const RECONCILIATION_MIGRATION: &str = include_str!("../migrations/0004_reconciliation.sql");
+const SCHEMA_VERSION: i64 = 4;
 
 mod jobs;
 pub use jobs::{JobClaim, JobState};
+mod probes;
+pub use probes::{CapabilityProbe, ProbeKey, ProbeOutcome};
+mod reconcile;
+pub use reconcile::ScanSummary;
 mod search;
 pub use search::{SearchDocument, SearchHit};
 
@@ -32,7 +37,17 @@ pub enum DbError {
     #[error("idempotency key already belongs to a different job")]
     IdempotencyConflict,
     #[error("database contains an invalid value in {0}")]
-    InvalidStoredJobValue(&'static str),
+    InvalidStoredValue(&'static str),
+    #[error("hash length does not match the fingerprinted file length")]
+    LengthMismatch,
+    #[error("modification time is outside the storable range")]
+    TimestampOutOfRange,
+    #[error("scan generation exceeds SQLite integer range")]
+    GenerationOutOfRange,
+    #[error("library source does not exist")]
+    UnknownSource,
+    #[error("scan generation {scan} was superseded by generation {current}")]
+    StaleScan { scan: u64, current: u64 },
 }
 
 /// A single owner serializes writes through one connection.
@@ -45,6 +60,8 @@ pub struct LibraryCounts {
     pub unique_images: u64,
     pub file_copies: u64,
     pub duplicate_copies: u64,
+    /// Unique images whose every retained location is offline.
+    pub offline_images: u64,
 }
 
 impl Database {
@@ -80,6 +97,7 @@ impl Database {
             (1, INITIAL_MIGRATION),
             (2, JOBS_MIGRATION),
             (3, SEARCH_MIGRATION),
+            (4, RECONCILIATION_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -99,45 +117,48 @@ impl Database {
 
     /// `path_key` is an opaque, lossless native path encoding from `loupe-platform`.
     /// The display path is never used as identity.
-    pub fn add_source(&mut self, path_key: &[u8], display_path: &str) -> Result<Uuid, DbError> {
+    pub fn add_source(&mut self, path_key: &PathKey, display_path: &str) -> Result<Uuid, DbError> {
         let id = Uuid::new_v4();
         self.connection.execute(
             "INSERT INTO library_sources(id, path_key, display_path) VALUES (?1, ?2, ?3) \
              ON CONFLICT(path_key) DO NOTHING",
-            params![id.to_string(), path_key, display_path],
+            params![id.to_string(), path_key.as_bytes(), display_path],
         )?;
         let stored: String = self.connection.query_row(
             "SELECT id FROM library_sources WHERE path_key = ?1",
-            [path_key],
+            [path_key.as_bytes()],
             |row| row.get(0),
         )?;
         Ok(Uuid::parse_str(&stored)?)
     }
 
     /// Upsert asset and location in one transaction. Existing content work remains attached
-    /// to the asset when another file path contains the same complete bytes.
+    /// to the asset when another file path contains the same complete bytes. A trustworthy
+    /// fingerprint also records the hash for later reuse by the same physical file.
     pub fn register_hashed_location(
         &mut self,
-        source_id: Uuid,
-        relative_path_key: &[u8],
-        relative_display_path: &str,
-        hash: ContentHash,
-        modified_at: &str,
+        location: &HashedLocation<'_>,
     ) -> Result<Uuid, DbError> {
-        let byte_length = i64::try_from(hash.byte_length).map_err(|_| DbError::FileTooLarge)?;
+        let hash = location.hash;
+        let fingerprint = location.fingerprint;
+        if hash.byte_length != fingerprint.byte_length {
+            return Err(DbError::LengthMismatch);
+        }
+        let byte_length = sql_length(hash.byte_length)?;
+        let modified_ns = unix_nanos(fingerprint.modified_at)?;
+        let generation = sql_generation(location.generation)?;
+        let identity = fingerprint.identity.as_ref().map(FileIdentity::as_bytes);
+        let algorithm = algorithm_name(hash.algorithm);
+        let source_id = location.source_id.to_string();
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let proposed_asset_id = Uuid::new_v4();
-        let algorithm = match hash.algorithm {
-            HashAlgorithm::Blake3 => "blake3",
-        };
         transaction.execute(
             "INSERT INTO content_assets(id, hash_algorithm, content_hash, byte_length) \
              VALUES (?1, ?2, ?3, ?4) \
              ON CONFLICT(hash_algorithm, content_hash, byte_length) DO NOTHING",
             params![
-                proposed_asset_id.to_string(),
+                Uuid::new_v4().to_string(),
                 algorithm,
                 hash.digest.as_slice(),
                 byte_length
@@ -152,176 +173,323 @@ impl Database {
         let previous_asset_id: Option<String> = transaction
             .query_row(
                 "SELECT asset_id FROM file_locations WHERE source_id = ?1 AND relative_path_key = ?2",
-                params![source_id.to_string(), relative_path_key],
+                params![source_id, location.relative_path.as_bytes()],
                 |row| row.get(0),
             )
             .optional()?;
         transaction.execute(
-            "INSERT INTO file_locations(id, asset_id, source_id, relative_path_key, relative_display_path, byte_length, modified_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+            "INSERT INTO file_locations(id, asset_id, source_id, relative_path_key, \
+             relative_display_path, byte_length, modified_ns, file_identity, last_seen_generation) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
              ON CONFLICT(source_id, relative_path_key) DO UPDATE SET \
              asset_id = excluded.asset_id, byte_length = excluded.byte_length, \
              relative_display_path = excluded.relative_display_path, \
-             modified_at = excluded.modified_at, availability = 'online'",
+             modified_ns = excluded.modified_ns, file_identity = excluded.file_identity, \
+             last_seen_generation = excluded.last_seen_generation, availability = 'online'",
             params![
                 Uuid::new_v4().to_string(),
                 stored_asset_id,
-                source_id.to_string(),
-                relative_path_key,
-                relative_display_path,
+                source_id,
+                location.relative_path.as_bytes(),
+                location.display_path,
                 byte_length,
-                modified_at
+                modified_ns,
+                identity,
+                generation
             ],
         )?;
+        if let Some(identity) = identity {
+            transaction.execute(
+                "INSERT INTO location_hash_cache(file_identity, byte_length, modified_ns, \
+                 hash_algorithm, content_hash) VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT(file_identity) DO UPDATE SET \
+                 byte_length = excluded.byte_length, modified_ns = excluded.modified_ns, \
+                 hash_algorithm = excluded.hash_algorithm, content_hash = excluded.content_hash, \
+                 verified_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                params![
+                    identity,
+                    byte_length,
+                    modified_ns,
+                    algorithm,
+                    hash.digest.as_slice()
+                ],
+            )?;
+        }
         transaction.execute(
             "UPDATE content_assets SET orphaned_at = NULL WHERE id = ?1",
             [&stored_asset_id],
         )?;
         if let Some(previous_id) = previous_asset_id.filter(|id| id != &stored_asset_id) {
-            transaction.execute(
-                "UPDATE content_assets SET orphaned_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-                 WHERE id = ?1 AND NOT EXISTS \
-                 (SELECT 1 FROM file_locations WHERE asset_id = ?1)",
-                [previous_id],
-            )?;
+            reconcile::orphan_if_unretained(&transaction, &previous_id)?;
         }
         transaction.commit()?;
         Ok(Uuid::parse_str(&stored_asset_id)?)
     }
 
+    /// Statistics over retained locations; a location marked missing is no longer a copy.
     pub fn counts(&self) -> Result<LibraryCounts, DbError> {
-        let (unique_images, file_copies): (i64, i64) = self.connection.query_row(
-            "SELECT \
-             (SELECT COUNT(DISTINCT asset_id) FROM file_locations), \
-             (SELECT COUNT(*) FROM file_locations)",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        let (unique_images, file_copies, offline_images): (i64, i64, i64) =
+            self.connection.query_row(
+                "SELECT \
+                 (SELECT COUNT(DISTINCT asset_id) FROM file_locations \
+                  WHERE availability != 'missing'), \
+                 (SELECT COUNT(*) FROM file_locations WHERE availability != 'missing'), \
+                 (SELECT COUNT(*) FROM (SELECT asset_id FROM file_locations \
+                  WHERE availability != 'missing' GROUP BY asset_id \
+                  HAVING SUM(availability = 'online') = 0))",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
         Ok(LibraryCounts {
             unique_images: unique_images as u64,
             file_copies: file_copies as u64,
             duplicate_copies: (file_copies - unique_images) as u64,
+            offline_images: offline_images as u64,
         })
+    }
+}
+
+/// A fully hashed location ready to attach to its logical asset.
+pub struct HashedLocation<'a> {
+    pub source_id: Uuid,
+    pub relative_path: &'a PathKey,
+    pub display_path: &'a str,
+    pub hash: ContentHash,
+    /// Fingerprint captured before hashing; the hasher guarantees it held throughout.
+    pub fingerprint: &'a FileLocatorFingerprint,
+    /// Scan generation that observed this location.
+    pub generation: u64,
+}
+
+const fn algorithm_name(algorithm: HashAlgorithm) -> &'static str {
+    match algorithm {
+        HashAlgorithm::Blake3 => "blake3",
+    }
+}
+
+fn sql_length(length: u64) -> Result<i64, DbError> {
+    i64::try_from(length).map_err(|_| DbError::FileTooLarge)
+}
+
+fn sql_generation(generation: u64) -> Result<i64, DbError> {
+    i64::try_from(generation).map_err(|_| DbError::GenerationOutOfRange)
+}
+
+/// Nanoseconds since the Unix epoch, which covers 1677 through 2262.
+fn unix_nanos(time: SystemTime) -> Result<i64, DbError> {
+    let nanos = match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => i128::try_from(after.as_nanos()).ok(),
+        Err(before) => i128::try_from(before.duration().as_nanos())
+            .ok()
+            .map(|n| -n),
+    };
+    nanos
+        .and_then(|n| i64::try_from(n).ok())
+        .ok_or(DbError::TimestampOutOfRange)
+}
+
+impl Database {
+    #[cfg(test)]
+    pub(crate) fn open_in_memory_for_tests() -> Self {
+        Self::from_connection(Connection::open_in_memory().unwrap()).unwrap()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use loupe_core::{ContentHash, FileIdentity, FileLocatorFingerprint, PathKey};
+    use uuid::Uuid;
+
+    use crate::{Database, HashedLocation};
+
+    pub fn key(value: &str) -> PathKey {
+        PathKey::from_bytes(value.as_bytes().to_vec())
+    }
+
+    pub fn time(seconds: u64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    pub fn fingerprint(
+        identity: Option<&[u8]>,
+        byte_length: u64,
+        modified_at: SystemTime,
+    ) -> FileLocatorFingerprint {
+        FileLocatorFingerprint {
+            identity: identity.map(|bytes| FileIdentity::from_bytes(bytes.to_vec())),
+            byte_length,
+            modified_at,
+        }
+    }
+
+    /// Register `path` with content `digest` (length 12) at `generation`.
+    pub fn register(
+        database: &mut Database,
+        source_id: Uuid,
+        path: &str,
+        digest: u8,
+        generation: u64,
+    ) -> Uuid {
+        register_with(
+            database,
+            source_id,
+            path,
+            ContentHash::blake3([digest; 32], 12),
+            &fingerprint(None, 12, time(1)),
+            generation,
+        )
+    }
+
+    pub fn register_with(
+        database: &mut Database,
+        source_id: Uuid,
+        path: &str,
+        hash: ContentHash,
+        fingerprint: &FileLocatorFingerprint,
+        generation: u64,
+    ) -> Uuid {
+        database
+            .register_hashed_location(&HashedLocation {
+                source_id,
+                relative_path: &key(path),
+                display_path: path,
+                hash,
+                fingerprint,
+                generation,
+            })
+            .unwrap()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use loupe_core::ContentHash;
+    use loupe_core::{ContentHash, PathKey};
 
-    use super::{Database, LibraryCounts};
+    use super::test_support::{fingerprint, key, register, register_with, time};
+    use super::{Database, DbError, HashedLocation, LibraryCounts};
 
-    fn memory_db() -> Database {
-        Database::from_connection(rusqlite::Connection::open_in_memory().unwrap()).unwrap()
+    fn orphaned_at(database: &Database, asset: uuid::Uuid) -> Option<String> {
+        database
+            .connection
+            .query_row(
+                "SELECT orphaned_at FROM content_assets WHERE id = ?1",
+                [asset.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap()
     }
 
     #[test]
     fn migration_and_duplicate_locations_are_idempotent() {
-        let mut database = memory_db();
+        let mut database = Database::open_in_memory_for_tests();
         database.migrate().unwrap();
-        let source = database.add_source(b"/photos", "/photos").unwrap();
-        assert_eq!(source, database.add_source(b"/photos", "/photos").unwrap());
-        let hash = ContentHash::blake3([1; 32], 12);
-        let first = database
-            .register_hashed_location(source, b"a.raw", "a.raw", hash, "2026-01-01T00:00:00Z")
-            .unwrap();
-        let duplicate = database
-            .register_hashed_location(source, b"b.raw", "b.raw", hash, "2026-01-01T00:00:00Z")
-            .unwrap();
+        let source = database.add_source(&key("/photos"), "/photos").unwrap();
+        assert_eq!(
+            source,
+            database.add_source(&key("/photos"), "/photos").unwrap()
+        );
+        let first = register(&mut database, source, "a.raw", 1, 0);
+        let duplicate = register(&mut database, source, "b.raw", 1, 0);
         assert_eq!(first, duplicate);
-        database
-            .register_hashed_location(source, b"a.raw", "a.raw", hash, "2026-01-01T00:00:00Z")
-            .unwrap();
+        register(&mut database, source, "a.raw", 1, 0);
         assert_eq!(
             database.counts().unwrap(),
             LibraryCounts {
                 unique_images: 1,
                 file_copies: 2,
                 duplicate_copies: 1,
+                offline_images: 0,
             }
         );
     }
 
     #[test]
+    fn matching_name_size_and_time_with_different_content_stay_separate() {
+        let mut database = Database::open_in_memory_for_tests();
+        let first = database.add_source(&key("/a"), "/a").unwrap();
+        let second = database.add_source(&key("/b"), "/b").unwrap();
+        let one = register(&mut database, first, "IMG_0001.CR3", 1, 0);
+        let two = register(&mut database, second, "IMG_0001.CR3", 2, 0);
+        assert_ne!(one, two);
+        assert_eq!(database.counts().unwrap().unique_images, 2);
+    }
+
+    #[test]
     fn changed_content_relinks_location_and_orphans_old_asset() {
-        let mut database = memory_db();
-        let source = database.add_source(b"/photos", "/photos").unwrap();
-        let old = database
-            .register_hashed_location(
-                source,
-                b"a.raw",
-                "a.raw",
-                ContentHash::blake3([1; 32], 12),
-                "2026-01-01T00:00:00Z",
-            )
-            .unwrap();
-        let new = database
-            .register_hashed_location(
-                source,
-                b"a.raw",
-                "a.raw",
-                ContentHash::blake3([2; 32], 12),
-                "2026-01-02T00:00:00Z",
-            )
-            .unwrap();
+        let mut database = Database::open_in_memory_for_tests();
+        let source = database.add_source(&key("/photos"), "/photos").unwrap();
+        let old = register(&mut database, source, "a.raw", 1, 0);
+        let new = register(&mut database, source, "a.raw", 2, 0);
         assert_ne!(old, new);
         assert_eq!(database.counts().unwrap().unique_images, 1);
-        let orphaned: Option<String> = database
-            .connection
-            .query_row(
-                "SELECT orphaned_at FROM content_assets WHERE id = ?1",
-                [old.to_string()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(orphaned.is_some());
+        assert!(orphaned_at(&database, old).is_some());
+        assert!(orphaned_at(&database, new).is_none());
     }
 
     #[test]
     fn failed_location_insert_rolls_back_new_asset() {
-        let mut database = memory_db();
+        let mut database = Database::open_in_memory_for_tests();
         let missing_source = uuid::Uuid::new_v4();
-        assert!(
-            database
-                .register_hashed_location(
-                    missing_source,
-                    b"a.raw",
-                    "a.raw",
-                    ContentHash::blake3([1; 32], 12),
-                    "2026-01-01T00:00:00Z"
-                )
-                .is_err()
-        );
-        let asset_count: i64 = database
+        let fingerprint = fingerprint(Some(b"id"), 12, time(1));
+        let result = database.register_hashed_location(&HashedLocation {
+            source_id: missing_source,
+            relative_path: &key("a.raw"),
+            display_path: "a.raw",
+            hash: ContentHash::blake3([1; 32], 12),
+            fingerprint: &fingerprint,
+            generation: 0,
+        });
+        assert!(result.is_err());
+        let (assets, cached): (i64, i64) = database
             .connection
-            .query_row("SELECT COUNT(*) FROM content_assets", [], |row| row.get(0))
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM content_assets), \
+                 (SELECT COUNT(*) FROM location_hash_cache)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .unwrap();
-        assert_eq!(asset_count, 0);
+        assert_eq!((assets, cached), (0, 0));
+    }
+
+    #[test]
+    fn hash_length_must_match_fingerprint() {
+        let mut database = Database::open_in_memory_for_tests();
+        let source = database.add_source(&key("/photos"), "/photos").unwrap();
+        let fingerprint = fingerprint(None, 13, time(1));
+        let result = database.register_hashed_location(&HashedLocation {
+            source_id: source,
+            relative_path: &key("a.raw"),
+            display_path: "a.raw",
+            hash: ContentHash::blake3([1; 32], 12),
+            fingerprint: &fingerprint,
+            generation: 0,
+        });
+        assert!(matches!(result, Err(DbError::LengthMismatch)));
     }
 
     #[test]
     fn migration_and_data_survive_reopen() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("library.sqlite");
+        let root = PathKey::from_bytes(b"\x01\xff/photos".to_vec());
         let source = {
             let mut database = Database::open(&path).unwrap();
-            let source = database.add_source(b"\xff/photos", "photos").unwrap();
-            database
-                .register_hashed_location(
-                    source,
-                    b"\xff.raw",
-                    "photo.raw",
-                    ContentHash::blake3([3; 32], 42),
-                    "2026-01-01T00:00:00Z",
-                )
-                .unwrap();
+            let source = database.add_source(&root, "photos").unwrap();
+            register_with(
+                &mut database,
+                source,
+                "photo.raw",
+                ContentHash::blake3([3; 32], 42),
+                &fingerprint(None, 42, time(1)),
+                0,
+            );
             source
         };
         let mut reopened = Database::open(&path).unwrap();
-        assert_eq!(
-            reopened.add_source(b"\xff/photos", "photos").unwrap(),
-            source
-        );
+        assert_eq!(reopened.add_source(&root, "photos").unwrap(), source);
         assert_eq!(reopened.counts().unwrap().unique_images, 1);
     }
 }

@@ -94,7 +94,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use loupe_core::ContentHash;
+    use crate::test_support::{key, register};
 
     use super::{Database, SearchDocument};
 
@@ -110,27 +110,10 @@ mod tests {
 
     #[test]
     fn fts_tracks_insert_update_delete_and_keyset_pages() {
-        let mut db =
-            Database::from_connection(rusqlite::Connection::open_in_memory().unwrap()).unwrap();
-        let source = db.add_source(b"/photos", "/photos").unwrap();
-        let first = db
-            .register_hashed_location(
-                source,
-                b"a.raw",
-                "a.raw",
-                ContentHash::blake3([1; 32], 10),
-                "2026-01-01T00:00:00Z",
-            )
-            .unwrap();
-        let second = db
-            .register_hashed_location(
-                source,
-                b"b.raw",
-                "b.raw",
-                ContentHash::blake3([2; 32], 10),
-                "2026-01-01T00:00:00Z",
-            )
-            .unwrap();
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let first = register(&mut db, source, "a.raw", 1, 0);
+        let second = register(&mut db, source, "b.raw", 2, 0);
         db.upsert_search_document(first, &document("oak forest", "trees"))
             .unwrap();
         db.upsert_search_document(second, &document("pine forest", "trees"))
@@ -151,14 +134,7 @@ mod tests {
         assert!(db.delete_search_document(second).unwrap());
         assert_eq!(db.search_assets("pine", None, 10).unwrap().len(), 0);
 
-        db.register_hashed_location(
-            source,
-            b"a.raw",
-            "a.raw",
-            ContentHash::blake3([3; 32], 10),
-            "2026-01-02T00:00:00Z",
-        )
-        .unwrap();
+        register(&mut db, source, "a.raw", 3, 0);
         assert!(db.search_document_id(first).unwrap().is_some());
         assert_eq!(db.search_assets("desert", None, 10).unwrap().len(), 0);
     }

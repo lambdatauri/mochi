@@ -27,7 +27,8 @@ CREATE TABLE file_locations (
     relative_path_key BLOB NOT NULL CHECK (length(relative_path_key) > 0),
     relative_display_path TEXT NOT NULL,
     byte_length INTEGER NOT NULL CHECK (byte_length >= 0),
-    modified_at TEXT NOT NULL,
+    modified_ns INTEGER NOT NULL,
+    file_identity BLOB CHECK (file_identity IS NULL OR length(file_identity) > 0),
     last_seen_generation INTEGER NOT NULL DEFAULT 0,
     availability TEXT NOT NULL DEFAULT 'online' CHECK (availability IN ('online', 'missing', 'offline')),
     UNIQUE (source_id, relative_path_key)
