@@ -1,0 +1,53 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Frontend
+/ui/node_modules/
+/ui/dist/
+/ui/.vite/
+/ui/coverage/
+
+# Tauri and packaging output
+/dist/
+/artifacts/
+*.AppImage
+*.app.tar.gz
+*.dmg
+*.msi
+*-setup.exe
+
+# Local application state
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+/cache/
+/models/
+/runtimes/
+/downloads/
+/logs/
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.p12
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Test and coverage output
+/coverage/
+/test-results/
+/playwright-report/
+

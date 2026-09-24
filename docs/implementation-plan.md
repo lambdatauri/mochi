@@ -1,0 +1,585 @@
+# Loupe Rust-First Cross-Platform Implementation Plan
+
+## 1. Product and technology decisions
+
+Loupe will be a local-first desktop application for indexing, previewing, searching, and AI-categorizing RAW photography libraries without modifying original image files.
+
+The implementation stack is:
+
+- **Rust** for indexing, hashing, SQLite, jobs, caching, RAW processing orchestration, XMP synchronization, model management, inference, and platform integration.
+- **Tauri 2** as the cross-platform desktop shell.
+- **React, TypeScript, and Vite** for the shared user interface.
+- **LibRaw** in an isolated worker process for RAW metadata and preview extraction.
+- A managed **`llama.cpp` server sidecar** for local inference.
+- **SQLite with FTS5** for the library index and text search.
+- **BLAKE3-256 over the complete RAW file** as the canonical content identity.
+
+The intended platform sequence is:
+
+1. Windows 11 x64.
+2. macOS on Apple Silicon using Metal.
+3. Linux x64 using CPU, CUDA, or Vulkan.
+4. Intel macOS and ARM64 Windows/Linux only if later demand justifies them.
+
+Tauri uses the operating system webview rather than bundling Chromium: WebView2 on Windows, WKWebView on macOS, and WebKitGTK on Linux. Rust owns all trusted application logic. TypeScript is restricted to presentation and cannot directly access the filesystem, database, models, or child processes.
+
+### 1.1 Identity and duplicate policy
+
+A logical image is identified by:
+
+```text
+content_id = BLAKE3-256(all original file bytes)
+```
+
+The filename, folder, volume, timestamps, extension, and XMP sidecar are not part of this identity.
+
+- Byte-identical files become one logical image with multiple physical locations.
+- Preview generation and AI inference occur once per content hash.
+- Renames, copies, and moves reuse the existing metadata and analysis.
+- Library totals count unique logical images.
+- The UI separately reports file copies and duplicate copies.
+- A logical image remains available while at least one of its physical locations is online.
+
+### 1.2 Lightroom interoperability policy
+
+Loupe will interoperate with **Lightroom Classic through XMP**, not through Lightroom's undocumented `.lrcat` database.
+
+- Automatically read Lightroom-compatible keywords from existing XMP sidecars.
+- Read embedded XMP from DNG files where LibRaw exposes it.
+- Offer source-level, opt-in write-back to XMP sidecars for proprietary RAW files.
+- Preserve all existing XMP properties and keywords.
+- Add Loupe tags without propagating deletions.
+- Never edit RAW, DNG, JPEG, TIFF, or PSD contents.
+- Treat DNG keyword synchronization as import-only in the MVP because Lightroom normally embeds metadata into the DNG.
+- Do not support Lightroom Cloud synchronization in the MVP.
+
+Users whose keywords exist only in the Lightroom catalog must enable **Automatically Write Changes Into XMP** or invoke **Save Metadata to File** before Loupe can import them. Lightroom may require **Read Metadata from File** after Loupe writes new sidecar keywords.
+
+## 2. Application architecture
+
+### 2.1 Workspace layout
+
+Use a Cargo workspace containing:
+
+- `loupe-app`: Tauri entry point, command registration, window lifecycle, and dependency composition.
+- `loupe-core`: platform-independent domain types, traits, policies, and invalidation rules.
+- `loupe-db`: SQLite repositories, migrations, FTS projection, and read models.
+- `loupe-indexer`: discovery, hashing, reconciliation, and metadata extraction.
+- `loupe-xmp`: secure XMP parsing, keyword mapping, merging, and backups.
+- `loupe-jobs`: persistent queue, scheduling, retries, cancellation, and progress.
+- `loupe-cache`: preview and artifact storage.
+- `loupe-inference`: runtime/model manifests and inference providers.
+- `loupe-platform`: Windows, macOS, and Linux adapters.
+- `loupe-preview-worker`: isolated LibRaw executable.
+- `ui`: React and TypeScript frontend.
+
+Use these primary dependencies:
+
+- `tokio` for asynchronous orchestration.
+- `rusqlite` with bundled SQLite and FTS5.
+- `serde` and `serde_json` for IPC and worker protocols.
+- `reqwest` with `rustls` for downloads and inference HTTP.
+- `tracing` for structured logs.
+- `thiserror` for typed library errors; use `anyhow` only at executable boundaries.
+- `blake3` for content hashing.
+- `sha2` for downloaded artifact verification.
+- `uuid` for persistent identities.
+
+Pin Rust and frontend dependencies in lockfiles. Audit licenses and known vulnerabilities in CI.
+
+### 2.2 Core interfaces
+
+Define platform-independent traits for:
+
+- `SourceScanner`
+- `ContentHasher`
+- `FileIdentityProvider`
+- `SourceAvailabilityMonitor`
+- `MetadataReader`
+- `XmpSynchronizer`
+- `PreviewGenerator`
+- `InferenceProvider`
+- `ArtifactManager`
+- `JobRepository`
+- `CacheStore`
+- `PlatformPaths`
+- `CredentialStore`
+- `ProcessSupervisor`
+- `ApplicationUpdater`
+
+Principal shared types include:
+
+- `ContentHash { algorithm, digest, byte_length }`
+- `FileLocatorFingerprint { platform_file_id, size, modified_at }`
+- `FileLocation { source_id, relative_path, availability }`
+- `PreviewDescriptor { content_hash, relative_path, sha256, dimensions, generator_version }`
+- `Keyword { normalized_value, display_value, hierarchy, origins }`
+- `AnalysisResult { description, tags, categories }`
+- `InferenceProfile`
+- `ProcessingState`
+- `ProgressSnapshot`
+
+Avoid platform conditionals in domain crates. Windows, macOS, and Linux behavior belongs behind traits in `loupe-platform`. Unsafe Rust is forbidden throughout the workspace except in the isolated LibRaw FFI module.
+
+### 2.3 Platform adapters
+
+| Capability | Windows | macOS | Linux |
+|---|---|---|---|
+| File identity | Volume GUID/serial and NTFS file ID | Device ID and inode/resource identity | Device ID and inode |
+| Child cleanup | Windows Job Object | Process group | Process group |
+| Credential storage | Credential Manager | Keychain | Secret Service |
+| GPU paths | CUDA, Vulkan, CPU | Metal, CPU | CUDA, Vulkan, CPU |
+| Source monitoring | Volume/device notifications | Disk Arbitration | udev/mount monitoring |
+| Package | Signed NSIS installer | Signed/notarized app in DMG | AppImage initially |
+
+Resolve application paths through `PlatformPaths`:
+
+| Data | Windows | macOS | Linux |
+|---|---|---|---|
+| Database/settings | `%LOCALAPPDATA%\Loupe\Data` | `~/Library/Application Support/Loupe` | `$XDG_DATA_HOME/loupe` |
+| Cache | `%LOCALAPPDATA%\Loupe\Cache` | `~/Library/Caches/Loupe` | `$XDG_CACHE_HOME/loupe` |
+| Logs | `%LOCALAPPDATA%\Loupe\Logs` | `~/Library/Logs/Loupe` | `$XDG_STATE_HOME/loupe` |
+
+Use documented home-directory fallbacks when XDG variables are unset. Persist cache-relative paths rather than native absolute cache paths.
+
+### 2.4 Tauri IPC and frontend security
+
+The React frontend receives no general filesystem or shell permissions. Expose narrow typed Tauri commands such as:
+
+- `get_dashboard`
+- `list_assets`
+- `get_asset`
+- `add_source`
+- `remove_source`
+- `rescan_source`
+- `pause_processing`
+- `resume_processing`
+- `retry_failed`
+- `get_settings`
+- `update_settings`
+- `list_model_profiles`
+- `activate_model`
+- `install_artifact`
+- `cancel_download`
+- `reprocess_existing`
+- `set_xmp_writeback`
+- `sync_xmp`
+- `restore_xmp_backup`
+
+Generate matching TypeScript request/response definitions from Rust IPC types or verify both sides against a shared schema in CI.
+
+Publish throttled Tauri events for progress, source availability, download progress, and runtime state. Events tell the frontend to refresh; SQLite remains authoritative.
+
+Serve previews through a custom `loupe-preview://<asset-id>` protocol. Rust resolves the asset ID through SQLite and returns only the registered preview, so the webview never receives arbitrary local paths.
+
+Apply a strict Content Security Policy:
+
+- No remote scripts or inline script execution.
+- No arbitrary navigation.
+- Network access only through Rust commands.
+- Development tools disabled in production.
+- Tauri capabilities explicitly scoped per window.
+
+Use React and TypeScript in strict mode, Vite for builds, TanStack Virtual for the image grid, a small store for transient UI state, Vitest and Testing Library for components, and Playwright for critical packaged-app flows. Domain rules remain in Rust.
+
+## 3. Database, indexing, hashing, and metadata
+
+### 3.1 SQLite design
+
+Use one serialized writer actor, WAL mode, foreign keys, busy timeouts, embedded SQL migrations, batched writes, and a small read-connection pool with keyset pagination.
+
+Principal tables:
+
+- `library_sources`
+  - Source path, canonical path, platform volume identity, availability, XMP write-back setting, scan generation, and timestamps.
+- `content_assets`
+  - Logical image ID, BLAKE3 digest, byte length, discovery time, RAW metadata, and aggregate availability.
+  - Unique constraint on `(hash_algorithm, content_hash, byte_length)`.
+- `file_locations`
+  - Logical asset, source, relative/canonical path, file identity, size, timestamps, last-seen generation, availability, and sidecar path.
+- `location_hash_cache`
+  - Platform file identity, size, modification time, content hash, and verification time.
+- `previews`
+  - Content asset, generator version, cache-relative path, SHA-256, dimensions, status, timestamps, and error.
+- `model_profiles`
+  - Preset/custom/server identity and runtime requirements.
+- `analyses`
+  - Content asset, preview hash, model identity, prompt version, structured result, status, duration, attempts, and error.
+- `keywords`
+  - Normalized and display forms plus optional hierarchy.
+- `asset_keywords`
+  - Asset, keyword, origin (`lightroom_xmp`, `loupe_ai`, or `loupe_user`), and timestamps.
+- `location_keywords`
+  - Keywords imported from each location's XMP, preserving provenance when duplicate copies have different sidecars.
+- `categories` and `asset_categories`.
+- `xmp_states`
+  - Location, last-read hash, modification time, last-write hash, status, and conflict/error.
+- `search_documents` plus an external-content FTS5 index.
+- `jobs`, `artifact_installations`, `settings`, and `schema_migrations`.
+
+Do not add a vector database or semantic embeddings in the MVP.
+
+### 3.2 Full-content hashing
+
+The discovery pipeline is:
+
+```text
+discover location
+  -> reuse or calculate full hash
+  -> attach to or create logical asset
+  -> read metadata and XMP
+  -> generate preview
+  -> run inference
+  -> update search projection
+```
+
+For each newly discovered location:
+
+1. Read size, modification time, and platform file identity.
+2. Reuse a verified hash only when the same physical identity, size, and modification time are already recorded.
+3. Otherwise open the original read-only and stream every byte through BLAKE3.
+4. Capture size and modification time before and after hashing.
+5. If either changes during hashing, discard the result and retry later.
+6. Upsert the logical asset by BLAKE3 digest and byte length.
+7. Attach the physical location to that logical asset.
+8. Reuse an existing preview and analysis when the content identity already exists.
+
+Use a bounded buffer with source-aware concurrency:
+
+- At most two simultaneous hash streams globally.
+- At most one hash stream per physical volume by default.
+- Configurable concurrency for SSD-heavy systems.
+- Progress reported in both files and bytes.
+- Pause/resume support with every completed hash persisted immediately.
+
+A timestamp change forces rehashing but not automatic AI invalidation. If the complete content hash is unchanged, reuse the existing preview and analysis. If it changes, relink the location to the new logical asset.
+
+Hard links with the same platform identity may reuse a verified hash immediately. BLAKE3-256 collision risk is accepted as negligible; byte length remains part of the uniqueness constraint.
+
+### 3.3 Source scanning and reconciliation
+
+- Accept multiple folders and mounted disk roots.
+- Scan recursively without following symbolic links, junctions, or reparse points by default.
+- Warn about overlapping source roots.
+- Recognize common LibRaw-compatible RAW extensions and validate candidates through LibRaw.
+- Open originals read-only and never create XMP unless write-back is explicitly enabled.
+- Use scan generations to reconcile missing locations.
+- Do not mark individual files missing when the entire source is unavailable.
+- Recognize removable volumes after drive-letter or mount-point changes.
+- Use filesystem watchers for responsiveness, but treat full scans as authoritative.
+- Retain a logical asset when one location disappears but another copy remains.
+- Retain metadata and previews as offline when every location is unavailable.
+
+### 3.4 Statistics
+
+Display:
+
+- **Unique images:** logical content assets with at least one retained location.
+- **File copies:** retained physical locations.
+- **Duplicate copies:** file copies minus unique images.
+- **Processed:** unique images with a valid current analysis.
+- **Unprocessed:** unique images without a valid current analysis.
+- **Offline images:** unique images for which every known location is unavailable.
+- **Processing progress:** processed unique images divided by total unique images.
+
+The detail view lists every location, source, availability state, and XMP synchronization status.
+
+## 4. Lightroom/XMP synchronization
+
+### 4.1 Import
+
+For each physical location:
+
+1. Look for an adjacent `.xmp` sidecar.
+2. For DNG, also read embedded XMP exposed by the metadata layer.
+3. Parse XML with DTD and external-entity processing disabled.
+4. Import flat keywords from the Dublin Core subject list.
+5. Import Lightroom hierarchical keywords when present.
+6. Normalize keywords for search while preserving their spelling and hierarchy for display/export.
+7. Store location-level provenance.
+8. Recompute the logical asset's effective keywords as the union of all location keywords, Loupe AI tags, and Loupe user tags.
+
+A sidecar change updates keywords and search projection only. It does not invalidate the preview or AI analysis.
+
+### 4.2 Additive write-back
+
+XMP write-back is disabled by default and enabled per source. For every online proprietary RAW location in an enabled source:
+
+- Preserve existing namespaces, develop settings, ratings, labels, copyright, and keywords.
+- Never touch `.acr` sidecars.
+- Add Loupe AI/user tags to the flat keyword list.
+- Add hierarchical entries as `Loupe|AI|<tag>` and `Loupe|Category|<category>`.
+- Never remove or rename existing Lightroom keywords.
+- Never propagate tag deletions from Loupe to XMP.
+- Do not write Loupe's generated description into Lightroom metadata in the MVP.
+- If no sidecar exists, create a minimal valid XMP sidecar containing only required namespaces and Loupe keywords.
+- If a source is read-only, mark export pending/error without affecting indexing.
+
+For byte-identical content with multiple locations, write to every online location whose source has XMP write-back enabled. Disabled or read-only sources remain unchanged.
+
+Safe-write sequence:
+
+1. Read and hash the current sidecar.
+2. Parse and create the merged document while preserving unknown semantic content.
+3. Immediately before replacement, verify that hash and timestamp still match.
+4. If the sidecar changed concurrently, abort and re-read rather than overwrite it.
+5. Write a temporary file in the same directory.
+6. Flush and atomically replace the sidecar.
+7. Retain the previous sidecar in Loupe's application-data backup store.
+8. Keep the last three versions per location for 30 days and expose an undo action.
+
+If XMP is malformed or cannot be merged safely, import any readable keywords but refuse write-back and surface a diagnostic. Never replace malformed XMP with a newly generated file.
+
+## 5. RAW previews and cache
+
+### 5.1 LibRaw worker
+
+Build and pin LibRaw for:
+
+- `x86_64-pc-windows-msvc`
+- `aarch64-apple-darwin`
+- `x86_64-unknown-linux-gnu`
+
+The isolated worker communicates using newline-delimited JSON over standard input/output.
+
+For each unique content asset:
+
+1. Select an available physical location.
+2. Extract the largest embedded preview.
+3. Apply orientation and convert to sRGB.
+4. If the preview is missing, unsupported, corrupt, or below 1024 pixels on its long edge, perform a half-resolution demosaic with camera white balance.
+5. Resize without upscaling to a maximum 1536-pixel long edge.
+6. Encode an 8-bit sRGB JPEG at quality 85.
+7. Write to a temporary file, calculate SHA-256, and atomically move it into the cache.
+
+Preview cache keys contain the content hash and preview-generator version. If one duplicate location is offline or corrupt, retry from another location with the same hash.
+
+Run at most two preview workers concurrently, enforce per-file time and memory limits, and restart a worker after a native crash without terminating the UI.
+
+### 5.2 Cache lifecycle
+
+The configurable cache contains:
+
+- `previews/`
+- `models/`
+- `runtimes/`
+- `downloads/`
+
+Defaults:
+
+- 20 GB preview limit, adjustable or unlimited.
+- LRU eviction only for previews.
+- Never automatically remove the active model or runtime.
+- Preserve previews belonging to offline sources.
+- Pause cache writes and downloads below 2 GB free space.
+- Relocate cache through copy, verification, atomic setting switch, and optional removal of the old cache.
+- Reconcile stale temporary and orphaned files at startup.
+- Clearing a preview makes it regenerable but does not invalidate completed analysis unless the source content or prompt changes.
+
+## 6. Local inference and model management
+
+Use a Loupe-managed `llama-server` sidecar downloaded on demand. Do not link `llama.cpp` into the Tauri process.
+
+| Runtime | Windows x64 | macOS arm64 | Linux x64 |
+|---|---|---|---|
+| Bonsai fork | CUDA, CPU | Metal, CPU | CUDA, CPU |
+| Upstream `llama.cpp` | CUDA, Vulkan, CPU | Metal, CPU | CUDA, Vulkan, CPU |
+
+### 6.1 Model profiles
+
+- **Bonsai default:** publisher Q1 GGUF plus matching Q8 vision projector, using a pinned compatible Prism ML fork.
+- **Qwen 3.8 alternative:** reproducibly generated, Loupe-tested Q4-class GGUF plus matching projector derived from the official model.
+- **Custom GGUF:** user-selected local model and projector referenced in place and capability-tested.
+- **External server:** advanced loopback OpenAI-compatible endpoint and model name.
+
+Before the main UI implementation, complete a feasibility gate proving:
+
+1. Bonsai image inference through `llama-server` on Windows CPU.
+2. Bonsai image inference on Windows CUDA.
+3. Structured output with the planned prompt.
+4. Acceptable preview-to-result throughput on representative photographs.
+5. Apple Silicon Metal compatibility before the macOS release.
+
+Do not silently substitute another model if Bonsai's required vision path fails.
+
+### 6.2 Runtime lifecycle
+
+- Bind to `127.0.0.1` on a random port.
+- Generate a per-launch bearer token.
+- Launch in a Windows Job Object or Unix process group.
+- Load one model and process one image at a time.
+- Send preview bytes as a data URL.
+- Terminate the sidecar with Loupe.
+- Retry one failed GPU initialization using CPU.
+- Sanitize runtime logs before display.
+
+Restrict external endpoints to loopback in the MVP. Store credentials in the platform credential store and run health, model-list, and multimodal probes before activation.
+
+### 6.3 Artifact management
+
+Use a signed manifest containing:
+
+- Artifact ID and version.
+- OS, architecture, and backend.
+- Compatible model identities.
+- Source commit and license.
+- URL, compressed and expanded sizes, and SHA-256.
+- Minimum driver/capability requirements.
+- Known-good rollback version.
+
+Require consent before large downloads. Support disk-space preflight, resume, cancellation, verification, staged extraction, smoke testing, atomic activation, and rollback. Never silently replace a model or trigger library-wide reprocessing.
+
+### 6.4 Analysis schema
+
+Use prompt schema `loupe-photo-v1`:
+
+```json
+{
+  "description": "One or two objective sentences.",
+  "tags": ["5–20 lowercase searchable tags"],
+  "categories": ["1–3 controlled category IDs"]
+}
+```
+
+Controlled categories:
+
+```text
+people, animals, nature, landscape, architecture, interiors, street,
+travel, events, sports, food, product, vehicles, art-abstract,
+documents, other
+```
+
+Use temperature `0.1`, a 256-token output limit, and direct/non-thinking mode when supported. Validate in Rust, normalize and deduplicate tags, reject unknown categories, and retry malformed output once.
+
+An analysis is keyed by:
+
+```text
+content hash + preview hash + model identity + prompt version
+```
+
+Changing the active model affects future work. Existing analyses remain valid until the user explicitly chooses to reprocess them.
+
+## 7. Persistent jobs and user interface
+
+### 7.1 Job pipeline
+
+Persist these job types:
+
+- Source reconciliation.
+- Full-file hashing.
+- Metadata/XMP import.
+- Preview generation.
+- AI analysis.
+- Search projection.
+- XMP write-back.
+- Cache relocation.
+- Artifact download/update.
+
+Persist jobs before execution. Use bounded Tokio channels while SQLite remains authoritative. Recover expired running leases after crashes, propagate cancellation, and retry transient failures up to three times with exponential backoff.
+
+Hashing and XMP import precede preview and inference scheduling so duplicate content is collapsed before expensive work. The MVP processes only while Loupe is running; it does not install a service or login agent.
+
+### 7.2 UI
+
+Dashboard:
+
+- Unique images.
+- File copies and duplicate copies.
+- Processed and unprocessed images.
+- Failed and offline images.
+- Hashing, preview, inference, and download progress.
+- Queue depth and processing rate.
+- Active model and backend.
+
+Library:
+
+- Virtualized thumbnail grid.
+- Full-text search across description, tags, categories, filename, and folder.
+- Source, status, category, and tag filters.
+- Detail panel with AI description, tags, RAW metadata, locations, availability, and errors.
+- Duplicate-locations panel with show-in-folder actions.
+
+Lightroom/XMP settings per source:
+
+- Import status.
+- Write-back enabled or disabled.
+- Pending exports.
+- Conflicts and errors.
+- Last synchronization time.
+- Restore previous sidecar action.
+
+## 8. Packaging and updates
+
+Use Tauri's platform bundling:
+
+- Windows: signed per-user NSIS installer using system WebView2.
+- macOS: signed, hardened, notarized Apple Silicon application distributed in a DMG.
+- Linux: AppImage built on the oldest supported glibc/WebKitGTK base image.
+
+Build each target on a native CI runner. Include LibRaw and the preview worker but download model and inference artifacts only after explicit consent. Generate SBOMs and third-party notices.
+
+Keep application updates separate from model/runtime updates.
+
+## 9. Test and acceptance plan
+
+### 9.1 Automated and fixture testing
+
+- Unit-test fingerprints, invalidation, cache rules, taxonomy validation, retries, and artifact verification.
+- Property-test path normalization and job-state transitions.
+- Test full BLAKE3 hashing across renames, copies, hard links, timestamp changes, interrupted reads, and files modified during hashing.
+- Verify byte-identical files create one logical asset and reuse preview/analysis.
+- Verify different content with matching filename, size, or capture time remains separate.
+- Integration-test SQLite migrations, FTS synchronization, writer serialization, pagination, and crash recovery.
+- Maintain a licensed RAW corpus covering supported formats, orientations, missing previews, bitmap previews, unusual color profiles, and corruption.
+- Maintain XMP fixtures containing flat and hierarchical keywords, namespaces, develop settings, ratings, Unicode, malformed XML, and concurrent changes.
+- Verify additive XMP write-back preserves every pre-existing semantic property.
+- Test sidecar atomic replacement, conflict refusal, backup, and restoration.
+- Test model timeouts, crashes, malformed JSON, missing vision support, wrong projectors, and backend fallback.
+- Run end-to-end tests for add source, hash, deduplicate, preview, analyze, search, restart, disconnect, and reconnect.
+- Hash originals before and after processing to prove Loupe never modifies them.
+- Performance-test 100,000 logical assets, virtualized scrolling, and representative FTS/filter queries under 200 ms.
+- Test Windows WebView2, macOS WKWebView, and Linux WebKitGTK separately.
+
+### 9.2 Acceptance criteria
+
+- Renaming or copying a RAW never causes a second preview or AI analysis after its full hash is known.
+- Two byte-identical files appear as one image with two locations.
+- Statistics distinguish unique images from file copies.
+- Lightroom-exported XMP keywords become searchable in Loupe.
+- Opt-in write-back adds Loupe keywords without removing or changing existing Lightroom metadata.
+- A concurrent Lightroom edit causes a detected conflict rather than a silent overwrite.
+- Originals remain byte-identical after every Loupe operation.
+- A stopped or crashed application resumes without repeating valid completed work.
+- The shared core contains no Windows-only filesystem, process, path, or credential assumptions.
+- The same application/core code compiles for `win-x64`, `osx-arm64`, and `linux-x64`; only adapters and packaging differ.
+
+## 10. Major risks and exclusions
+
+### Major risks
+
+- **Initial hashing cost:** complete content hashing is I/O intensive. Bound work per volume, expose byte progress, support pause/resume, and reuse verified hashes.
+- **Duplicate XMP differences:** identical RAW copies may have different sidecars. Preserve per-location provenance and expose their union at the logical image level.
+- **Catalog-only Lightroom keywords:** these remain invisible until Lightroom exports XMP. Explain the required Lightroom setting in onboarding.
+- **DNG write-back:** writing Lightroom-compatible DNG keywords would modify the original, so it remains unsupported.
+- **Extensible XMP:** refuse write-back whenever existing XML cannot be preserved safely.
+- **Bonsai runtime maturity:** make multimodal CPU/CUDA feasibility a release gate.
+- **Webview differences:** avoid browser-edge APIs and test all supported platform webviews.
+- **LibRaw FFI:** isolate all unsafe/native behavior in the preview worker.
+- **macOS security:** validate notarization and hardened-runtime behavior for downloaded sidecars before macOS release.
+- **Linux fragmentation:** publish a supported distribution/backend matrix and retain CPU fallback.
+
+### Explicit MVP exclusions
+
+- Direct `.lrcat` database access.
+- Lightroom Cloud APIs.
+- Embedded DNG/JPEG/TIFF metadata writes.
+- Destructive two-way keyword deletion.
+- Lightroom ratings, flags, and color-label synchronization.
+- Semantic/vector search.
+- Face recognition.
+- Visually similar duplicate detection.
+- RAW editing or XMP develop-setting changes.
+- Cloud inference.
+- Processing after Loupe exits.
+- Intel macOS, Windows ARM64, and Linux ARM64.
+- Sandboxed Flatpak or app-store distribution.
