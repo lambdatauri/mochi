@@ -116,14 +116,14 @@ Items that are plain fixes with no product choice (backup before replace in §4.
 - Reference GPU (model / VRAM):
 - Reference CPU and RAM:
 
-**Answer:**
+**Answer:** Generate a versioned list of supported OS/backend/hardware configurations from native release tests. Have the app detect CPU, GPU, driver, memory, and runtime capabilities on each machine, then probe the selected backend. Do not require one fixed reference machine.
 
 **D2. Throughput pass thresholds.** Minimum acceptable end-to-end (preview + inference) rate:
 - CUDA on reference GPU: ____ images/hour
 - CPU on reference CPU: ____ images/hour
 - Rec: pick so the reference library finishes in ≤ 1 week of normal app uptime on GPU. Example: 50k images over 7 days × 8 h/day needs ≈ 900 images/hour.
 
-**Answer:**
+**Answer:** Measure and publish throughput for each supported configuration. The app measures its own processing rate and estimates the pending library's completion time; there is no single global images/hour threshold.
 
 **D3. What if CPU passes validity but fails throughput?** "CPU fallback must remain available."
 - a) CPU stays available but is labeled "slow"; Windows support can still be claimed on CUDA alone.

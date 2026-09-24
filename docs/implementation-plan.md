@@ -41,7 +41,7 @@ The filename, folder, volume, timestamps, extension, and XMP sidecar are not par
 - Library totals count unique logical images.
 - The UI separately reports file copies and duplicate copies.
 - A logical image remains available while at least one of its physical locations is online.
-- When a location's content changes (for example, Lightroom embedding metadata into a DNG) and the new content produces a byte-identical preview, reuse the prior analysis for the new logical asset instead of re-running inference. A secondary image-data hash that excludes embedded XMP may replace this rule after the MVP.
+- Any byte change, including Lightroom embedding metadata into a DNG, produces a new logical asset. If the same location's new content yields a byte-identical generated preview, reuse its prior analysis under the new content hash while retaining both content identities and provenance. Do not reuse an analysis across unrelated locations based on preview equality alone. A separately validated image-data identity may replace this same-location rule after the MVP.
 - A logical asset left with no locations after a relink is marked orphaned. Its preview and analysis are garbage-collected after 30 days unless a matching location reappears.
 
 ### 1.2 Lightroom interoperability policy
@@ -138,6 +138,10 @@ Avoid platform conditionals in domain crates. Windows, macOS, and Linux behavior
 | Source monitoring | Volume/device notifications | Disk Arbitration | udev/mount monitoring |
 | Package | Signed NSIS installer | Signed/notarized app in DMG | AppImage initially |
 
+Maintain a versioned supported-configuration matrix in the signed runtime manifest, with a bundled snapshot for offline startup. This is also the Linux distribution/backend matrix; do not maintain a second conflicting list. Each row names model and projector revisions, prompt version, OS/build and architecture, runtime/backend and artifact ID, tested CPU feature or GPU architecture/compute capability, minimum driver, RAM/VRAM or unified memory, disk requirement, run configuration, native test evidence, measured throughput, and status (`candidate`, `certified`, or `withdrawn`). Only a row with completed native package and inference smoke tests is `certified`. A matching device is eligible for a local probe, not automatically certified; unknown devices are shown as unverified. Do not claim a GPU or backend supported from its marketing name alone. Default Bonsai support rows cover its tested Prism ML runtime backends; Vulkan for Custom GGUF on upstream `llama.cpp` is a separate, unverified path until tested.
+
+At startup, `loupe-platform` reports `PlatformCapabilities`: OS/build and architecture, CPU feature flags and total/available RAM, every GPU's vendor/device ID, driver, compute capability or API level, available VRAM or unified-memory budget, power state, and free artifact/cache space where the OS exposes them. Unknown values stay unknown, never silently pass a minimum. Rust compares these capabilities with signed rows. An unverified device may be probed only after explicit opt-in; a known device below a minimum is disabled with a reason. After download consent and disk preflight, verify the manifest and artifacts, then run bounded health, model-list, backend-offload, and bundled licensed-image probes before activation. Store probe results in SQLite keyed by capability fingerprint, matrix version, artifact, model/projector, prompt, and app version. Re-probe after any of those inputs changes or repeated runtime failures. A separately verified CPU runtime must be installed before activating a GPU profile so CPU fallback stays available. External servers undergo health/model/vision probes but remain labeled unverified. Show the measured local processing rate, updated with sustained processing data, and estimated time for the pending library so users can choose a backend.
+
 Resolve application paths through `PlatformPaths`:
 
 | Data | Windows | macOS | Linux |
@@ -194,6 +198,8 @@ Use React and TypeScript in strict mode, Vite for builds, TanStack Virtual for t
 
 Use one serialized writer actor, WAL mode, foreign keys, busy timeouts, embedded SQL migrations, batched writes, and a small read-connection pool with keyset pagination.
 
+Store lossless native path keys produced by `loupe-platform` as BLOBs for source/location identity, plus separate display strings for the UI. Never identify a path by lossy UTF-8 conversion; path comparison and case behavior belong in platform adapters.
+
 Principal tables:
 
 - `library_sources`
@@ -222,6 +228,7 @@ Principal tables:
   - Location, last-read hash, modification time, last-write hash, status, and conflict/error.
 - `search_documents` plus an external-content FTS5 index.
 - `jobs`, `artifact_installations`, `settings`, and `schema_migrations`.
+- `capability_probes`, keyed by capability fingerprint, signed matrix version, artifact/model/projector identity, prompt version, app version, and backend; retain outcome, timing, timestamp, and diagnostic.
 
 Do not add a vector database or semantic embeddings in the MVP.
 
@@ -242,7 +249,7 @@ discover location
 For each newly discovered location:
 
 1. Read size, modification time, and platform file identity.
-2. Reuse a verified hash only when the same physical identity, size, and modification time are already recorded.
+2. Reuse a verified hash only when the same trustworthy local physical identity, size, and modification time are already recorded. Include volume identity and an available creation/change token in the fingerprint; [file IDs can be recycled](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information). If identity or timestamp fidelity is uncertain, hash the full file.
 3. Otherwise open the original read-only and stream every byte through BLAKE3.
 4. Capture size and modification time before and after hashing.
 5. If either changes during hashing, discard the result and retry later.
@@ -270,7 +277,7 @@ Hard links with the same platform identity may reuse a verified hash immediately
 
 - Accept multiple folders and mounted disk roots.
 - Scan recursively without following symbolic links, junctions, or reparse points by default.
-- Warn about overlapping source roots.
+- Reject overlapping source roots in the MVP. A file reachable through two source roots must not be counted as two copies.
 - Recognize common LibRaw-compatible RAW extensions and validate candidates through LibRaw.
 - Open originals read-only and never create XMP unless write-back is explicitly enabled.
 - Use scan generations to reconcile missing locations.
@@ -279,7 +286,7 @@ Hard links with the same platform identity may reuse a verified hash immediately
 - Use filesystem watchers for responsiveness, but treat full scans as authoritative.
 - Retain a logical asset when one location disappears but another copy remains.
 - Retain metadata and previews as offline when every location is unavailable.
-- Network sources (SMB/NAS) are allowed but labeled experimental. They are scan-only (no watchers), and hash reuse uses relative path, size, and modification time because platform file IDs are unreliable over the network.
+- Network sources (SMB/NAS) are allowed but labeled experimental. They are scan-only (no watchers), read-only for XMP write-back, and fully rehashed on reconciliation unless a future adapter establishes a trustworthy stable identity. Relative path, size, and modification time alone never authorize hash reuse; [network file information may be partial](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle).
 - Skip cloud-sync placeholders (OneDrive Files On-Demand, Dropbox, iCloud dataless files) by default, because reading them makes the sync client download the whole file. Detect them through platform attributes such as `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` and `FILE_ATTRIBUTE_OFFLINE`, report the skipped count, and offer a per-source opt-in to download and index them.
 - If a RAW's camera is not supported by LibRaw yet, index it from its embedded preview and mark it limited support, provided embedded-preview extraction is cheap to add. Otherwise reject it in the MVP. Decide during the preview-worker milestone.
 
@@ -288,7 +295,7 @@ Hard links with the same platform identity may reuse a verified hash immediately
 Display:
 
 - **Unique images:** logical content assets with at least one retained location.
-- **File copies:** retained physical locations.
+- **File copies:** retained file paths, including hard links; this measures indexed locations, not independent disk storage.
 - **Duplicate copies:** file copies minus unique images.
 - **Processed:** unique images with any completed analysis, including analyses from a previously active model.
 - **Analyzed with older model:** processed images whose analysis does not come from the active model.
@@ -329,19 +336,21 @@ XMP write-back is disabled by default and enabled per source. For every online p
 - Do not write Loupe's generated description into Lightroom metadata in the MVP.
 - If no sidecar exists, create a minimal valid XMP sidecar containing only required namespaces and Loupe keywords.
 - If a source is read-only, mark export pending/error without affecting indexing.
+- Refuse write-back on network sources, cloud placeholders, symbolic links, and filesystems where safe same-directory replacement and verified backup cannot be established. Import remains available.
 
 For byte-identical content with multiple locations, write to every online location whose source has XMP write-back enabled. Disabled or read-only sources remain unchanged.
 
-Safe-write sequence:
+Candidate safe-write sequence for an existing sidecar:
 
 1. Read and hash the current sidecar.
 2. Parse and create the merged document while preserving unknown semantic content.
-3. Immediately before replacement, verify that hash and timestamp still match.
-4. If the sidecar changed concurrently, abort and re-read rather than overwrite it.
-5. Copy the previous sidecar into Loupe's application-data backup store and verify the copy.
-6. Write a temporary file in the same directory.
-7. Flush and atomically replace the sidecar.
-8. Keep the last three versions per location for 30 days and expose an undo action.
+3. Copy the previous sidecar into Loupe's application-data backup store and verify the copy.
+4. Write and flush a temporary file in the same directory.
+5. Immediately before replacement, verify that hash, timestamp, and file identity still match. If any value changed, discard the merge and re-read.
+6. Atomically replace the sidecar and flush its containing directory where supported. Refuse the write if the filesystem cannot provide a safe replacement; do not fall back to delete-then-create.
+7. Keep the last three versions per location for 30 days and expose an undo action.
+
+If no sidecar exists, create it without overwriting a sidecar another process created in the meantime. The sequence above is only optimistic conflict detection: an external writer can race after the final check, and the backup may not contain that writer's new edit. Atomic [Windows replacement](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilea) or [POSIX rename](https://man7.org/linux/man-pages/man2/rename.2.html) does not by itself provide a compare-and-swap of the old content. Require native, platform-specific tests proving no lost update with supported Lightroom behavior before enabling write-back. If an enforceable protocol is unavailable, ship import-only on that platform; do not use the optimistic sequence as a fallback. Tell users to close Lightroom and other metadata writers during Loupe export even on platforms where write-back passes the gate.
 
 If XMP is malformed or cannot be merged safely, import any readable keywords but refuse write-back and surface a diagnostic. Never replace malformed XMP with a newly generated file.
 
@@ -404,7 +413,7 @@ Use a Loupe-managed `llama-server` sidecar downloaded on demand. Do not link `ll
 
 ### 6.1 Model profiles
 
-- **Bonsai default:** publisher Q1 GGUF plus matching Q8 vision projector, using a pinned compatible Prism ML fork.
+- **Bonsai default:** publisher [Bonsai 27B Q1 GGUF and matching Q8 vision projector](https://huggingface.co/prism-ml/Bonsai-27B-gguf), using a pinned compatible [Prism ML `llama.cpp` fork](https://github.com/PrismML-Eng/llama.cpp). Smaller Bonsai text-only models do not satisfy the vision gate.
 - **Custom GGUF:** user-selected local model and projector referenced in place and capability-tested.
 - **External server:** advanced loopback OpenAI-compatible endpoint and model name.
 
@@ -413,15 +422,19 @@ Before the main UI implementation, complete a feasibility gate proving:
 1. Bonsai image inference through `llama-server` on Windows CPU.
 2. Bonsai image inference on Windows CUDA.
 3. Structured output with the planned prompt.
-4. Acceptable preview-to-result throughput on representative photographs.
+4. Measured preview-to-result throughput on representative photographs for every configuration proposed as supported.
 5. Apple Silicon Metal compatibility before the macOS release.
 
 Gate pass criteria:
 
-- Throughput is measured end to end, preview to result, against per-backend thresholds recorded in the gate ADR.
-- Quality is scored on at least 50 representative images across the listed scene types by the project owner. Each image gets description accuracy 0–2, tag relevance 0–2, and a hallucination yes/no. Pass requires a mean score of at least 1.5 on both scales and hallucinations in at most 5% of images.
-- If CPU inference produces valid, acceptable-quality results but misses its throughput threshold, CPU remains available and is labeled slow in the UI. Windows support may be claimed on the CUDA result alone.
+- Generate the first supported-configuration candidates from available native hardware and runtime requirements. Measure from a ready JPEG preview to validated result on the same image set for CPU and CUDA; report model cold-start and RAW preview generation separately. Publish median, 95th-percentile, and sustained images/hour for each validated row, along with estimated time for 10,000 images. Do not infer a universal rate from one GPU or CPU.
+- Freeze at least 50 licensed representative images and the scoring rubric before testing. The project owner scores each image for description accuracy 0–2, tag relevance 0–2, and hallucination yes/no. Pass requires a mean score of at least 1.5 on both scales and hallucinations in at most 5% of images.
+- CPU remains available when inference is valid and quality passes, even if its measured rate is slow; label the measured rate in the UI. Windows CUDA support may be claimed independently after its native gate passes.
 - The gate blocks only inference-dependent work. Hashing, SQLite, indexing, and XMP crates may proceed in parallel.
+
+Run Windows CPU and CUDA checks in native Windows builds; WSL results are diagnostic only. Keep the full UI and end-to-end processing pipeline behind the gate, while independent core crates may progress.
+
+Keep the gate evidence reproducible: pin the model and projector revision, runtime source commit, artifact sizes and SHA-256, prompt version, test image set, hardware and driver, run configuration, per-image timings, validation failures, and human quality scores. A successful API response or valid JSON alone does not pass the gate.
 
 Do not silently substitute another model if Bonsai's required vision path fails. If Bonsai fails the gate, evaluate a named alternative model as the default through a plan amendment and a release-gate ADR.
 
@@ -434,6 +447,7 @@ Do not silently substitute another model if Bonsai's required vision path fails.
 - Send preview bytes as a data URL.
 - Terminate the sidecar with Loupe.
 - Retry one failed GPU initialization using CPU, and show a persistent banner stating the fallback and its reason.
+- Install and probe the separate CPU runtime artifact before enabling a GPU profile; a CUDA binary started with zero GPU layers is not assumed to be the tested CPU fallback.
 - Pause inference on battery power by default. Prevent system sleep while processing only when the user opts in.
 - Sanitize runtime logs before display.
 
@@ -450,6 +464,7 @@ Use a signed manifest containing:
 - URL, compressed and expanded sizes, and SHA-256.
 - Minimum driver/capability requirements.
 - Known-good rollback version.
+- The versioned supported-configuration rows and their native release evidence, including the tested model/projector and run settings.
 
 Loupe CI builds each `llama-server` runtime from its pinned source commit, signs it with the Loupe code-signing certificate, and hosts it on GitHub Releases. CUDA runtime libraries are bundled in the CUDA artifact after confirming NVIDIA redistribution licence terms.
 
@@ -564,6 +579,8 @@ Keep application updates separate from model/runtime updates.
 - Unit-test fingerprints, invalidation, cache rules, taxonomy validation, retries, and artifact verification.
 - Property-test path normalization and job-state transitions.
 - Test full BLAKE3 hashing across renames, copies, hard links, timestamp changes, interrupted reads, and files modified during hashing.
+- Verify network scans never trust path, size, and modification time as a content identity; verify overlapping source roots are rejected.
+- Verify a metadata-only DNG byte change creates a new content asset but reuses the prior analysis only when the same location's generated preview is byte-identical; changed previews and unrelated locations do not qualify.
 - Verify byte-identical files create one logical asset and reuse preview/analysis.
 - Verify different content with matching filename, size, or capture time remains separate.
 - Integration-test SQLite migrations, FTS synchronization, writer serialization, pagination, and crash recovery.
@@ -571,6 +588,7 @@ Keep application updates separate from model/runtime updates.
 - Maintain XMP fixtures containing flat and hierarchical keywords, namespaces, develop settings, ratings, Unicode, malformed XML, and concurrent changes.
 - Verify additive XMP write-back preserves every pre-existing semantic property.
 - Test sidecar atomic replacement, conflict refusal, backup, and restoration.
+- Test sidecar creation races, replacement failure, and competing edits before and after the final recheck on each native platform. Disable write-back wherever no-lost-update behavior cannot be demonstrated.
 - Test model timeouts, crashes, malformed JSON, missing vision support, wrong projectors, and backend fallback.
 - Run end-to-end tests for add source, hash, deduplicate, preview, analyze, search, restart, disconnect, and reconnect.
 - Hash originals before and after processing to prove Loupe never modifies them.
@@ -584,11 +602,19 @@ Keep application updates separate from model/runtime updates.
 - Statistics distinguish unique images from file copies.
 - Lightroom-exported XMP keywords become searchable in Loupe.
 - Opt-in write-back adds Loupe keywords without removing or changing existing Lightroom metadata.
-- A concurrent Lightroom edit causes a detected conflict rather than a silent overwrite.
+- XMP write-back is enabled on a platform only after native tests demonstrate no lost Lightroom edits across the read, merge, and replacement window. Otherwise that platform remains import-only.
 - Originals remain byte-identical after every Loupe operation.
 - A stopped or crashed application resumes without repeating valid completed work.
 - The shared core contains no Windows-only filesystem, process, path, or credential assumptions.
 - The same application/core code compiles for `win-x64`, `osx-arm64`, and `linux-x64`; only adapters and packaging differ.
+
+### 9.3 Delivery order
+
+1. **Bonsai feasibility:** freeze artifacts, corpus, and rubric; generate candidate hardware/backend rows; run native Windows CPU and CUDA probes; record per-row throughput, quality, and the default-model decision in an ADR. Do not start the full UI or end-to-end processing pipeline before this gate passes.
+2. **Core library:** add only the Rust crates needed for content identity, serialized SQLite writes, source reconciliation, persistent jobs, and their tests. This independent work may proceed while the inference gate runs.
+3. **Preview and XMP:** validate the LibRaw worker against the RAW corpus; implement XMP import. Enable write-back per platform only after its separate no-lost-update gate passes.
+4. **Application integration:** supervise the verified inference sidecar, connect the processing pipeline, add narrow Tauri commands and the UI, and test restart and duplicate reuse end to end.
+5. **Native release gates:** package and smoke-test each supported OS/backend on its native runner before claiming support. Apple Silicon Metal compatibility is required before macOS release.
 
 ## 10. Major risks and exclusions
 
