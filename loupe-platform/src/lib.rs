@@ -1,0 +1,36 @@
+//! Platform capability detection and supported-configuration matching.
+//!
+//! Detection reports what the host exposes; anything it cannot read stays
+//! unknown. Matching a support row only decides whether a device is eligible
+//! for a local probe. It never certifies a platform: certification comes from
+//! native package and inference smoke tests recorded in the signed manifest.
+
+#![forbid(unsafe_code)]
+
+mod capabilities;
+mod cpu;
+mod manifest;
+mod nvidia;
+mod support;
+mod version;
+
+pub use capabilities::{
+    Architecture, DetectOptions, MemoryInfo, NvidiaProbe, OsFamily, OsInfo, PlatformCapabilities,
+    detect,
+};
+pub use cpu::{CpuFeature, CpuFeatures, FeatureState};
+pub use manifest::{
+    ArtifactPin, ArtifactRole, Backend, EvidenceKind, EvidenceRecord, EvidenceStatus,
+    InvalidSha256Digest, ManifestError, ManifestRow, Measurements, Quality, ReleaseEvidence,
+    RowProblem, RunSettings, RuntimePin, SUPPORT_MANIFEST_SCHEMA_VERSION, Sha256Digest,
+    SupportManifest, Throughput, verify_support_manifest,
+};
+pub use nvidia::{
+    NVIDIA_PCI_VENDOR_ID, NvidiaGpu, NvidiaSmiError, NvidiaSmiOptions, QueryShape,
+    parse_nvidia_smi_csv, query_nvidia_smi,
+};
+pub use support::{
+    GpuRequirement, GpuVendor, Incompatibility, MatchOutcome, Requirement, RowMatch, SupportRow,
+    SupportStatus, UnverifiedReason, match_row,
+};
+pub use version::{ComputeCapability, DottedVersion, InvalidVersion, PciDeviceId};
