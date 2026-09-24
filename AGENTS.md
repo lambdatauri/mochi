@@ -4,7 +4,7 @@
 
 Read `docs/implementation-plan.md` completely before making architectural or implementation changes. It is the approved product and technical specification. If code and the plan disagree, stop and resolve the discrepancy rather than silently changing product behavior.
 
-The first implementation milestone is the Bonsai/`llama.cpp` feasibility gate described in the plan. Do not build the full UI or processing pipeline until Windows CPU and CUDA multimodal inference, structured output, and representative throughput have been validated.
+The first implementation milestone is the Bonsai/`llama.cpp` feasibility gate described in the plan. Do not build the UI, inference integration, or model/runtime management until Windows CPU and CUDA multimodal inference, structured output, representative throughput, and quality have been validated. Inference-independent crates (hashing, SQLite, indexing, XMP) may proceed in parallel.
 
 ## Product invariants
 

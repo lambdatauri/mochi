@@ -4,6 +4,8 @@
 
 Loupe will be a local-first desktop application for indexing, previewing, searching, and AI-categorizing RAW photography libraries without modifying original image files.
 
+The MVP indexes proprietary RAW and DNG files only. JPEG, HEIC, and TIFF indexing is deferred until after the MVP.
+
 The implementation stack is:
 
 - **Rust** for indexing, hashing, SQLite, jobs, caching, RAW processing orchestration, XMP synchronization, model management, inference, and platform integration.
@@ -39,6 +41,8 @@ The filename, folder, volume, timestamps, extension, and XMP sidecar are not par
 - Library totals count unique logical images.
 - The UI separately reports file copies and duplicate copies.
 - A logical image remains available while at least one of its physical locations is online.
+- When a location's content changes (for example, Lightroom embedding metadata into a DNG) and the new content produces a byte-identical preview, reuse the prior analysis for the new logical asset instead of re-running inference. A secondary image-data hash that excludes embedded XMP may replace this rule after the MVP.
+- A logical asset left with no locations after a relink is marked orphaned. Its preview and analysis are garbage-collected after 30 days unless a matching location reappears.
 
 ### 1.2 Lightroom interoperability policy
 
@@ -118,6 +122,8 @@ Principal shared types include:
 - `InferenceProfile`
 - `ProcessingState`
 - `ProgressSnapshot`
+
+Introduce each trait and crate when the active milestone needs it. `ApplicationUpdater` and `CredentialStore` are deferred until updates or authenticated endpoints are implemented.
 
 Avoid platform conditionals in domain crates. Windows, macOS, and Linux behavior belongs behind traits in `loupe-platform`. Unsafe Rust is forbidden throughout the workspace except in the isolated LibRaw FFI module.
 
@@ -244,6 +250,10 @@ For each newly discovered location:
 7. Attach the physical location to that logical asset.
 8. Reuse an existing preview and analysis when the content identity already exists.
 
+Ordering is per asset: each location moves through hash, preview, and inference independently. Inference never waits for the whole library to finish hashing. A duplicate discovered later attaches to the existing logical asset and reuses its work.
+
+Before its hash is known, a discovered location is shown in the UI as a provisional entry. Provisional entries are a presentation state only. They carry no logical identity, are excluded from unique-image statistics, and trigger no preview or inference.
+
 Use a bounded buffer with source-aware concurrency:
 
 - At most two simultaneous hash streams globally.
@@ -269,6 +279,9 @@ Hard links with the same platform identity may reuse a verified hash immediately
 - Use filesystem watchers for responsiveness, but treat full scans as authoritative.
 - Retain a logical asset when one location disappears but another copy remains.
 - Retain metadata and previews as offline when every location is unavailable.
+- Network sources (SMB/NAS) are allowed but labeled experimental. They are scan-only (no watchers), and hash reuse uses relative path, size, and modification time because platform file IDs are unreliable over the network.
+- Skip cloud-sync placeholders (OneDrive Files On-Demand, Dropbox, iCloud dataless files) by default, because reading them makes the sync client download the whole file. Detect them through platform attributes such as `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` and `FILE_ATTRIBUTE_OFFLINE`, report the skipped count, and offer a per-source opt-in to download and index them.
+- If a RAW's camera is not supported by LibRaw yet, index it from its embedded preview and mark it limited support, provided embedded-preview extraction is cheap to add. Otherwise reject it in the MVP. Decide during the preview-worker milestone.
 
 ### 3.4 Statistics
 
@@ -277,8 +290,9 @@ Display:
 - **Unique images:** logical content assets with at least one retained location.
 - **File copies:** retained physical locations.
 - **Duplicate copies:** file copies minus unique images.
-- **Processed:** unique images with a valid current analysis.
-- **Unprocessed:** unique images without a valid current analysis.
+- **Processed:** unique images with any completed analysis, including analyses from a previously active model.
+- **Analyzed with older model:** processed images whose analysis does not come from the active model.
+- **Unprocessed:** unique images without a completed analysis.
 - **Offline images:** unique images for which every known location is unavailable.
 - **Processing progress:** processed unique images divided by total unique images.
 
@@ -290,7 +304,7 @@ The detail view lists every location, source, availability state, and XMP synchr
 
 For each physical location:
 
-1. Look for an adjacent `.xmp` sidecar.
+1. Look for an adjacent sidecar named `IMG.xmp` (Lightroom convention) or `IMG.EXT.xmp` (darktable convention). When both exist, import both and record each as separate provenance. When a RAW and a JPEG share a basename, the sidecar belongs to the RAW.
 2. For DNG, also read embedded XMP exposed by the metadata layer.
 3. Parse XML with DTD and external-entity processing disabled.
 4. Import flat keywords from the Dublin Core subject list.
@@ -307,8 +321,9 @@ XMP write-back is disabled by default and enabled per source. For every online p
 
 - Preserve existing namespaces, develop settings, ratings, labels, copyright, and keywords.
 - Never touch `.acr` sidecars.
-- Add Loupe AI/user tags to the flat keyword list.
-- Add hierarchical entries as `Loupe|AI|<tag>` and `Loupe|Category|<category>`.
+- Write only the `IMG.xmp` (Lightroom convention) sidecar.
+- Add hierarchical entries as `Loupe|AI|<tag>` and `Loupe|Category|<category>`, plus only the minimum flat entries Lightroom requires to display them. A per-source setting can also add Loupe tags to the flat `dc:subject` list.
+- Record the set of tags Loupe has written per location. If a written tag later disappears from the sidecar (removed by the user, or overwritten by Lightroom's automatic XMP write), record it as externally removed and never re-add it. This prevents write loops with Lightroom's **Automatically Write Changes Into XMP**.
 - Never remove or rename existing Lightroom keywords.
 - Never propagate tag deletions from Loupe to XMP.
 - Do not write Loupe's generated description into Lightroom metadata in the MVP.
@@ -323,9 +338,9 @@ Safe-write sequence:
 2. Parse and create the merged document while preserving unknown semantic content.
 3. Immediately before replacement, verify that hash and timestamp still match.
 4. If the sidecar changed concurrently, abort and re-read rather than overwrite it.
-5. Write a temporary file in the same directory.
-6. Flush and atomically replace the sidecar.
-7. Retain the previous sidecar in Loupe's application-data backup store.
+5. Copy the previous sidecar into Loupe's application-data backup store and verify the copy.
+6. Write a temporary file in the same directory.
+7. Flush and atomically replace the sidecar.
 8. Keep the last three versions per location for 30 days and expose an undo action.
 
 If XMP is malformed or cannot be merged safely, import any readable keywords but refuse write-back and surface a diagnostic. Never replace malformed XMP with a newly generated file.
@@ -351,6 +366,7 @@ For each unique content asset:
 5. Resize without upscaling to a maximum 1536-pixel long edge.
 6. Encode an 8-bit sRGB JPEG at quality 85.
 7. Write to a temporary file, calculate SHA-256, and atomically move it into the cache.
+8. Generate a grid thumbnail at a 320-pixel long edge from the same decoded image and store it alongside the preview.
 
 Preview cache keys contain the content hash and preview-generator version. If one duplicate location is offline or corrupt, retry from another location with the same hash.
 
@@ -367,14 +383,15 @@ The configurable cache contains:
 
 Defaults:
 
-- 20 GB preview limit, adjustable or unlimited.
-- LRU eviction only for previews.
+- Previews and thumbnails are disposable, named by the RAW content hash, and regenerable from any online location.
+- The cache lives in the platform cache directory from `PlatformPaths` by default. Users can choose another preview folder in Settings through the relocation flow below. Refuse a folder inside or overlapping a library source. Warn when the folder is an OS temp directory or on removable media.
+- Preview limit defaults to 50 GB or 10% of free space, whichever is smaller; adjustable or unlimited.
+- LRU eviction only for previews and thumbnails. Previews for offline images may be evicted too; they regenerate when a location reconnects.
 - Never automatically remove the active model or runtime.
-- Preserve previews belonging to offline sources.
 - Pause cache writes and downloads below 2 GB free space.
 - Relocate cache through copy, verification, atomic setting switch, and optional removal of the old cache.
 - Reconcile stale temporary and orphaned files at startup.
-- Clearing a preview makes it regenerable but does not invalidate completed analysis unless the source content or prompt changes.
+- Clearing or regenerating a preview never invalidates completed analysis, even when the regenerated preview's bytes differ.
 
 ## 6. Local inference and model management
 
@@ -388,7 +405,6 @@ Use a Loupe-managed `llama-server` sidecar downloaded on demand. Do not link `ll
 ### 6.1 Model profiles
 
 - **Bonsai default:** publisher Q1 GGUF plus matching Q8 vision projector, using a pinned compatible Prism ML fork.
-- **Qwen 3.8 alternative:** reproducibly generated, Loupe-tested Q4-class GGUF plus matching projector derived from the official model.
 - **Custom GGUF:** user-selected local model and projector referenced in place and capability-tested.
 - **External server:** advanced loopback OpenAI-compatible endpoint and model name.
 
@@ -400,7 +416,14 @@ Before the main UI implementation, complete a feasibility gate proving:
 4. Acceptable preview-to-result throughput on representative photographs.
 5. Apple Silicon Metal compatibility before the macOS release.
 
-Do not silently substitute another model if Bonsai's required vision path fails.
+Gate pass criteria:
+
+- Throughput is measured end to end, preview to result, against per-backend thresholds recorded in the gate ADR.
+- Quality is scored on at least 50 representative images across the listed scene types by the project owner. Each image gets description accuracy 0–2, tag relevance 0–2, and a hallucination yes/no. Pass requires a mean score of at least 1.5 on both scales and hallucinations in at most 5% of images.
+- If CPU inference produces valid, acceptable-quality results but misses its throughput threshold, CPU remains available and is labeled slow in the UI. Windows support may be claimed on the CUDA result alone.
+- The gate blocks only inference-dependent work. Hashing, SQLite, indexing, and XMP crates may proceed in parallel.
+
+Do not silently substitute another model if Bonsai's required vision path fails. If Bonsai fails the gate, evaluate a named alternative model as the default through a plan amendment and a release-gate ADR.
 
 ### 6.2 Runtime lifecycle
 
@@ -410,7 +433,8 @@ Do not silently substitute another model if Bonsai's required vision path fails.
 - Load one model and process one image at a time.
 - Send preview bytes as a data URL.
 - Terminate the sidecar with Loupe.
-- Retry one failed GPU initialization using CPU.
+- Retry one failed GPU initialization using CPU, and show a persistent banner stating the fallback and its reason.
+- Pause inference on battery power by default. Prevent system sleep while processing only when the user opts in.
 - Sanitize runtime logs before display.
 
 Restrict external endpoints to loopback in the MVP. Store credentials in the platform credential store and run health, model-list, and multimodal probes before activation.
@@ -426,6 +450,10 @@ Use a signed manifest containing:
 - URL, compressed and expanded sizes, and SHA-256.
 - Minimum driver/capability requirements.
 - Known-good rollback version.
+
+Loupe CI builds each `llama-server` runtime from its pinned source commit, signs it with the Loupe code-signing certificate, and hosts it on GitHub Releases. CUDA runtime libraries are bundled in the CUDA artifact after confirming NVIDIA redistribution licence terms.
+
+Sign the manifest with an offline ed25519 (minisign) key whose public key is compiled into the application. Rotate by shipping an application version that trusts both the old and new keys.
 
 Require consent before large downloads. Support disk-space preflight, resume, cancellation, verification, staged extraction, smoke testing, atomic activation, and rollback. Never silently replace a model or trigger library-wide reprocessing.
 
@@ -454,8 +482,10 @@ Use temperature `0.1`, a 256-token output limit, and direct/non-thinking mode wh
 An analysis is keyed by:
 
 ```text
-content hash + preview hash + model identity + prompt version
+content hash + model identity + prompt version
 ```
+
+The preview hash is recorded as provenance only.
 
 Changing the active model affects future work. Existing analyses remain valid until the user explicitly chooses to reprocess them.
 
@@ -477,9 +507,16 @@ Persist these job types:
 
 Persist jobs before execution. Use bounded Tokio channels while SQLite remains authoritative. Recover expired running leases after crashes, propagate cancellation, and retry transient failures up to three times with exponential backoff.
 
-Hashing and XMP import precede preview and inference scheduling so duplicate content is collapsed before expensive work. The MVP processes only while Loupe is running; it does not install a service or login agent.
+Within each asset, hashing and XMP import precede preview and inference so duplicate content is collapsed before expensive work. The MVP processes only while Loupe is running; it does not install a service or login agent.
 
-### 7.2 UI
+### 7.2 Operations
+
+- Enforce a single running Loupe instance per user.
+- Keep two automatic local snapshots of the SQLite database next to it using `VACUUM INTO`. Snapshots never leave the local disk.
+- Removing a source removes its locations. Assets and analyses still referenced by other locations are kept. After user confirmation, everything else is purged, including previews.
+- No crash reporting or telemetry in the MVP. Logs stay local, and users can export a sanitized diagnostic bundle manually.
+
+### 7.3 UI
 
 Dashboard:
 
@@ -580,6 +617,8 @@ Keep application updates separate from model/runtime updates.
 - Visually similar duplicate detection.
 - RAW editing or XMP develop-setting changes.
 - Cloud inference.
+- JPEG, HEIC, and TIFF indexing.
+- Loupe-generated alternative model profiles.
 - Processing after Loupe exits.
 - Intel macOS, Windows ARM64, and Linux ARM64.
 - Sandboxed Flatpak or app-store distribution.
