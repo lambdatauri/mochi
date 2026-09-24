@@ -1,5 +1,5 @@
 [workspace]
-members = ["loupe-core", "loupe-db", "loupe-indexer", "loupe-platform"]
+members = ["loupe-core", "loupe-db", "loupe-indexer", "loupe-jobs", "loupe-platform"]
 resolver = "3"
 
 [workspace.package]
