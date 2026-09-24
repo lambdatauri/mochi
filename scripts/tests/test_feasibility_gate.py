@@ -1,10 +1,18 @@
 import json
+import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+import zipfile
 
-from scripts.feasibility_gate import build_request, offload_evidence, validate_result, verify_artifacts
+from scripts.feasibility_gate import (
+    build_request,
+    offload_evidence,
+    percentile_nearest_rank,
+    validate_result,
+    verify_artifacts,
+)
 
 
 class FeasibilityGateTests(unittest.TestCase):
@@ -37,10 +45,16 @@ class FeasibilityGateTests(unittest.TestCase):
         self.assertEqual(validate_result(json.dumps(result)), [])
 
     def test_cuda_requires_real_offload_evidence(self):
-        self.assertEqual(offload_evidence("offloaded 0/40 layers to GPU", "cpu")[0], True)
+        self.assertEqual(
+            offload_evidence(
+                "offloaded 0/40 layers to GPU\nCLIP using CPU backend\nmodel loaded", "cpu"
+            )[0], True,
+        )
         self.assertEqual(offload_evidence("offloaded 40/40 layers to GPU", "cuda")[0], False)
         self.assertEqual(
-            offload_evidence("ggml_cuda_init: device 0\noffloaded 40/40 layers to GPU", "cuda")[0],
+            offload_evidence(
+                "offloaded 40/40 layers to GPU\nCLIP using CUDA0 backend\nmodel loaded", "cuda"
+            )[0],
             True,
         )
 
@@ -54,6 +68,36 @@ class FeasibilityGateTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "server SHA-256 mismatch"):
                 verify_artifacts(args)
+
+    def test_runtime_archive_verifies_every_extracted_executable(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            server = root / "llama-server.exe"
+            library = root / "ggml-cpu.dll"
+            model = root / "model.gguf"
+            mmproj = root / "mmproj.gguf"
+            archive = root / "runtime.zip"
+            for path, data in ((server, b"server"), (library, b"library"),
+                               (model, b"model"), (mmproj, b"mmproj")):
+                path.write_bytes(data)
+            with zipfile.ZipFile(archive, "w") as packed:
+                packed.write(server, server.name)
+                packed.write(library, library.name)
+            digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+            args = SimpleNamespace(
+                server=server, model=model, mmproj=mmproj,
+                server_sha256=digest(server), model_sha256=digest(model),
+                mmproj_sha256=digest(mmproj), backend="cpu",
+                runtime_archive=archive, runtime_archive_sha256=digest(archive),
+            )
+            self.assertIn("runtime_archive", verify_artifacts(args))
+            library.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "extracted runtime file mismatch"):
+                verify_artifacts(args)
+
+    def test_p95_uses_nearest_rank(self):
+        self.assertEqual(percentile_nearest_rank(list(range(1, 21)), 0.95), 19)
+        self.assertIsNone(percentile_nearest_rank([], 0.95))
 
 
 if __name__ == "__main__":
