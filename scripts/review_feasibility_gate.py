@@ -23,7 +23,8 @@ def validate_review_cases(reviews: list[dict], images: Path) -> None:
         if (not isinstance(name, str) or Path(name).name != name or "\\" in name
                 or not name.lower().endswith(".jpg")):
             raise ValueError("review contains an invalid image name")
-        if not (images / name).is_file():
+        image_path = images / name
+        if image_path.is_symlink() or not image_path.is_file():
             raise ValueError(f"review image missing: case {review['case']}")
 
 
