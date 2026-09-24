@@ -1,4 +1,4 @@
-use loupe_core::JobKind;
+use loupe_core::{JobClaim, JobKind, JobState};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
@@ -6,24 +6,8 @@ use crate::{Database, DbError};
 
 const MAX_ATTEMPTS: i64 = 4; // Initial claim plus three retries.
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum JobState {
-    Queued,
-    Running,
-    Completed,
-    Failed,
-    Cancelled,
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub struct JobClaim {
-    pub id: Uuid,
-    pub kind: JobKind,
-    pub payload_json: String,
-    pub attempt: u32,
-    pub lease_expires_at: i64,
-    pub lease_token: Uuid,
-}
+/// Stored failure reasons are truncated to this many characters.
+const MAX_ERROR_CHARS: usize = 1000;
 
 impl Database {
     /// Persist a job once; repeated scheduling with the same key returns the same ID.
@@ -60,23 +44,53 @@ impl Database {
         Ok(Uuid::parse_str(&id)?)
     }
 
-    /// Claim the oldest ready job within the serialized writer transaction.
+    /// Claim the earliest-queued ready job of any kind.
     pub fn claim_job(&mut self, now: i64, lease_seconds: i64) -> Result<Option<JobClaim>, DbError> {
+        self.claim(None, now, lease_seconds)
+    }
+
+    /// Claim the oldest ready job of `kind`, so each kind keeps its own concurrency bound.
+    pub fn claim_job_of_kind(
+        &mut self,
+        kind: JobKind,
+        now: i64,
+        lease_seconds: i64,
+    ) -> Result<Option<JobClaim>, DbError> {
+        self.claim(Some(kind), now, lease_seconds)
+    }
+
+    fn claim(
+        &mut self,
+        kind: Option<JobKind>,
+        now: i64,
+        lease_seconds: i64,
+    ) -> Result<Option<JobClaim>, DbError> {
         if lease_seconds <= 0 {
             return Ok(None);
         }
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let candidate: Option<(String, String, String, i64)> = transaction
-            .query_row(
+        // Separate statements keep each on its index.
+        let read =
+            |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?));
+        let candidate: Option<(String, String, String, i64)> = match kind {
+            Some(kind) => transaction.query_row(
+                "SELECT id, kind, payload_json, attempts FROM jobs \
+                 WHERE kind = ?2 AND state = 'queued' AND available_at <= ?1 \
+                 ORDER BY available_at, rowid LIMIT 1",
+                params![now, kind.as_str()],
+                read,
+            ),
+            None => transaction.query_row(
                 "SELECT id, kind, payload_json, attempts FROM jobs \
                  WHERE state = 'queued' AND available_at <= ?1 \
-                 ORDER BY available_at, id LIMIT 1",
+                 ORDER BY available_at, rowid LIMIT 1",
                 [now],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .optional()?;
+                read,
+            ),
+        }
+        .optional()?;
         let Some((id, kind, payload_json, attempts)) = candidate else {
             transaction.commit()?;
             return Ok(None);
@@ -136,12 +150,15 @@ impl Database {
     }
 
     /// Retry transient failures at 1, 2, then 4 seconds; stop after four claims.
+    /// `error` must already be sanitized; it is stored for display.
     pub fn fail_job(
         &mut self,
         claim: &JobClaim,
         now: i64,
         retryable: bool,
+        error: &str,
     ) -> Result<bool, DbError> {
+        let error: String = error.chars().take(MAX_ERROR_CHARS).collect();
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -161,20 +178,44 @@ impl Database {
             let delay = 1_i64 << (attempts - 1).clamp(0, 20);
             transaction.execute(
                 "UPDATE jobs SET state = 'queued', available_at = ?2, \
-                 lease_expires_at = NULL, lease_token = NULL, \
+                 lease_expires_at = NULL, lease_token = NULL, last_error = ?3, \
                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
                  WHERE id = ?1",
-                params![claim.id.to_string(), now.saturating_add(delay)],
+                params![claim.id.to_string(), now.saturating_add(delay), error],
             )?;
         } else {
             transaction.execute(
                 "UPDATE jobs SET state = 'failed', lease_expires_at = NULL, lease_token = NULL, \
-                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
-                [claim.id.to_string()],
+                 last_error = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
+                params![claim.id.to_string(), error],
             )?;
         }
         transaction.commit()?;
         Ok(true)
+    }
+
+    /// Requeue work interrupted by shutdown without consuming its attempt.
+    pub fn release_job(&mut self, claim: &JobClaim, now: i64) -> Result<bool, DbError> {
+        Ok(self.connection.execute(
+            "UPDATE jobs SET state = 'queued', available_at = ?3, \
+             attempts = MAX(attempts - 1, 0), lease_expires_at = NULL, lease_token = NULL, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+             WHERE id = ?1 AND lease_token = ?2 AND state = 'running' \
+             AND lease_expires_at > ?3",
+            params![claim.id.to_string(), claim.lease_token.to_string(), now],
+        )? == 1)
+    }
+
+    pub fn last_job_error(&self, id: Uuid) -> Result<Option<String>, DbError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT last_error FROM jobs WHERE id = ?1",
+                [id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten())
     }
 
     pub fn cancel_job(&mut self, id: Uuid) -> Result<bool, DbError> {
@@ -221,9 +262,9 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
-    use loupe_core::JobKind;
+    use loupe_core::{JobKind, JobState};
 
-    use crate::{Database, JobState};
+    use crate::Database;
 
     fn memory_db() -> Database {
         Database::from_connection(rusqlite::Connection::open_in_memory().unwrap()).unwrap()
@@ -274,7 +315,7 @@ mod tests {
             .enqueue_job(JobKind::PreviewGeneration, "preview:one", "{}", 0)
             .unwrap();
         let claim = db.claim_job(0, 10).unwrap().unwrap();
-        assert!(db.fail_job(&claim, 2, true).unwrap());
+        assert!(db.fail_job(&claim, 2, true, "busy").unwrap());
         assert!(db.claim_job(2, 10).unwrap().is_none());
         let second_claim = db.claim_job(3, 10).unwrap().unwrap();
         assert_eq!(second_claim.attempt, 2);
@@ -295,7 +336,7 @@ mod tests {
         let second = db.claim_job(5, 5).unwrap().unwrap();
         assert_ne!(first.lease_token, second.lease_token);
         assert!(!db.complete_job(&first, 6).unwrap());
-        assert!(!db.fail_job(&first, 6, true).unwrap());
+        assert!(!db.fail_job(&first, 6, true, "stale").unwrap());
         assert!(db.complete_job(&second, 6).unwrap());
         assert_eq!(db.job_state(id).unwrap(), Some(JobState::Completed));
     }
@@ -325,12 +366,85 @@ mod tests {
         for (time, delay, attempt) in [(0, 1, 1), (1, 2, 2), (3, 4, 3)] {
             let claim = db.claim_job(time, 10).unwrap().unwrap();
             assert_eq!(claim.attempt, attempt);
-            assert!(db.fail_job(&claim, time, true).unwrap());
+            assert!(db.fail_job(&claim, time, true, "busy").unwrap());
             assert!(db.claim_job(time + delay - 1, 10).unwrap().is_none());
         }
         let final_claim = db.claim_job(7, 10).unwrap().unwrap();
         assert_eq!(final_claim.attempt, 4);
-        assert!(db.fail_job(&final_claim, 7, true).unwrap());
+        assert!(db.fail_job(&final_claim, 7, true, "still busy").unwrap());
         assert_eq!(db.job_state(id).unwrap(), Some(JobState::Failed));
+        assert_eq!(
+            db.last_job_error(id).unwrap().as_deref(),
+            Some("still busy")
+        );
+    }
+
+    #[test]
+    fn claims_can_be_limited_to_one_kind() {
+        let mut db = memory_db();
+        let preview = db
+            .enqueue_job(JobKind::PreviewGeneration, "preview:a", "{}", 0)
+            .unwrap();
+        let hash = db
+            .enqueue_job(JobKind::FullFileHashing, "hash:a", "{}", 1)
+            .unwrap();
+        let claim = db
+            .claim_job_of_kind(JobKind::FullFileHashing, 5, 10)
+            .unwrap()
+            .unwrap();
+        assert_eq!(claim.id, hash);
+        assert!(
+            db.claim_job_of_kind(JobKind::FullFileHashing, 5, 10)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(db.claim_job(5, 10).unwrap().unwrap().id, preview);
+    }
+
+    #[test]
+    fn released_job_is_requeued_without_consuming_an_attempt() {
+        let mut db = memory_db();
+        let id = db
+            .enqueue_job(JobKind::FullFileHashing, "hash:release", "{}", 0)
+            .unwrap();
+        let claim = db.claim_job(0, 10).unwrap().unwrap();
+        assert!(db.release_job(&claim, 1).unwrap());
+        assert!(!db.release_job(&claim, 1).unwrap());
+        assert_eq!(db.job_state(id).unwrap(), Some(JobState::Queued));
+        assert_eq!(db.claim_job(1, 10).unwrap().unwrap().attempt, 1);
+    }
+
+    #[test]
+    fn stored_errors_are_truncated() {
+        let mut db = memory_db();
+        let id = db
+            .enqueue_job(JobKind::AiAnalysis, "analysis:long", "{}", 0)
+            .unwrap();
+        let claim = db.claim_job(0, 10).unwrap().unwrap();
+        assert!(db.fail_job(&claim, 0, false, &"é".repeat(5000)).unwrap());
+        assert_eq!(
+            db.last_job_error(id).unwrap().unwrap().chars().count(),
+            1000
+        );
+    }
+
+    #[test]
+    fn ready_jobs_are_claimed_in_queue_order() {
+        let mut db = memory_db();
+        let ids: Vec<_> = (0..20)
+            .map(|index| {
+                db.enqueue_job(JobKind::FullFileHashing, &format!("hash:{index}"), "{}", 0)
+                    .unwrap()
+            })
+            .collect();
+        let claimed: Vec<_> = (0..20)
+            .map(|_| {
+                db.claim_job_of_kind(JobKind::FullFileHashing, 0, 10)
+                    .unwrap()
+                    .unwrap()
+                    .id
+            })
+            .collect();
+        assert_eq!(claimed, ids);
     }
 }

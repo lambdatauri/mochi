@@ -11,16 +11,18 @@ const INITIAL_MIGRATION: &str = include_str!("../migrations/0001_initial.sql");
 const JOBS_MIGRATION: &str = include_str!("../migrations/0002_jobs.sql");
 const SEARCH_MIGRATION: &str = include_str!("../migrations/0003_search.sql");
 const RECONCILIATION_MIGRATION: &str = include_str!("../migrations/0004_reconciliation.sql");
-const SCHEMA_VERSION: i64 = 4;
+const JOB_ERRORS_MIGRATION: &str = include_str!("../migrations/0005_job_errors.sql");
+const SCHEMA_VERSION: i64 = 5;
 
 mod jobs;
-pub use jobs::{JobClaim, JobState};
 mod probes;
 pub use probes::{CapabilityProbe, ProbeKey, ProbeOutcome};
 mod reconcile;
 pub use reconcile::hash_request_from_payload;
 mod search;
+mod writer;
 pub use search::{SearchDocument, SearchHit};
+pub use writer::{DatabaseWriter, WriterError, WriterThread};
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -100,6 +102,7 @@ impl Database {
             (2, JOBS_MIGRATION),
             (3, SEARCH_MIGRATION),
             (4, RECONCILIATION_MIGRATION),
+            (5, JOB_ERRORS_MIGRATION),
         ] {
             if target_version <= version {
                 continue;

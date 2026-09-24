@@ -6,10 +6,12 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 mod identity;
+mod jobs;
 mod paths;
 mod scan;
 
 pub use identity::{FileIdentity, FileIdentityProvider, FileLocatorFingerprint};
+pub use jobs::{JobClaim, JobRepository, JobState};
 pub use paths::{CacheRelativePath, InvalidCacheRelativePath, PathKey, PlatformPaths};
 pub use scan::{
     EntryClass, EntryClassifier, HashRequest, HashedLocation, LocationRepository, PathCodec,

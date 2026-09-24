@@ -1,0 +1,312 @@
+//! The serialized writer actor (implementation plan §3.1).
+//!
+//! One thread owns the write connection and runs commands in arrival order.
+//! Asynchronous callers await a reply; blocking callers (for example hashing
+//! handlers on a blocking thread pool) wait on it directly. The bounded channel
+//! applies backpressure instead of queueing unbounded work in memory.
+
+use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::thread::{self, JoinHandle};
+
+use loupe_core::{
+    ContentHash, FileLocatorFingerprint, HashRequest, HashedLocation, JobClaim, JobKind,
+    JobRepository, LocationRepository, PathKey, ScanSummary,
+};
+use thiserror::Error;
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
+
+use crate::{Database, DbError};
+
+const COMMAND_CAPACITY: usize = 256;
+
+type Command = Box<dyn FnOnce(&mut Database) + Send>;
+
+#[derive(Debug, Error)]
+pub enum WriterError {
+    #[error("the database writer has stopped")]
+    Stopped,
+    #[error(transparent)]
+    Database(#[from] DbError),
+}
+
+/// Cloneable handle to the writer thread.
+#[derive(Clone, Debug)]
+pub struct DatabaseWriter {
+    sender: mpsc::Sender<Command>,
+}
+
+/// Joins the writer thread once every handle is dropped.
+#[derive(Debug)]
+pub struct WriterThread(JoinHandle<()>);
+
+impl WriterThread {
+    /// Wait for queued commands to finish after the last handle is dropped.
+    pub fn join(self) {
+        // Command panics are caught, so the thread itself cannot panic.
+        let _ = self.0.join();
+    }
+}
+
+impl DatabaseWriter {
+    pub fn spawn(mut database: Database) -> io::Result<(Self, WriterThread)> {
+        let (sender, mut receiver) = mpsc::channel::<Command>(COMMAND_CAPACITY);
+        let thread = thread::Builder::new()
+            .name("loupe-db-writer".to_owned())
+            .spawn(move || {
+                while let Some(command) = receiver.blocking_recv() {
+                    // A panicking command drops its reply, which its caller sees
+                    // as `Stopped`; an open transaction rolls back on unwind.
+                    let _ = catch_unwind(AssertUnwindSafe(|| command(&mut database)));
+                }
+            })?;
+        Ok((Self { sender }, WriterThread(thread)))
+    }
+
+    /// Run `command` on the writer thread.
+    pub async fn call<R, F>(&self, command: F) -> Result<R, WriterError>
+    where
+        R: Send + 'static,
+        F: FnOnce(&mut Database) -> R + Send + 'static,
+    {
+        let (reply, response) = oneshot::channel();
+        self.sender
+            .send(Box::new(move |database| {
+                let _ = reply.send(command(database));
+            }))
+            .await
+            .map_err(|_| WriterError::Stopped)?;
+        response.await.map_err(|_| WriterError::Stopped)
+    }
+
+    /// Run `command` from a thread outside the async runtime.
+    ///
+    /// # Panics
+    ///
+    /// Panics when called from within an asynchronous execution context.
+    pub fn call_blocking<R, F>(&self, command: F) -> Result<R, WriterError>
+    where
+        R: Send + 'static,
+        F: FnOnce(&mut Database) -> R + Send + 'static,
+    {
+        let (reply, response) = oneshot::channel();
+        self.sender
+            .blocking_send(Box::new(move |database| {
+                let _ = reply.send(command(database));
+            }))
+            .map_err(|_| WriterError::Stopped)?;
+        response.blocking_recv().map_err(|_| WriterError::Stopped)
+    }
+
+    async fn try_call<R, F>(&self, command: F) -> Result<R, WriterError>
+    where
+        R: Send + 'static,
+        F: FnOnce(&mut Database) -> Result<R, DbError> + Send + 'static,
+    {
+        Ok(self.call(command).await??)
+    }
+
+    fn try_call_blocking<R, F>(&self, command: F) -> Result<R, WriterError>
+    where
+        R: Send + 'static,
+        F: FnOnce(&mut Database) -> Result<R, DbError> + Send + 'static,
+    {
+        Ok(self.call_blocking(command)??)
+    }
+}
+
+impl JobRepository for DatabaseWriter {
+    type Error = WriterError;
+
+    async fn claim_job_of_kind(
+        &self,
+        kind: JobKind,
+        now: i64,
+        lease_seconds: i64,
+    ) -> Result<Option<JobClaim>, WriterError> {
+        self.try_call(move |db| db.claim_job_of_kind(kind, now, lease_seconds))
+            .await
+    }
+
+    async fn renew_lease(
+        &self,
+        claim: JobClaim,
+        now: i64,
+        lease_seconds: i64,
+    ) -> Result<bool, WriterError> {
+        self.try_call(move |db| db.renew_lease(&claim, now, lease_seconds))
+            .await
+    }
+
+    async fn complete_job(&self, claim: JobClaim, now: i64) -> Result<bool, WriterError> {
+        self.try_call(move |db| db.complete_job(&claim, now)).await
+    }
+
+    async fn fail_job(
+        &self,
+        claim: JobClaim,
+        now: i64,
+        retryable: bool,
+        error: String,
+    ) -> Result<bool, WriterError> {
+        self.try_call(move |db| db.fail_job(&claim, now, retryable, &error))
+            .await
+    }
+
+    async fn release_job(&self, claim: JobClaim, now: i64) -> Result<bool, WriterError> {
+        self.try_call(move |db| db.release_job(&claim, now)).await
+    }
+
+    async fn recover_expired_leases(&self, now: i64) -> Result<usize, WriterError> {
+        self.try_call(move |db| db.recover_expired_leases(now))
+            .await
+    }
+}
+
+/// Blocking adapter for reconciliation and hashing running off the runtime.
+impl LocationRepository for DatabaseWriter {
+    type Error = WriterError;
+
+    fn begin_source_scan(&mut self, source_id: Uuid) -> Result<u64, WriterError> {
+        self.try_call_blocking(move |db| db.begin_source_scan(source_id))
+    }
+
+    fn reusable_hash(
+        &self,
+        fingerprint: &FileLocatorFingerprint,
+    ) -> Result<Option<ContentHash>, WriterError> {
+        let fingerprint = fingerprint.clone();
+        self.try_call_blocking(move |db| db.reusable_hash(&fingerprint))
+    }
+
+    fn register_hashed_location(
+        &mut self,
+        location: &HashedLocation<'_>,
+    ) -> Result<Uuid, WriterError> {
+        let source_id = location.source_id;
+        let relative_path = location.relative_path.clone();
+        let display_path = location.display_path.to_owned();
+        let hash = location.hash;
+        let fingerprint = location.fingerprint.clone();
+        let generation = location.generation;
+        self.try_call_blocking(move |db| {
+            db.register_hashed_location(&HashedLocation {
+                source_id,
+                relative_path: &relative_path,
+                display_path: &display_path,
+                hash,
+                fingerprint: &fingerprint,
+                generation,
+            })
+        })
+    }
+
+    fn touch_location(
+        &mut self,
+        source_id: Uuid,
+        relative_path: &PathKey,
+        generation: u64,
+    ) -> Result<bool, WriterError> {
+        let relative_path = relative_path.clone();
+        self.try_call_blocking(move |db| db.touch_location(source_id, &relative_path, generation))
+    }
+
+    fn enqueue_hash(&mut self, request: &HashRequest, now: i64) -> Result<Uuid, WriterError> {
+        let request = request.clone();
+        self.try_call_blocking(move |db| LocationRepository::enqueue_hash(db, &request, now))
+    }
+
+    fn finish_source_scan(
+        &mut self,
+        source_id: Uuid,
+        generation: u64,
+    ) -> Result<ScanSummary, WriterError> {
+        self.try_call_blocking(move |db| db.finish_source_scan(source_id, generation))
+    }
+
+    fn mark_source_offline(&mut self, source_id: Uuid) -> Result<(), WriterError> {
+        self.try_call_blocking(move |db| db.mark_source_offline(source_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use loupe_core::{JobKind, JobRepository, JobState};
+
+    use super::{DatabaseWriter, WriterError};
+    use crate::Database;
+
+    fn writer() -> (DatabaseWriter, super::WriterThread) {
+        DatabaseWriter::spawn(Database::open_in_memory_for_tests()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn async_and_blocking_callers_share_one_serialized_connection() {
+        let (writer, thread) = writer();
+        let id = writer
+            .call(|db| db.enqueue_job(JobKind::FullFileHashing, "hash:a", "{}", 0))
+            .await
+            .unwrap()
+            .unwrap();
+        let blocking = writer.clone();
+        let claim = tokio::task::spawn_blocking(move || {
+            blocking
+                .call_blocking(|db| db.claim_job(0, 10))
+                .unwrap()
+                .unwrap()
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(claim.id, id);
+        assert!(writer.complete_job(claim, 1).await.unwrap());
+        let state = writer.call(move |db| db.job_state(id)).await.unwrap();
+        assert_eq!(state.unwrap(), Some(JobState::Completed));
+        drop(writer);
+        thread.join();
+    }
+
+    #[tokio::test]
+    async fn a_panicking_command_does_not_stop_the_writer() {
+        let (writer, _thread) = writer();
+        let result = writer.call(|_db| -> () { panic!("command failed") }).await;
+        assert!(matches!(result, Err(WriterError::Stopped)));
+        assert!(writer.call(|db| db.counts()).await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn concurrent_claims_never_hand_out_the_same_job() {
+        let (writer, _thread) = writer();
+        for index in 0..20 {
+            writer
+                .call(move |db| {
+                    db.enqueue_job(JobKind::PreviewGeneration, &format!("p:{index}"), "{}", 0)
+                })
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let writer = writer.clone();
+            tasks.push(tokio::spawn(async move {
+                let mut claimed = Vec::new();
+                while let Some(claim) = writer
+                    .claim_job_of_kind(JobKind::PreviewGeneration, 0, 60)
+                    .await
+                    .unwrap()
+                {
+                    claimed.push(claim.id);
+                }
+                claimed
+            }));
+        }
+        let mut all = Vec::new();
+        for task in tasks {
+            all.extend(task.await.unwrap());
+        }
+        let unique: std::collections::HashSet<_> = all.iter().collect();
+        assert_eq!((all.len(), unique.len()), (20, 20));
+    }
+}
