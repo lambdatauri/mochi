@@ -8,8 +8,7 @@
 mod projection;
 mod vocabulary;
 
-// Task 2 restores this line.
-// pub use vocabulary::{Vocabulary, VocabularyRule};
+pub use vocabulary::{Vocabulary, VocabularyRule};
 // Task 3 restores this line.
 // pub use projection::{
 //     AnnotationLayers, HiddenReason, HiddenTag, LightroomKeyword, ProjectedTag, Projection,
