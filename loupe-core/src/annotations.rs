@@ -8,12 +8,11 @@
 mod projection;
 mod vocabulary;
 
+pub use projection::{
+    AnnotationLayers, HiddenReason, HiddenTag, LightroomKeyword, ProjectedTag, Projection,
+    categories_fit, category_edits_for, effective_categories, project,
+};
 pub use vocabulary::{Vocabulary, VocabularyRule};
-// Task 3 restores this line.
-// pub use projection::{
-//     AnnotationLayers, HiddenReason, HiddenTag, LightroomKeyword, ProjectedTag, Projection,
-//     categories_fit, category_edits_for, effective_categories, project,
-// };
 
 use std::collections::BTreeSet;
 
