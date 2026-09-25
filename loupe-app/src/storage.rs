@@ -337,7 +337,9 @@ fn folder_dto(kind: StorageKind, folder: &Folder) -> StorageFolderDto {
         kind: kind_name(kind).to_owned(),
         path: display_path(&folder.path),
         default_path: display_path(&folder.default),
-        is_default: folder.path == folder.default,
+        // A chosen folder is stored canonical; the default may not be.
+        is_default: folder.path == folder.default
+            || canonical(&folder.path) == canonical(&folder.default),
         unavailable: folder.unavailable,
     }
 }
@@ -666,9 +668,23 @@ fn moved_profiles(
     from: &Path,
     to: &Path,
 ) -> Vec<MovedModelProfile> {
+    // Recorded paths and the folder may differ only in canonical spelling,
+    // such as a Windows verbatim prefix; the files still exist to resolve it.
+    let folders = [canonical(from), from.to_path_buf()];
     let repoint = |bytes: &[u8]| -> Option<Vec<u8>> {
         let path = path_from_key(&loupe_core::PathKey::from_bytes(bytes.to_vec())).ok()?;
-        let relative = path.strip_prefix(from).ok()?;
+        let relative = [canonical(&path), path]
+            .into_iter()
+            .find_map(|path| {
+                folders
+                    .iter()
+                    .find_map(|folder| path.strip_prefix(folder).ok().map(Path::to_path_buf))
+            })
+            .filter(|relative| {
+                relative
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+            })?;
         Some(path_key(&to.join(relative)).as_bytes().to_vec())
     };
     profiles
@@ -891,6 +907,28 @@ mod tests {
         assert_eq!(
             (resolved.path.as_path(), resolved.unavailable),
             (root.path(), false)
+        );
+    }
+
+    #[test]
+    fn repoints_profiles_recorded_with_another_spelling_of_the_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let models = root.path().join("models");
+        write(&models, "m.gguf", b"m");
+        write(&models, "p.gguf", b"p");
+        let dotted = models.join("..").join("models");
+        let record = loupe_db::ModelProfileRecord {
+            id: "bonsai".into(),
+            kind: "bonsai".into(),
+            model_identity: "m".into(),
+            model_path_key: path_key(&dotted.join("m.gguf")).as_bytes().to_vec(),
+            projector_path_key: path_key(&dotted.join("p.gguf")).as_bytes().to_vec(),
+            verified_at: String::new(),
+        };
+        let moved = moved_profiles(&[record], &models, Path::new("/new"));
+        assert_eq!(
+            moved[0].projector_path_key,
+            path_key(Path::new("/new/p.gguf")).as_bytes().to_vec()
         );
     }
 
