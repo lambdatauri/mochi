@@ -164,6 +164,9 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `rescan_source`
 - `pause_processing`
 - `resume_processing`
+- `pause_analysis`
+- `resume_analysis`
+- `list_jobs`
 - `retry_failed`
 - `get_settings`
 - `update_settings`
@@ -175,6 +178,9 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `analyze_assets`
 - `cancel_analysis`
 - `list_analysis_batches`
+- `get_library_facets`
+- `list_groups`, `get_group`, `create_group`, `rename_group`, `delete_group`, `add_to_group`, `remove_from_group`, `set_group_tags`
+- `get_system_capabilities`
 - `set_description`
 - `revert_description`
 - `edit_asset_tags`
@@ -591,6 +597,8 @@ Within each asset, hashing and XMP import precede preview and inference so dupli
 
 ### 7.3 UI
 
+Navigation is a sidebar with Library, Groups, Folders, and Activity; **Settings** is pinned at the bottom. The UI offers System, Light, and Dark themes; the choice is stored in `settings` and every color comes from theme tokens with WCAG AA contrast in both themes (ADR 0008).
+
 Dashboard:
 
 - Unique images.
@@ -606,6 +614,8 @@ Library:
 - Virtualized thumbnail grid.
 - Full-text search across description, tags, categories, filename, and folder.
 - Source, folder, status, category, and tag filters.
+- Dynamic facets built from the indexed data, grouped as Date (capture year and month, camera clock), Camera (model, lens), Exposure (ISO, aperture, focal-length buckets), Tags, and Categories. Values are OR-ed within a facet and AND-ed across facets; each count reflects the other active facets. Active filters show as removable chips (ADR 0008).
+- A checkbox on each tile for multi-selection, with **Create group** and **Add to group** in the selection bar.
 - Multi-selection with an **Analyze** action and a folder tree with **Analyze folder**.
 - **Select all matching** extends a selection to the current search and filters without loading every ID into the UI.
 - Bulk action bar: **Add tags**, **Remove tags** (lists tags in the selection with counts), **Set categories**, **Analyze missing**, **Re-analyze**, **Clear description overrides**, and **Undo last bulk edit**. Every bulk action shows affected images and, when write-back applies, affected sidecars before confirmation.
@@ -624,7 +634,19 @@ Tags screen:
 - **Rename** and **Merge** for Loupe tags, **Block** for AI tags, **Hide** for Lightroom keywords, and **Remove rule**.
 - `preview_rule_impact` shows affected images and sidecars before confirmation; recompute progress is shown while a rule applies.
 
-Processing screen: analysis and bulk-edit batches with scope, progress, and cancel.
+Groups screen (ADR 0008):
+
+- User-created collections of logical assets, created from a Library selection with a name and manual tags.
+- Each group shows its manual tags and **inherited tags**: the deduplicated union of its members' effective tags, excluding hidden tags and tags already set manually, with member counts. Group tags stay on the group; they never enter image tags, search documents, or XMP.
+- Rename, edit tags, remove members, delete, **Analyze group**, and **Show in Library**.
+
+Activity screen (formerly Processing): the current analysis image with backend, rate, and ETA; **Pause**, **Resume**, and **Stop** for analysis; running, queued, failed, and recent jobs with kind, target, attempts, timing, and last error; and analysis and bulk-edit batches with scope, progress, and cancel.
+
+Settings screen:
+
+- Appearance: System, Light, or Dark.
+- AI model: model profiles with verification and install state; only verified profiles can be activated (§6.3).
+- Processing hardware: detected CPU, memory, and GPU, each backend's availability or disabled reason, measured or reference rate, quality note, and a recommendation computed in Rust. Changing the backend never re-queues work.
 
 Lightroom/XMP settings per source:
 
@@ -645,6 +667,8 @@ AI inference is expensive (CPU rates are tens of images per hour), so the user d
 - A scope request is idempotent. Analyses are keyed by content hash, model identity, and prompt version, so requesting an asset twice, or requesting a duplicate whose other copy is already analyzed, creates no second analysis. Assets without a preview get one first.
 - Analysis selects logical assets, not locations: analyzing a folder analyzes each image in it once, and any copies in other folders or sources show the same result.
 - `cancel_analysis(scope)` cancels queued analysis jobs for the scope; the running image finishes or is interrupted, and completed analyses are kept.
+- `pause_analysis` and `resume_analysis` affect only AI analysis: while paused the inference worker claims no new job, the running image finishes, and scanning, hashing, previews, and projection continue. The paused state is persisted and survives restart.
+- Scopes also accept a group.
 - Switching a source from `manual` to `automatic` asks whether to queue its existing unanalyzed images or only new ones. Each analysis job records its origin (`automatic` or `user`). Switching to `manual` cancels queued `automatic` jobs for its assets unless another automatic source also contains them; `user` jobs are kept.
 - Model changes still never trigger reprocessing; `reprocess_existing` stays explicit and accepts the same scopes. Re-analysis with the same model and prompt replaces the stored result for that key; with a different model it adds a new current analysis. User edits survive both (§6.5).
 - Scopes also accept the current search and filters, frozen when the request is made.
