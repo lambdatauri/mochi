@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -127,7 +127,7 @@ struct WorkerProcess {
 
 impl WorkerProcess {
     fn spawn(command: &WorkerCommand) -> Result<Self, GeneratorFailure> {
-        let mut child = Command::new(&command.program)
+        let mut child = loupe_platform::background_command(&command.program)
             .args(&command.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -1,6 +1,6 @@
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -220,7 +220,7 @@ fn run_with_timeout(
     args: &[&str],
     timeout: Duration,
 ) -> Result<Vec<u8>, NvidiaSmiError> {
-    let mut child = Command::new(program)
+    let mut child = crate::process::background_command(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

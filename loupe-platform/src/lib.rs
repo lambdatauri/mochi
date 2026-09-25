@@ -16,6 +16,7 @@ mod file_identity;
 mod manifest;
 mod nvidia;
 mod paths;
+mod process;
 mod support;
 mod version;
 
@@ -41,6 +42,7 @@ pub use paths::{
     CaseSensitivity, NativePathCodec, NativePlatformPaths, PathKeyError, PlatformPathsError,
     display_path, is_within, path_from_key, path_key, roots_overlap,
 };
+pub use process::background_command;
 pub use support::{
     GpuRequirement, GpuVendor, Incompatibility, MatchOutcome, Requirement, RowMatch, SupportRow,
     SupportStatus, UnverifiedReason, match_row,
