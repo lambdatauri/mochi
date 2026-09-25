@@ -4,7 +4,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use loupe_db::{DatabaseWriter, DbError, SourceAddition, WriterError};
+use loupe_db::{
+    DatabaseWriter, DbError, RemovedSource, SourceAddition, SourceRemovalMode, WriterError,
+};
 use loupe_jobs::{Clock, JobWaker};
 use loupe_platform::{CaseSensitivity, display_path, path_from_key, path_key, roots_overlap};
 use thiserror::Error;
@@ -47,6 +49,16 @@ pub struct SourceService {
 }
 
 impl SourceService {
+    pub async fn remove_source(
+        &self,
+        id: Uuid,
+        mode: SourceRemovalMode,
+    ) -> Result<RemovedSource, WriterError> {
+        self.writer
+            .call(move |db| db.remove_source(id, mode))
+            .await?
+            .map_err(WriterError::Database)
+    }
     #[must_use]
     pub fn new(writer: DatabaseWriter, clock: Arc<dyn Clock>, waker: JobWaker) -> Self {
         Self {

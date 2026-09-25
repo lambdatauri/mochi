@@ -45,6 +45,8 @@ dto! {
         #[ts(type = "number")]
         pub offline_images: u64,
         #[ts(type = "number")]
+        pub orphaned_images: u64,
+        #[ts(type = "number")]
         pub sources: u64,
         #[ts(type = "number")]
         pub previews_ready: u64,
@@ -78,6 +80,34 @@ dto! {
 }
 
 dto! {
+    pub struct SourceRemovalImpactDto {
+        #[ts(type = "number")]
+        pub file_copies: u64,
+        #[ts(type = "number")]
+        pub images_only_here: u64,
+        #[ts(type = "number")]
+        pub images_also_elsewhere: u64,
+        #[ts(type = "number")]
+        pub analyzed_only_here: u64,
+        #[ts(type = "number")]
+        pub in_groups_only_here: u64,
+        #[ts(type = "number")]
+        pub edited_only_here: u64,
+    }
+}
+
+dto! {
+    pub struct RemovedSourceDto {
+        #[ts(type = "number")]
+        pub removed_locations: u64,
+        #[ts(type = "number")]
+        pub orphaned_images: u64,
+        #[ts(type = "number")]
+        pub deleted_images: u64,
+    }
+}
+
+dto! {
     pub enum PreviewStateDto {
         Pending,
         Ready,
@@ -95,6 +125,7 @@ dto! {
         pub file_copies: u64,
         pub online: bool,
         pub preview: PreviewStateDto,
+        pub orphaned: bool,
     }
 }
 
@@ -168,6 +199,8 @@ dto! {
         pub byte_length: u64,
         pub discovered_at: String,
         pub locations: Vec<LocationDto>,
+        pub orphaned: bool,
+        pub display_path: String,
         pub preview: Option<PreviewDto>,
         pub metadata: Option<MetadataDto>,
     }
@@ -191,6 +224,7 @@ impl DashboardDto {
             file_copies: dashboard.counts.file_copies,
             duplicate_copies: dashboard.counts.duplicate_copies,
             offline_images: dashboard.counts.offline_images,
+            orphaned_images: dashboard.orphaned_images,
             sources: dashboard.sources,
             previews_ready: dashboard.previews_ready,
             previews_failed: dashboard.previews_failed,
@@ -235,6 +269,7 @@ impl From<LibraryAsset> for AssetTileDto {
                 PreviewState::Ready => PreviewStateDto::Ready,
                 PreviewState::Failed => PreviewStateDto::Failed,
             },
+            orphaned: asset.orphaned,
         }
     }
 }
@@ -319,6 +354,12 @@ impl From<RawMetadata> for MetadataDto {
 
 impl From<AssetDetail> for AssetDetailDto {
     fn from(detail: AssetDetail) -> Self {
+        let display_path = detail
+            .locations
+            .first()
+            .map(|location| location.relative_display_path.clone())
+            .or(detail.orphan_display_path.clone())
+            .unwrap_or_default();
         Self {
             id: detail.asset_id.to_string(),
             content_hash: detail.content_hash,
@@ -338,6 +379,8 @@ impl From<AssetDetail> for AssetDetailDto {
                     },
                 })
                 .collect(),
+            orphaned: detail.orphaned,
+            display_path,
             preview: detail.preview.map(Into::into),
             metadata: detail.metadata.map(Into::into),
         }
@@ -350,6 +393,7 @@ dto! {
     #[serde(default)]
     #[derive(Default)]
     pub struct LibraryFilterDto {
+        pub include_orphaned: bool,
         pub query: Option<String>,
         pub years: Vec<i32>,
         /// `YYYY-MM`, as returned by the month facet.

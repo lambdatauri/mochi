@@ -42,6 +42,7 @@ pub struct LibraryAsset {
     /// Relative path of one retained copy, preferring an online one.
     pub display_path: String,
     pub preview: PreviewState,
+    pub orphaned: bool,
 }
 
 /// Whether the current generator has produced this asset's preview.
@@ -76,11 +77,12 @@ macro_rules! browse_sql {
               WHERE l.asset_id = a.id AND l.availability != 'missing'), \
              EXISTS (SELECT 1 FROM file_locations l \
               WHERE l.asset_id = a.id AND l.availability = 'online'), \
-             (SELECT l.relative_display_path FROM file_locations l \
+             COALESCE((SELECT l.relative_display_path FROM file_locations l \
               WHERE l.asset_id = a.id AND l.availability != 'missing' \
               ORDER BY l.availability = 'online' DESC, l.rowid LIMIT 1), \
+              (SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id ORDER BY l.rowid LIMIT 1), a.orphan_display_path, ''), \
              (SELECT p.status FROM previews p \
-              WHERE p.asset_id = a.id AND p.generator_version = :generator) \
+              WHERE p.asset_id = a.id AND p.generator_version = :generator), a.orphaned_at IS NOT NULL \
              FROM content_assets a \
              WHERE EXISTS (SELECT 1 FROM file_locations l \
               WHERE l.asset_id = a.id AND l.availability != 'missing')",
@@ -97,7 +99,7 @@ const NEXT_PAGE: &str = browse_sql!(
     ":fetch"
 );
 
-pub(crate) type BrowseRow = (String, String, i64, i64, bool, String, Option<String>);
+pub(crate) type BrowseRow = (String, String, i64, i64, bool, String, Option<String>, bool);
 
 fn browse_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BrowseRow> {
     Ok((
@@ -108,6 +110,7 @@ fn browse_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BrowseRow> {
         row.get(4)?,
         row.get(5)?,
         row.get(6)?,
+        row.get(7)?,
     ))
 }
 
@@ -156,7 +159,7 @@ pub(crate) fn browse_assets(
 }
 
 pub(crate) fn library_asset(row: BrowseRow) -> Result<LibraryAsset, DbError> {
-    let (id, discovered_at, byte_length, copies, online, display_path, preview) = row;
+    let (id, discovered_at, byte_length, copies, online, display_path, preview, orphaned) = row;
     Ok(LibraryAsset {
         asset_id: Uuid::parse_str(&id)?,
         discovered_at,
@@ -170,6 +173,7 @@ pub(crate) fn library_asset(row: BrowseRow) -> Result<LibraryAsset, DbError> {
             AssetAvailability::Offline
         },
         display_path,
+        orphaned,
         preview: match preview.as_deref() {
             None => PreviewState::Pending,
             Some("ready") => PreviewState::Ready,

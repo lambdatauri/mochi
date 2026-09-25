@@ -92,6 +92,7 @@ impl FocalBucket {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LibraryFilter {
+    pub include_orphaned: bool,
     pub query: Option<String>,
     pub years: Vec<i32>,
     pub months: Vec<(i32, u32)>,
@@ -138,7 +139,12 @@ pub(crate) fn where_clause(
     exclude: Option<Facet>,
     parameters: &mut Vec<Value>,
 ) -> String {
-    let mut parts = vec!["EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing')".to_owned()];
+    let retained = "EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing')";
+    let mut parts = vec![if filter.include_orphaned {
+        format!("({retained} OR a.orphaned_at IS NOT NULL)")
+    } else {
+        retained.to_owned()
+    }];
     if let Some(query) = filter.query.as_ref().filter(|q| !q.trim().is_empty()) {
         parameters.push(crate::search::literal_query(query).into());
         parts.push(format!("EXISTS (SELECT 1 FROM search_documents d JOIN search_fts f ON f.rowid = d.id WHERE d.asset_id = a.id AND search_fts MATCH ?{})",parameters.len()));
@@ -246,7 +252,7 @@ pub(crate) fn filtered_asset_page(
     values.push(PREVIEW_GENERATOR_VERSION.to_owned().into());
     let generator = values.len();
     let mut sql = format!(
-        "SELECT a.id, a.discovered_at, a.byte_length, (SELECT COUNT(*) FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing'), EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = a.id AND l.availability = 'online'), (SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing' ORDER BY l.availability = 'online' DESC, l.rowid LIMIT 1), (SELECT p.status FROM previews p WHERE p.asset_id = a.id AND p.generator_version = ?{generator}) FROM content_assets a WHERE {predicate}"
+        "SELECT a.id, a.discovered_at, a.byte_length, (SELECT COUNT(*) FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing'), EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = a.id AND l.availability = 'online'), COALESCE((SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing' ORDER BY l.availability = 'online' DESC, l.rowid LIMIT 1), (SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id ORDER BY l.rowid LIMIT 1), a.orphan_display_path, ''), (SELECT p.status FROM previews p WHERE p.asset_id = a.id AND p.generator_version = ?{generator}), a.orphaned_at IS NOT NULL FROM content_assets a WHERE {predicate}"
     );
     if let Some(cursor) = after {
         values.push(cursor.discovered_at.clone().into());
@@ -273,6 +279,7 @@ pub(crate) fn filtered_asset_page(
                 r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
+                r.get(7)?,
             ))
         })?
         .collect::<Result<_, _>>()?;

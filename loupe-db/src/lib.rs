@@ -16,7 +16,8 @@ const BROWSE_INDEX_MIGRATION: &str = include_str!("../migrations/0006_browse_ind
 const PREVIEWS_MIGRATION: &str = include_str!("../migrations/0007_previews.sql");
 const ANNOTATIONS_MIGRATION: &str = include_str!("../migrations/0008_annotations.sql");
 const GROUPS_SETTINGS_MIGRATION: &str = include_str!("../migrations/0009_groups_settings.sql");
-const SCHEMA_VERSION: i64 = 9;
+const ORPHANS_MIGRATION: &str = include_str!("../migrations/0010_orphans.sql");
+const SCHEMA_VERSION: i64 = 10;
 
 mod ai;
 pub use ai::{
@@ -58,7 +59,10 @@ mod sources;
 mod views;
 mod writer;
 pub use search::{SearchDocument, SearchHit};
-pub use sources::{SourceAddition, SourceRecord, scan_source_from_payload};
+pub use sources::{
+    RemovedSource, SourceAddition, SourceRecord, SourceRemovalImpact, SourceRemovalMode,
+    scan_source_from_payload,
+};
 pub use views::{
     AssetDetail, Dashboard, LocationAvailability, LocationView, QueueDepth, SourceSummary,
 };
@@ -171,6 +175,7 @@ impl Database {
             (7, PREVIEWS_MIGRATION),
             (8, ANNOTATIONS_MIGRATION),
             (9, GROUPS_SETTINGS_MIGRATION),
+            (10, ORPHANS_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -226,6 +231,14 @@ impl Database {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let found: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM library_sources WHERE id = ?1)",
+            [&source_id],
+            |row| row.get(0),
+        )?;
+        if !found {
+            return Err(DbError::UnknownSource);
+        }
         transaction.execute(
             "INSERT INTO content_assets(id, hash_algorithm, content_hash, byte_length) \
              VALUES (?1, ?2, ?3, ?4) \
@@ -290,7 +303,7 @@ impl Database {
             )?;
         }
         transaction.execute(
-            "UPDATE content_assets SET orphaned_at = NULL WHERE id = ?1",
+            "UPDATE content_assets SET orphaned_at = NULL, orphan_display_path = NULL WHERE id = ?1",
             [&stored_asset_id],
         )?;
         previews::enqueue_if_missing(&transaction, &stored_asset_id)?;
@@ -509,6 +522,7 @@ mod tests {
                  DROP TABLE model_profiles; DROP TABLE settings; \
                  ALTER TABLE jobs DROP COLUMN origin; \
                  ALTER TABLE library_sources DROP COLUMN analysis_mode; \
+                 ALTER TABLE content_assets DROP COLUMN orphan_display_path; \
                  DROP TABLE bulk_edit_prior_rows; DROP TABLE bulk_edit_assets; \
                  DROP TABLE bulk_edit_batches; DROP TABLE projection_dirty; \
                  DROP TABLE asset_categories; DROP TABLE asset_keywords; \
@@ -574,7 +588,7 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, super::SCHEMA_VERSION);
         let source = upgraded.connection.execute(
             "INSERT INTO library_sources(id,path_key,display_path) VALUES ('s',x'01','s')",
             [],

@@ -5,4 +5,4 @@ export type AssetTileDto = { id: string,
 /**
  * File name of one retained copy.
  */
-name: string, displayPath: string, fileCopies: number, online: boolean, preview: PreviewStateDto, };
+name: string, displayPath: string, fileCopies: number, online: boolean, preview: PreviewStateDto, orphaned: boolean, };

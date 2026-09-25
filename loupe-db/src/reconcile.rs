@@ -59,7 +59,7 @@ impl Database {
             .optional()?;
         if let Some(asset_id) = &asset_id {
             transaction.execute(
-                "UPDATE content_assets SET orphaned_at = NULL WHERE id = ?1",
+                "UPDATE content_assets SET orphaned_at = NULL, orphan_display_path = NULL WHERE id = ?1",
                 [asset_id],
             )?;
         }
@@ -203,6 +203,9 @@ impl LocationRepository for Database {
     /// Keyed by generation so every authoritative scan rehashes a file whose
     /// identity cannot be trusted, while a repeated scan step does not.
     fn enqueue_hash(&mut self, request: &HashRequest, now: i64) -> Result<Uuid, DbError> {
+        if self.source(request.source_id)?.is_none() {
+            return Err(DbError::UnknownSource);
+        }
         let path_hex = hex(request.relative_path.as_bytes());
         let key = format!(
             "{}:{}:{}:{path_hex}",
@@ -292,8 +295,8 @@ fn current_generation(transaction: &Transaction<'_>, source: &str) -> Result<u64
 }
 
 /// Mark an asset orphaned when none of its locations is retained. Returns
-/// whether it became orphaned now. Its preview and analysis are kept for the
-/// garbage-collection grace period in case a matching location reappears.
+/// whether it became orphaned now. Its preview and analysis remain available
+/// for a matching location to reappear.
 pub(crate) fn orphan_if_unretained(
     transaction: &Transaction<'_>,
     asset_id: &str,

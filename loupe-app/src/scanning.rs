@@ -85,7 +85,9 @@ impl JobHandler for ScanJobHandler {
                 // A newer scan of the same source superseded this one.
                 if matches!(
                     error.downcast_ref::<WriterError>(),
-                    Some(WriterError::Database(DbError::StaleScan { .. }))
+                    Some(WriterError::Database(
+                        DbError::StaleScan { .. } | DbError::UnknownSource
+                    ))
                 ) {
                     self.waker.wake();
                     return JobOutcome::Completed;
