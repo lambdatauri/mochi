@@ -12,7 +12,8 @@ The first implementation milestone is the Bonsai/`llama.cpp` feasibility gate de
 - Logical images are identified by BLAKE3-256 over the complete original file. Paths, names, timestamps, and XMP sidecars are not identity.
 - Byte-identical files are one logical image with multiple physical locations. Preview generation and inference run once per logical image.
 - Lightroom interoperability is through XMP only. Never read or write `.lrcat` databases.
-- XMP write-back is opt-in per source, additive, conflict-aware, and limited to sidecars for proprietary RAW files.
+- XMP write-back is opt-in per source, conflict-aware, and limited to sidecars for proprietary RAW files. It is additive for everything Loupe did not write: Loupe may remove or rename only entries recorded in its own write ledger, and never removes or renames Lightroom keywords.
+- User edits to descriptions, tags, and categories are a separate layer over immutable AI analyses. Re-analysis never discards them.
 - Never embed metadata into RAW, DNG, JPEG, TIFF, or PSD files.
 - Preserve unknown XMP metadata. Refuse a write when safe preservation cannot be guaranteed.
 - All image analysis is local. Network access is limited to user-approved application, model, and runtime downloads.

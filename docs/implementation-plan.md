@@ -52,7 +52,7 @@ Loupe will interoperate with **Lightroom Classic through XMP**, not through Ligh
 - Read embedded XMP from DNG files where LibRaw exposes it.
 - Offer source-level, opt-in write-back to XMP sidecars for proprietary RAW files.
 - Preserve all existing XMP properties and keywords.
-- Add Loupe tags without propagating deletions.
+- Add Loupe tags. Deletions and renames made in Loupe propagate only to entries Loupe itself wrote (§4.2); Lightroom keywords are never removed or renamed.
 - Never edit RAW, DNG, JPEG, TIFF, or PSD contents.
 - Treat DNG keyword synchronization as import-only in the MVP because Lightroom normally embeds metadata into the DNG.
 - Do not support Lightroom Cloud synchronization in the MVP.
@@ -174,6 +174,17 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `reprocess_existing`
 - `analyze_assets`
 - `cancel_analysis`
+- `list_analysis_batches`
+- `set_description`
+- `revert_description`
+- `edit_asset_tags`
+- `edit_asset_categories`
+- `bulk_edit`
+- `undo_bulk_edit`
+- `list_keywords`
+- `preview_rule_impact`
+- `create_vocabulary_rule`
+- `delete_vocabulary_rule`
 - `set_source_analysis_mode`
 - `set_xmp_writeback`
 - `sync_xmp`
@@ -223,12 +234,20 @@ Principal tables:
 - `keywords`
   - Normalized and display forms plus optional hierarchy.
 - `asset_keywords`
-  - Asset, keyword, origin (`lightroom_xmp`, `loupe_ai`, or `loupe_user`), and timestamps.
+  - Derived projection (§6.5): asset, keyword, origin (`lightroom_xmp`, `loupe_ai`, or `loupe_user`), and timestamps. Never edited directly.
+- `asset_description_overrides`, `asset_tag_edits`, `asset_category_edits`
+  - Per-logical-asset user edit layer (§6.5).
+- `vocabulary_rules`
+  - Library-wide `map`, `block`, and `hide` rules (§6.5).
+- `bulk_edit_batches`
+  - The most recent bulk edit and the prior state of every row it changed, for undo.
 - `location_keywords`
   - Keywords imported from each location's XMP, preserving provenance when duplicate copies have different sidecars.
-- `categories` and `asset_categories`.
+- `categories` and `asset_categories` (derived projection, like `asset_keywords`).
 - `xmp_states`
   - Location, last-read hash, modification time, last-write hash, status, and conflict/error.
+- `xmp_write_ledger`
+  - Per location: each entry Loupe wrote, whether the value pre-existed, and whether it is externally removed or externally re-added (§4.2).
 - `search_documents` plus an external-content FTS5 index.
 - `jobs`, `artifact_installations`, `settings`, and `schema_migrations`.
 - `capability_probes`, keyed by capability fingerprint, signed matrix version, artifact/model/projector identity, prompt version, app version, and backend; retain outcome, timing, timestamp, and diagnostic.
@@ -323,21 +342,28 @@ For each physical location:
 5. Import Lightroom hierarchical keywords when present.
 6. Normalize keywords for search while preserving their spelling and hierarchy for display/export.
 7. Store location-level provenance.
-8. Recompute the logical asset's effective keywords as the union of all location keywords, Loupe AI tags, and Loupe user tags.
+8. Recompute the logical asset's effective keywords through the §6.5 projection.
 
 A sidecar change updates keywords and search projection only. It does not invalidate the preview or AI analysis.
 
-### 4.2 Additive write-back
+### 4.2 Write-back
 
 XMP write-back is disabled by default and enabled per source. For every online proprietary RAW location in an enabled source:
 
 - Preserve existing namespaces, develop settings, ratings, labels, copyright, and keywords.
 - Never touch `.acr` sidecars.
 - Write only the `IMG.xmp` (Lightroom convention) sidecar.
-- Add hierarchical entries as `Loupe|AI|<tag>` and `Loupe|Category|<category>`, plus only the minimum flat entries Lightroom requires to display them. A per-source setting can also add Loupe tags to the flat `dc:subject` list.
-- Record the set of tags Loupe has written per location. If a written tag later disappears from the sidecar (removed by the user, or overwritten by Lightroom's automatic XMP write), record it as externally removed and never re-add it. This prevents write loops with Lightroom's **Automatically Write Changes Into XMP**.
-- Never remove or rename existing Lightroom keywords.
-- Never propagate tag deletions from Loupe to XMP.
+- Add hierarchical entries as `Loupe|AI|<tag>`, `Loupe|User|<tag>`, and `Loupe|Category|<category>`, plus only the minimum flat entries Lightroom requires to display them. A per-source setting can also add Loupe tags to the flat `dc:subject` list.
+- Record every entry Loupe writes per location in `xmp_write_ledger`, including whether the value already existed before Loupe wrote it.
+- Each sync compares the desired Loupe entries (from the §6.5 projection) with the sidecar:
+  - **Add** desired entries that are absent and not marked externally removed.
+  - **Remove** ledger entries that are still present, no longer desired, and did not pre-exist. Only `Loupe|` hierarchical entries and flat values Loupe added are removable.
+  - **Flat-value guard:** never remove a flat value if any non-Loupe hierarchical keyword or any pre-existing value has the same text.
+  - **Externally removed:** if a Loupe entry disappears from the sidecar (user removal, or Lightroom's automatic XMP write), never re-add it. An explicit user "add tag" in Loupe clears the mark.
+  - **Externally re-added:** if an entry Loupe removed reappears (for example, Lightroom's catalog restored it), stop managing it: drop it from the ledger, never remove it again, and show it as "kept by Lightroom". Together with the previous rule, this prevents write loops with Lightroom's **Automatically Write Changes Into XMP**.
+- Never remove or rename existing Lightroom keywords. Hiding a Lightroom keyword in Loupe never changes XMP.
+- Coalesce per-image edits per location with a 5-second debounce. Bulk edits and vocabulary rules queue per-location writes in chunks and show the number of affected sidecars before confirmation.
+- Lightroom applies Loupe's removals and renames only after **Read Metadata from File**, as with additions; say so in the XMP settings.
 - Do not write Loupe's generated description into Lightroom metadata in the MVP.
 - If no sidecar exists, create a minimal valid XMP sidecar containing only required namespaces and Loupe keywords.
 - If a source is read-only, mark export pending/error without affecting indexing.
@@ -511,6 +537,31 @@ The preview hash is recorded as provenance only.
 
 Changing the active model affects future work. Existing analyses remain valid until the user explicitly chooses to reprocess them.
 
+### 6.5 Editing descriptions, tags, and categories
+
+Users can edit AI results per image and in bulk, generate analysis on demand (§7.4), and administer the tag vocabulary. Rust owns every rule below; the frontend sends edit commands and renders the projection it gets back.
+
+**Layers.** `analyses` rows are immutable per analysis key; the newest completed analysis of an asset is its current analysis. User edits live in a separate layer keyed by logical asset, so every duplicate copy shares them:
+
+- `asset_description_overrides`: when present, replaces the AI description. **Revert to AI** deletes it.
+- `asset_tag_edits (asset, keyword, op)`, where `op` is `add` or `remove`, one row per asset and keyword. `remove` on an AI tag drops it; `remove` on a Lightroom keyword hides it locally and never touches XMP.
+- `asset_category_edits (asset, category, op)`, restricted to the controlled categories. The effective set must contain 1–3 categories.
+- `vocabulary_rules (kind, source, target)`: `map` renames or merges a Loupe tag into another (Loupe AI and user tags only), `block` drops a keyword from AI output, and `hide` hides a Lightroom keyword library-wide. `map` chains resolve transitively; cycles are rejected.
+
+**Projection.** `asset_keywords`, `asset_categories`, and `search_documents` are derived:
+
+- Lightroom keywords, minus `hide` rules and per-image removes;
+- plus current-analysis AI tags, after `map`, minus `block`, minus per-image removes;
+- plus user-added tags, after `map`.
+
+The description is the override when present, otherwise the AI description. Each keyword keeps its origin for display. User-added tags are normalized like AI tags (§6.4); Lightroom keywords keep their spelling.
+
+**Edits always win.** Re-analysis replaces only the AI layer. Every user edit survives re-analysis with the same or a different model.
+
+**Recomputation.** A per-image edit recomputes that asset's projection in the same transaction. A vocabulary rule creates a persisted, idempotent recompute job that processes affected assets in batches through the keyword index; search may show the prior projection until a batch reaches an asset.
+
+**Bulk edits.** `bulk_edit` adds or removes tags, sets or unsets categories, or clears description overrides for the same scopes as `analyze_assets`, plus the current search and filters. Scopes are resolved in Rust and frozen at request time. Up to 500 assets apply in one transaction; larger scopes run as a persisted job in chunks of 500. The most recent bulk edit records the prior state of every row it changed, and `undo_bulk_edit` restores it exactly. Only one level of bulk undo is kept.
+
 ## 7. Persistent jobs and user interface
 
 ### 7.1 Job pipeline
@@ -556,8 +607,24 @@ Library:
 - Full-text search across description, tags, categories, filename, and folder.
 - Source, folder, status, category, and tag filters.
 - Multi-selection with an **Analyze** action and a folder tree with **Analyze folder**.
-- Detail panel with AI description, tags, RAW metadata, locations, availability, and errors.
+- **Select all matching** extends a selection to the current search and filters without loading every ID into the UI.
+- Bulk action bar: **Add tags**, **Remove tags** (lists tags in the selection with counts), **Set categories**, **Analyze missing**, **Re-analyze**, **Clear description overrides**, and **Undo last bulk edit**. Every bulk action shows affected images and, when write-back applies, affected sidecars before confirmation.
+- Filters for edited by me, unanalyzed, older-model analysis, has hidden tags, and tag origin.
+- Detail panel, editable in place with one command per change and no Save button:
+  - Description with an `AI` or `Edited` badge and **Revert to AI**.
+  - Tag chips with origin badges (`AI`, `You`, `Lightroom`, `Kept by Lightroom`). Removing a chip drops an AI tag, hides a Lightroom keyword locally, or deletes a user tag. An add field autocompletes from the vocabulary. **Show hidden** lists removed and hidden tags with **Restore**.
+  - Category toggle chips from the controlled list, 1–3.
+  - Analysis model, prompt version, date, older-model flag, and **Re-analyze**.
+  - RAW metadata, locations, availability, per-location XMP state, and errors.
 - Duplicate-locations panel with show-in-folder actions.
+
+Tags screen:
+
+- Searchable table of every keyword with origin, image count, and active rules.
+- **Rename** and **Merge** for Loupe tags, **Block** for AI tags, **Hide** for Lightroom keywords, and **Remove rule**.
+- `preview_rule_impact` shows affected images and sidecars before confirmation; recompute progress is shown while a rule applies.
+
+Processing screen: analysis and bulk-edit batches with scope, progress, and cancel.
 
 Lightroom/XMP settings per source:
 
@@ -579,7 +646,11 @@ AI inference is expensive (CPU rates are tens of images per hour), so the user d
 - Analysis selects logical assets, not locations: analyzing a folder analyzes each image in it once, and any copies in other folders or sources show the same result.
 - `cancel_analysis(scope)` cancels queued analysis jobs for the scope; the running image finishes or is interrupted, and completed analyses are kept.
 - Switching a source from `manual` to `automatic` asks whether to queue its existing unanalyzed images or only new ones. Each analysis job records its origin (`automatic` or `user`). Switching to `manual` cancels queued `automatic` jobs for its assets unless another automatic source also contains them; `user` jobs are kept.
-- Model changes still never trigger reprocessing; `reprocess_existing` stays explicit and accepts the same scopes.
+- Model changes still never trigger reprocessing; `reprocess_existing` stays explicit and accepts the same scopes. Re-analysis with the same model and prompt replaces the stored result for that key; with a different model it adds a new current analysis. User edits survive both (§6.5).
+- Scopes also accept the current search and filters, frozen when the request is made.
+- User-requested analysis runs ahead of `automatic` jobs on the single inference worker.
+- Analysis needs only the preview: an offline asset with a cached preview is analyzed. One without a preview is skipped with the reason "offline, no preview" and is queued again when a location reconnects.
+- `list_analysis_batches` reports each request's scope, progress, and state. Cancelled items are marked cancelled, not failed.
 
 ## 8. Packaging and updates
 
@@ -611,6 +682,11 @@ Keep application updates separate from model/runtime updates.
 - Test sidecar atomic replacement, conflict refusal, backup, and restoration.
 - Test sidecar creation races, replacement failure, and competing edits before and after the final recheck on each native platform. Disable write-back wherever no-lost-update behavior cannot be demonstrated.
 - Test model timeouts, crashes, malformed JSON, missing vision support, wrong projectors, and backend fallback.
+- Property-test the §6.5 projection: layer precedence across all origins, `map` chains and cycle rejection, `map` never touching Lightroom keywords, `hide` never touching Loupe tags, and applying then deleting a rule restoring the prior projection.
+- Verify re-analysis with the same and a different model preserves every user edit; per-image edits update projection and FTS in one transaction; rule recompute jobs are idempotent and crash-resumable; bulk undo restores exact prior rows; frozen scopes exclude later arrivals; duplicates share edits.
+- Unit-test the XMP sync diff: add and remove sets, externally removed, externally re-added handover, and the flat-value guard (Lightroom `dog` next to Loupe `dog`). Simulate Lightroom restoring a removed entry across several sync cycles and verify the sidecar converges.
+- Verify rapid per-image edits coalesce into one sidecar write, and a conflict during a bulk write refuses only that location.
+- Component-test origin badges, per-origin removal, **Show hidden**/**Restore**, and confirmation counts; add a packaged-app Playwright flow for edit, re-analyze, rename, search, sidecar update, and bulk undo.
 - Run end-to-end tests for add source, hash, deduplicate, preview, analyze, search, restart, disconnect, and reconnect.
 - Hash originals before and after processing to prove Loupe never modifies them.
 - Performance-test 100,000 logical assets, virtualized scrolling, and representative FTS/filter queries under 200 ms.
@@ -623,6 +699,9 @@ Keep application updates separate from model/runtime updates.
 - Statistics distinguish unique images from file copies.
 - Lightroom-exported XMP keywords become searchable in Loupe.
 - Opt-in write-back adds Loupe keywords without removing or changing existing Lightroom metadata.
+- Manual edits survive every re-analysis.
+- Renaming or merging a tag updates search and Loupe-owned sidecar entries and never changes Lightroom keywords.
+- An entry restored by Lightroom never causes a write loop.
 - XMP write-back is enabled on a platform only after native tests demonstrate no lost Lightroom edits across the read, merge, and replacement window. Otherwise that platform remains import-only.
 - Originals remain byte-identical after every Loupe operation.
 - A stopped or crashed application resumes without repeating valid completed work.
@@ -657,7 +736,7 @@ Keep application updates separate from model/runtime updates.
 - Direct `.lrcat` database access.
 - Lightroom Cloud APIs.
 - Embedded DNG/JPEG/TIFF metadata writes.
-- Destructive two-way keyword deletion.
+- Destructive two-way keyword deletion. Loupe removes only entries it wrote (§4.2) and never deletes Lightroom keywords.
 - Lightroom ratings, flags, and color-label synchronization.
 - Semantic/vector search.
 - Face recognition.
