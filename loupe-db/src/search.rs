@@ -17,29 +17,38 @@ pub struct SearchHit {
     pub asset_id: Uuid,
 }
 
+/// Upsert the search row for `asset_id`; FTS follows through triggers.
+pub(crate) fn write_search_document(
+    connection: &rusqlite::Connection,
+    asset_id: &str,
+    document: &SearchDocument<'_>,
+) -> Result<(), DbError> {
+    connection.execute(
+        "INSERT INTO search_documents(asset_id, description, tags, categories, filename, folder) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+         ON CONFLICT(asset_id) DO UPDATE SET \
+         description = excluded.description, tags = excluded.tags, \
+         categories = excluded.categories, filename = excluded.filename, \
+         folder = excluded.folder",
+        params![
+            asset_id,
+            document.description,
+            document.tags,
+            document.categories,
+            document.filename,
+            document.folder
+        ],
+    )?;
+    Ok(())
+}
+
 impl Database {
     pub fn upsert_search_document(
         &mut self,
         asset_id: Uuid,
         document: &SearchDocument<'_>,
     ) -> Result<(), DbError> {
-        self.connection.execute(
-            "INSERT INTO search_documents(asset_id, description, tags, categories, filename, folder) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-             ON CONFLICT(asset_id) DO UPDATE SET \
-             description = excluded.description, tags = excluded.tags, \
-             categories = excluded.categories, filename = excluded.filename, \
-             folder = excluded.folder",
-            params![
-                asset_id.to_string(),
-                document.description,
-                document.tags,
-                document.categories,
-                document.filename,
-                document.folder
-            ],
-        )?;
-        Ok(())
+        write_search_document(&self.connection, &asset_id.to_string(), document)
     }
 
     pub fn delete_search_document(&mut self, asset_id: Uuid) -> Result<bool, DbError> {

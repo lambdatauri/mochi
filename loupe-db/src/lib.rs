@@ -14,8 +14,11 @@ const RECONCILIATION_MIGRATION: &str = include_str!("../migrations/0004_reconcil
 const JOB_ERRORS_MIGRATION: &str = include_str!("../migrations/0005_job_errors.sql");
 const BROWSE_INDEX_MIGRATION: &str = include_str!("../migrations/0006_browse_index.sql");
 const PREVIEWS_MIGRATION: &str = include_str!("../migrations/0007_previews.sql");
-const SCHEMA_VERSION: i64 = 7;
+const ANNOTATIONS_MIGRATION: &str = include_str!("../migrations/0008_annotations.sql");
+const SCHEMA_VERSION: i64 = 8;
 
+mod annotations;
+pub use annotations::NewAnalysis;
 mod jobs;
 pub use jobs::MAX_JOB_ATTEMPTS;
 mod probes;
@@ -79,6 +82,16 @@ pub enum DbError {
     SchemaNotMigrated(i64),
     #[error("read connections require a WAL-mode database")]
     NotWal,
+    #[error(transparent)]
+    Annotation(#[from] loupe_core::annotations::AnnotationError),
+    #[error("the image does not exist")]
+    UnknownAsset,
+    #[error("a bulk edit is limited to 10,000 images")]
+    ScopeTooLarge,
+    #[error("a bulk edit is still being applied")]
+    BulkEditPending,
+    #[error("there is no bulk edit to undo")]
+    NothingToUndo,
 }
 
 /// A single owner serializes writes through one connection.
@@ -132,6 +145,7 @@ impl Database {
             (5, JOB_ERRORS_MIGRATION),
             (6, BROWSE_INDEX_MIGRATION),
             (7, PREVIEWS_MIGRATION),
+            (8, ANNOTATIONS_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -255,8 +269,15 @@ impl Database {
             [&stored_asset_id],
         )?;
         previews::enqueue_if_missing(&transaction, &stored_asset_id)?;
-        if let Some(previous_id) = previous_asset_id.filter(|id| id != &stored_asset_id) {
-            reconcile::orphan_if_unretained(&transaction, &previous_id)?;
+        let previous = previous_asset_id.filter(|id| id != &stored_asset_id);
+        if let Some(previous_id) = &previous {
+            reconcile::orphan_if_unretained(&transaction, previous_id)?;
+        }
+        // File names are searchable at once; the old asset loses this path.
+        let vocabulary = annotations::load_vocabulary(&transaction)?;
+        annotations::write_projection(&transaction, &stored_asset_id, &vocabulary)?;
+        if let Some(previous_id) = &previous {
+            annotations::write_projection(&transaction, previous_id, &vocabulary)?;
         }
         transaction.commit()?;
         Ok(Uuid::parse_str(&stored_asset_id)?)
@@ -370,6 +391,39 @@ pub(crate) mod test_support {
             })
             .unwrap()
     }
+
+    pub fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    /// Record a completed analysis with the default test model and prompt.
+    pub fn analyze(database: &mut Database, asset: Uuid, tags: &[&str], categories: &[&str]) {
+        analyze_with(database, asset, "bonsai-27b-q1", tags, categories);
+    }
+
+    pub fn analyze_with(
+        database: &mut Database,
+        asset: Uuid,
+        model: &str,
+        tags: &[&str],
+        categories: &[&str],
+    ) {
+        let (tags, categories) = (strings(tags), strings(categories));
+        database
+            .record_analysis(
+                asset,
+                &crate::NewAnalysis {
+                    model_identity: model,
+                    prompt_version: "loupe-photo-v3",
+                    preview_sha256: None,
+                    description: "A dog on grass.",
+                    tags: &tags,
+                    categories: &categories,
+                    duration_ms: 5000,
+                },
+            )
+            .unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -425,7 +479,14 @@ mod tests {
             .connection
             .execute_batch(
                 // Recreate a version-5 database: undo every later migration.
-                "DROP TABLE asset_raw_metadata; DROP TABLE previews; \
+                "DROP TABLE bulk_edit_prior_rows; DROP TABLE bulk_edit_assets; \
+                 DROP TABLE bulk_edit_batches; DROP TABLE projection_dirty; \
+                 DROP TABLE asset_categories; DROP TABLE asset_keywords; \
+                 DROP TABLE vocabulary_rules; DROP TABLE asset_category_edits; \
+                 DROP TABLE asset_tag_edits; DROP TABLE asset_description_overrides; \
+                 DROP TABLE location_keywords; DROP TABLE analysis_tags; \
+                 DROP TABLE analyses; DROP TABLE keywords; \
+                 DROP TABLE asset_raw_metadata; DROP TABLE previews; \
                  DROP INDEX content_assets_discovered_at_id; \
                  DELETE FROM schema_migrations WHERE version >= 6;",
             )
