@@ -90,7 +90,16 @@ export function AssetPanel({
             />
             <Row label="Size" value={formatBytes(asset.byteLength)} />
           </dl>
-          <h3>{asset.locations.length === 1 ? "Location" : `${asset.locations.length} locations`}</h3>
+          {asset.orphaned && (
+            <p className="notice warn-notice">
+              Orphaned: the folder this image came from is no longer in Loupe. Its record is kept
+              and reconnects if the same file is indexed again.
+              {asset.locations.length === 0 && asset.displayPath !== "" && <> Last known as{" "}
+                <span className="location-path">{asset.displayPath}</span>.</>}
+            </p>
+          )}
+          {asset.locations.length > 0 &&
+            <h3>{asset.locations.length === 1 ? "Location" : `${asset.locations.length} locations`}</h3>}
           <ul className="locations">
             {asset.locations.map((location) => (
               <li key={`${location.sourcePath}/${location.relativePath}`}>

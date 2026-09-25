@@ -196,12 +196,21 @@ export function LibraryView({ dashboard, initialFilter, groupName, onFilterChang
       <div className="search-bar"><input type="search" aria-label="Search library"
         placeholder="Search descriptions, tags, categories, names, folders" value={searchText}
         onChange={(event) => setSearchText(event.target.value)} />
+        {((dashboard?.orphanedImages ?? 0) > 0 || filter.includeOrphaned) && <label className="toggle-field"
+          title="Orphaned files are indexed images whose original folder is no longer available.">
+          <input type="checkbox" checked={filter.includeOrphaned}
+            onChange={(event) => { const includeOrphaned = event.target.checked;
+              setFilter((current) => ({ ...current, includeOrphaned })); }} />
+          Show orphaned files{dashboard && dashboard.orphanedImages > 0 && <span className="muted">
+            ({dashboard.orphanedImages})</span>}
+        </label>}
         {assets.length > 0 && <button className="select-loaded" type="button" onClick={() =>
           setSelectedIds(new Set(assets.map((asset) => asset.id)))}>Select all loaded</button>}</div>
       {chips.length > 0 && <div className="filter-chips" aria-label="Active filters">{chips.map((chip) =>
         <button key={chip.key} type="button" aria-label={`Remove ${chip.label}`} onClick={() => {
           if (chip.field === "query") { setSearchText(""); setFilter((current) => ({ ...current, query: null })); }
           else if (chip.field === "groupId") setFilter((current) => ({ ...current, groupId: null }));
+          else if (chip.field === "includeOrphaned") setFilter((current) => ({ ...current, includeOrphaned: false }));
           else setFilter((current) => toggleFilterValue(current, chip.field as FilterField, chip.value));
         }}>{chip.label} ×</button>)}<button type="button" onClick={() => {
           setFilter(emptyFilter()); setSearchText("");

@@ -9,7 +9,7 @@ import type { JobStateDto } from "../bindings/JobStateDto";
 import type { QueueDto } from "../bindings/QueueDto";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
-import { formatAgo, formatCount, formatDuration, plural } from "../format";
+import { formatAgo, formatCount, formatDuration, formatSince, formatTimestamp, plural } from "../format";
 
 /** Re-read the job list at most this often while work changes. */
 const JOB_REREAD_MS = 1500;
@@ -253,21 +253,34 @@ function JobsTable({ version }: { version: unknown }) {
           <table className="jobs">
             <thead>
               <tr><th scope="col">Job</th><th scope="col">Item</th><th scope="col">State</th>
-                <th scope="col">Attempt</th><th scope="col">Updated</th><th scope="col">Details</th></tr>
+                <th scope="col">Attempt</th><th scope="col">{tab === "running" ? "Running" : "Updated"}</th>
+                <th scope="col">Details</th></tr>
             </thead>
             <tbody>
               {jobs.map((job) => (
                 <tr key={job.id}>
                   <td>{KIND_LABELS[job.kind] ?? job.kind}{job.origin === "user" &&
                     <span className="badge" title="Requested by you">You</span>}</td>
-                  <td className="job-target" title={job.target ?? undefined}>{job.target ?? "—"}</td>
+                  <td className="job-target">
+                    <div title={job.target ?? undefined}>{job.target ?? "—"}</div>
+                    {job.folder !== null && job.folder !== job.target &&
+                      <div className="muted small" title={job.folder}>in {job.folder}</div>}
+                  </td>
                   <td><span className={`job-state ${job.state}`}>{STATE_LABELS[job.state]}</span></td>
                   <td>{job.attempts === 0 ? "—" : `${job.attempts} of ${job.maxAttempts}`}</td>
-                  <td>{formatAgo(job.updatedAt)}</td>
-                  <td>{job.lastError === null ? "" : (
-                    <details><summary>{job.state === "failed" ? "Error" : "Last error"}</summary>
-                      <p className="job-error">{job.lastError}</p></details>
-                  )}</td>
+                  <td>{job.state === "running" ? `for ${formatSince(job.updatedAt)}` : formatAgo(job.updatedAt)}</td>
+                  <td><details><summary>{job.lastError === null ? "More"
+                    : job.state === "failed" ? "Error" : "Last error"}</summary>
+                    {job.lastError !== null && <p className="job-error">{job.lastError}</p>}
+                    <dl className="facts job-facts">
+                      <dt>Folder</dt><dd>{job.folder ?? "—"}</dd>
+                      <dt>Item</dt><dd>{job.target ?? "—"}</dd>
+                      <dt>Requested</dt><dd>{job.origin === "user" ? "By you" : "Automatically"}</dd>
+                      <dt>Created</dt><dd>{formatTimestamp(job.createdAt)}</dd>
+                      <dt>{job.state === "running" ? "Started" : "Updated"}</dt><dd>{formatTimestamp(job.updatedAt)}</dd>
+                      <dt>Job ID</dt><dd className="hash">{job.id}</dd>
+                    </dl>
+                  </details></td>
                 </tr>
               ))}
             </tbody>

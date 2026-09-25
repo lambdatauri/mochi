@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { api, errorMessage, onAiSetupProgress } from "../api";
+import { api, errorMessage, onAiSetupProgress, onStorageMoveProgress, type StorageKind } from "../api";
 import type { AiSetupProgressDto } from "../bindings/AiSetupProgressDto";
 import type { AiSetupResultDto } from "../bindings/AiSetupResultDto";
 import type { BackendOptionDto } from "../bindings/BackendOptionDto";
 import type { ModelProfileDto } from "../bindings/ModelProfileDto";
 import type { RequiredFileDto } from "../bindings/RequiredFileDto";
+import type { StorageDto } from "../bindings/StorageDto";
+import type { StorageFolderDto } from "../bindings/StorageFolderDto";
+import type { StorageMovePlanDto } from "../bindings/StorageMovePlanDto";
+import type { StorageMoveStatusDto } from "../bindings/StorageMoveStatusDto";
 import type { SystemCapabilitiesDto } from "../bindings/SystemCapabilitiesDto";
 import { type AiDownload, DownloadProgress, useAiDownload } from "../components/AiDownload";
+import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { formatBytes, formatCount, plural } from "../format";
 import type { Theme } from "../types/settings";
@@ -316,6 +321,194 @@ function HardwareSection({ setup, download }: { setup: AiSetup; download: AiDown
   );
 }
 
+const FOLDER_TEXT: Record<StorageKind, { title: string; description: string }> = {
+  cache: {
+    title: "Cache folder",
+    description: "Previews, thumbnails, and installed AI runtimes. Previews can be regenerated from your photos.",
+  },
+  models: {
+    title: "AI models folder",
+    description: "Where Loupe keeps the AI models it downloads. Models you set up from your own folder stay there.",
+  },
+};
+
+const MOVE_STAGES: Record<string, string> = {
+  waiting: "Waiting for the current preview or image to finish…",
+  copying: "Copying and checking files…",
+  switching: "Switching to the new folder…",
+  restarting: "Restarting Loupe…",
+};
+
+function FolderRow({ folder, busy, onChange }: {
+  folder: StorageFolderDto; busy: boolean; onChange: (useDefault: boolean) => void;
+}) {
+  const kind = folder.kind as StorageKind;
+  const text = FOLDER_TEXT[kind];
+  return <div className="folder-row">
+    <div className="folder-row-text">
+      <div className="option-card-header"><strong>{text.title}</strong>
+        <span className="status-pill">{folder.isDefault ? "Default" : "Custom"}</span></div>
+      <code className="folder-path">{folder.path}</code>
+      <p className="muted small">{text.description}</p>
+      {folder.unavailable && <p className="notice warn-notice" role="alert">
+        The folder you chose is unavailable, so Loupe is using the default for now and has
+        paused {kind === "cache" ? "previews and categorization" : "categorization"}. Reconnect
+        its drive and restart Loupe.
+      </p>}
+    </div>
+    <div className="card-actions">
+      <button type="button" disabled={busy || folder.unavailable} onClick={() => onChange(false)}
+        aria-label={`Change ${text.title.toLowerCase()}`}>Change…</button>
+      {!folder.isDefault && <button type="button" disabled={busy || folder.unavailable}
+        onClick={() => onChange(true)}>Use default</button>}
+    </div>
+  </div>;
+}
+
+function MoveProgress({ status, onCancel }: { status: StorageMoveStatusDto; onCancel: () => void }) {
+  const title = FOLDER_TEXT[status.kind as StorageKind].title;
+  if (!status.running) {
+    return status.stage === "failed"
+      ? <p className="notice warn-notice" role="alert">{title} was not moved. {status.message}</p>
+      : null;
+  }
+  return <div className="download-progress" aria-live="polite">
+    <div className="download-progress-header">
+      <strong>Moving the {title.toLowerCase()}</strong>
+      {(status.stage === "waiting" || status.stage === "copying") &&
+        <button type="button" onClick={onCancel}>Cancel</button>}
+    </div>
+    <span className="muted">{MOVE_STAGES[status.stage] ?? status.stage}</span>
+    <progress max={status.totalBytes || 1} value={status.doneBytes}
+      aria-label={`Moving the ${title.toLowerCase()}`} />
+    <span className="muted small">{formatBytes(status.doneBytes)} of {formatBytes(status.totalBytes)}</span>
+  </div>;
+}
+
+function MoveDialog({ plan, onClose, onStarted }: {
+  plan: StorageMovePlanDto; onClose: () => void; onStarted: () => void;
+}) {
+  const [removeOld, setRemoveOld] = useState(true);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const title = FOLDER_TEXT[plan.kind as StorageKind].title.toLowerCase();
+  const start = async () => {
+    setPending(true);
+    setError(null);
+    try {
+      await api.startStorageMove(plan.id, removeOld);
+      onStarted();
+    } catch (reason) {
+      setError(errorMessage(reason));
+      setPending(false);
+    }
+  };
+  return <Dialog title={`Move the ${title}?`} onClose={() => { if (!pending) onClose(); }}>
+    <dl className="facts move-facts">
+      <dt>From</dt><dd><code className="folder-path">{plan.from}</code></dd>
+      <dt>To</dt><dd><code className="folder-path">{plan.to}</code></dd>
+      <dt>Size</dt><dd>{formatBytes(plan.totalBytes)} in {plural(plan.fileCount, "file")}</dd>
+      {plan.freeBytes !== null && <><dt>Free there</dt><dd>{formatBytes(plan.freeBytes)}</dd></>}
+    </dl>
+    {plan.warnings.map((warning) => <p key={warning} className="notice warn-notice">{warning}</p>)}
+    <p>
+      Loupe pauses previews and categorization, copies every file, checks each copy against its
+      original, and then restarts using the new folder. If anything fails or you cancel, nothing
+      changes.
+    </p>
+    <label className="toggle-field">
+      <input type="checkbox" checked={removeOld} onChange={(event) => setRemoveOld(event.target.checked)} />
+      Remove the copied files from the old folder afterwards
+    </label>
+    {error !== null && <p role="alert" className="form-error">{error}</p>}
+    <div className="dialog-actions">
+      <button type="button" onClick={onClose} disabled={pending}>Cancel</button>
+      <button type="button" className="primary" disabled={pending} onClick={() => void start()}>
+        {pending ? "Starting…" : "Move and restart"}</button>
+    </div>
+  </Dialog>;
+}
+
+function StorageSection() {
+  const { showToast } = useToast();
+  const [storage, setStorage] = useState<StorageDto | null>(null);
+  const [moving, setMoving] = useState<StorageMoveStatusDto | null>(null);
+  const [plan, setPlan] = useState<StorageMovePlanDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.storage().then((loaded) => { if (active) { setStorage(loaded); setMoving(loaded.moving); } },
+      (reason: unknown) => { if (active) setError(errorMessage(reason)); });
+    const unlisten = onStorageMoveProgress((status) => { if (active) setMoving(status); });
+    return () => { active = false; void unlisten.then((stop) => stop()); };
+  }, []);
+
+  const choose = async (kind: StorageKind, useDefault: boolean) => {
+    setChecking(true);
+    setError(null);
+    try {
+      const planned = await api.planStorageMove(kind, useDefault);
+      if (planned !== null) setPlan(planned);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const exportLibrary = async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      const exported = await api.exportDatabase();
+      if (exported !== null)
+        showToast({ message: `Library exported to ${exported.path} (${formatBytes(exported.sizeBytes)}).` });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const busy = checking || moving?.running === true;
+  return <>
+    <section className="settings-section" aria-labelledby="storage-title">
+      <h2 id="storage-title">Storage</h2>
+      <p className="muted">Where Loupe keeps its files on this computer. Your photos are never moved.</p>
+      {error !== null && <p className="form-error" role="alert">{error}</p>}
+      {storage === null ? error === null && <p className="muted">Loading…</p> : <div className="folder-rows">
+        <FolderRow folder={storage.cache} busy={busy} onChange={(useDefault) => void choose("cache", useDefault)} />
+        <FolderRow folder={storage.models} busy={busy} onChange={(useDefault) => void choose("models", useDefault)} />
+        <div className="folder-row">
+          <div className="folder-row-text">
+            <strong>Data folder</strong>
+            <code className="folder-path">{storage.dataFolder}</code>
+            <p className="muted small">The library database, settings, and backups. It stays in place.</p>
+          </div>
+        </div>
+      </div>}
+      {moving !== null && <MoveProgress status={moving} onCancel={() => void api.cancelStorageMove()} />}
+    </section>
+    <section className="settings-section" aria-labelledby="export-title">
+      <h2 id="export-title">Library data</h2>
+      <p className="muted">
+        Save a copy of Loupe's database: every indexed file and folder path, camera metadata, AI
+        results, your edits and tags, groups, and settings. Previews and AI models are not
+        included. Keep the copy private; it lists your folders and file names.
+      </p>
+      <div className="settings-actions">
+        <button type="button" disabled={exporting} onClick={() => void exportLibrary()}>
+          {exporting ? "Exporting…" : "Export library…"}</button>
+      </div>
+    </section>
+    {plan !== null && <MoveDialog plan={plan} onClose={() => setPlan(null)}
+      onStarted={() => setPlan(null)} />}
+  </>;
+}
+
 export function SettingsView() {
   const setup = useAiSetup();
   const download = useAiDownload(setup.refresh);
@@ -324,6 +517,7 @@ export function SettingsView() {
     <Appearance />
     <ModelSection setup={setup} download={download} />
     <HardwareSection setup={setup} download={download} />
+    <StorageSection />
     {download.dialog}
   </section>;
 }

@@ -14,6 +14,7 @@ import type { AssetPageDto } from "./bindings/AssetPageDto";
 import type { CursorDto } from "./bindings/CursorDto";
 import type { DashboardDto } from "./bindings/DashboardDto";
 import type { DownloadPlanDto } from "./bindings/DownloadPlanDto";
+import type { ExportedDatabaseDto } from "./bindings/ExportedDatabaseDto";
 import type { GroupCursorDto } from "./bindings/GroupCursorDto";
 import type { GroupDetailDto } from "./bindings/GroupDetailDto";
 import type { GroupPageDto } from "./bindings/GroupPageDto";
@@ -23,17 +24,28 @@ import type { JobStateDto } from "./bindings/JobStateDto";
 import type { LibraryFacetsDto } from "./bindings/LibraryFacetsDto";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import type { ModelProfileDto } from "./bindings/ModelProfileDto";
+import type { RemovedSourceDto } from "./bindings/RemovedSourceDto";
 import type { SourceDto } from "./bindings/SourceDto";
+import type { SourceRemovalImpactDto } from "./bindings/SourceRemovalImpactDto";
+import type { StorageDto } from "./bindings/StorageDto";
+import type { StorageMovePlanDto } from "./bindings/StorageMovePlanDto";
+import type { StorageMoveStatusDto } from "./bindings/StorageMoveStatusDto";
 import type { SystemCapabilitiesDto } from "./bindings/SystemCapabilitiesDto";
 import type { SettingsDto } from "./types/settings";
 
 export const PAGE_SIZE = 200;
+
+export type SourceRemovalMode = "deleteIndex" | "keepOrphans";
+export type StorageKind = "cache" | "models";
 
 export const api = {
   dashboard: () => invoke<DashboardDto>("get_dashboard"),
   sources: () => invoke<SourceDto[]>("list_sources"),
   addSource: () => invoke<AddedSourceDto | null>("add_source"),
   rescan: (id: string) => invoke<null>("rescan_source", { id }),
+  sourceRemovalImpact: (id: string) => invoke<SourceRemovalImpactDto>("get_source_removal_impact", { id }),
+  removeSource: (id: string, mode: SourceRemovalMode) =>
+    invoke<RemovedSourceDto>("remove_source", { id, mode }),
   assets: (filter: LibraryFilterDto | null, after: CursorDto | null) =>
     invoke<AssetPageDto>("list_assets", { filter, after, limit: PAGE_SIZE }),
   facets: (filter: LibraryFilterDto) => invoke<LibraryFacetsDto>("get_library_facets", { filter }),
@@ -65,6 +77,13 @@ export const api = {
   pauseAnalysis: () => invoke<null>("pause_analysis"),
   resumeAnalysis: () => invoke<null>("resume_analysis"),
   cancelAnalysis: () => invoke<number>("cancel_analysis"),
+  storage: () => invoke<StorageDto>("get_storage"),
+  planStorageMove: (kind: StorageKind, useDefault: boolean) =>
+    invoke<StorageMovePlanDto | null>("plan_storage_move", { kind, useDefault }),
+  startStorageMove: (id: string, removeOld: boolean) =>
+    invoke<null>("start_storage_move", { id, removeOld }),
+  cancelStorageMove: () => invoke<null>("cancel_storage_move"),
+  exportDatabase: () => invoke<ExportedDatabaseDto | null>("export_database"),
   jobs: (states: JobStateDto[], after: JobCursorDto | null = null, limit = 50) =>
     invoke<JobPageDto>("list_jobs", { states, after, limit }),
 };
@@ -90,3 +109,8 @@ export const onAiDownloadProgress = (
   callback: (status: AiDownloadStatusDto) => void,
 ): Promise<UnlistenFn> =>
   listen<AiDownloadStatusDto>("ai-download-progress", (event) => callback(event.payload));
+
+export const onStorageMoveProgress = (
+  callback: (status: StorageMoveStatusDto) => void,
+): Promise<UnlistenFn> =>
+  listen<StorageMoveStatusDto>("storage-move-progress", (event) => callback(event.payload));

@@ -101,7 +101,11 @@ export function App() {
               opened: current.opened + 1 }));
             setSection("library");
           }} />}
-        {active === "sources" && <SourcesView dashboard={dashboard} />}
+        {active === "sources" && <SourcesView dashboard={dashboard} onShowOrphans={() => {
+          setLibrary((current) => ({ filter: { ...emptyFilter(), includeOrphaned: true },
+            opened: current.opened + 1 }));
+          setSection("library");
+        }} />}
         {active === "activity" && <ActivityView dashboard={dashboard}
           onOpenLibrary={() => setSection("library")} />}
         {active === "settings" && <SettingsView />}

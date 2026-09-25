@@ -34,6 +34,13 @@ const COMMANDS: &[&str] = &[
     "get_download_status",
     "start_ai_download",
     "cancel_ai_download",
+    "get_source_removal_impact",
+    "remove_source",
+    "get_storage",
+    "plan_storage_move",
+    "start_storage_move",
+    "cancel_storage_move",
+    "export_database",
 ];
 
 fn main() {

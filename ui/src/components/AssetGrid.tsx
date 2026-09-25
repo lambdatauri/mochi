@@ -47,7 +47,8 @@ function Tile({ asset, active, selected, showSelection, onOpen, onToggleSelect }
         <div className="tile-caption">
           <span className="tile-name">{asset.name}</span>
           {asset.fileCopies > 1 && <span className="badge">×{asset.fileCopies}</span>}
-          {!asset.online && <span className="badge offline">offline</span>}
+          {asset.orphaned ? <span className="badge offline" title="The original folder is no longer available">orphaned</span>
+            : !asset.online && <span className="badge offline">offline</span>}
         </div>
       </button>
     </div>

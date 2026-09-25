@@ -38,6 +38,7 @@ const dashboard = (overrides: Partial<DashboardDto>): DashboardDto => ({
   fileCopies: 0,
   duplicateCopies: 0,
   offlineImages: 0,
+  orphanedImages: 0,
   sources: 0,
   previewsReady: 0,
   previewsFailed: 0,
@@ -86,6 +87,7 @@ it("shows images and their details without exposing file paths to image URLs", a
         displayPath: "2026/IMG_0001.CR2",
         fileCopies: 2,
         online: true,
+        orphaned: false,
         preview: "ready",
       },
     ],
@@ -135,7 +137,7 @@ it("shows images and their details without exposing file paths to image URLs", a
 it("searches indexed text and clears results when the query changes", async () => {
   const tile = {
     id: "a1", name: "IMG_0001.CR2", displayPath: "oak/IMG_0001.CR2",
-    fileCopies: 1, online: true, preview: "pending" as const,
+    fileCopies: 1, online: true, orphaned: false, preview: "pending" as const,
   };
   invoke.mockImplementation((command: string, args?: { filter?: { query?: string | null } }) => {
     if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 1 }));
@@ -276,7 +278,7 @@ it("passes shift selection from AssetGrid checkbox without opening tile", async 
   const onOpen = vi.fn();
   const onToggleSelect = vi.fn();
   render(<AssetGrid assets={[{ id: "a1", name: "Oak.CR2", displayPath: "Oak.CR2",
-    fileCopies: 1, online: true, preview: "pending" }]} hasMore={false}
+    fileCopies: 1, online: true, orphaned: false, preview: "pending" }]} hasMore={false}
     loadMore={() => undefined} onOpen={onOpen} selectedIds={new Set()}
     onToggleSelect={onToggleSelect} />);
   fireEvent.click(screen.getByRole("checkbox", { name: "Select Oak.CR2" }), { shiftKey: true });
@@ -285,7 +287,7 @@ it("passes shift selection from AssetGrid checkbox without opening tile", async 
 });
 
 const twoTiles = ["a1", "a2"].map((id) => ({ id, name: `${id}.CR2`, displayPath: `${id}.CR2`,
-  fileCopies: 1, online: true, preview: "pending" as const }));
+  fileCopies: 1, online: true, orphaned: false, preview: "pending" as const }));
 
 it("creates a group from selected tiles and opens it from the toast", async () => {
   invoke.mockImplementation((command: string) => {

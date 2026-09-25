@@ -1,9 +1,9 @@
 import type { LibraryFacetsDto } from "./bindings/LibraryFacetsDto";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 
-export type FilterField = Exclude<keyof LibraryFilterDto, "query" | "groupId">;
+export type FilterField = Exclude<keyof LibraryFilterDto, "query" | "groupId" | "includeOrphaned">;
 export const emptyFilter = (): LibraryFilterDto => ({
-  query: null, years: [], months: [], cameraModels: [], lenses: [], iso: [],
+  includeOrphaned: false, query: null, years: [], months: [], cameraModels: [], lenses: [], iso: [],
   apertures: [], focalLengths: [], keywordIds: [], categories: [], groupId: null,
 });
 export const filterFields: FilterField[] = ["years", "months", "cameraModels", "lenses", "iso",
@@ -17,14 +17,18 @@ export function toggleFilterValue(filter: LibraryFilterDto, field: FilterField,
 }
 
 export const isFilterEmpty = (filter: LibraryFilterDto): boolean =>
-  !filter.query && !filter.groupId && filterFields.every((field) => filter[field].length === 0);
+  !filter.query && !filter.groupId && !filter.includeOrphaned && filterFields.every((field) => filter[field].length === 0);
 
-export type FilterChip = { key: string; label: string; field: FilterField | "query" | "groupId"; value: string | number };
+export type FilterChip = {
+  key: string; label: string; field: FilterField | "query" | "groupId" | "includeOrphaned"; value: string | number;
+};
 
 export function filterChips(filter: LibraryFilterDto, facets: LibraryFacetsDto | null,
   groupName?: string): FilterChip[] {
   const chips: FilterChip[] = [];
   if (filter.query) chips.push({ key: "query", label: `Search: ${filter.query}`, field: "query", value: filter.query });
+  if (filter.includeOrphaned) chips.push({ key: "includeOrphaned", label: "Including orphaned files",
+    field: "includeOrphaned", value: "true" });
   if (filter.groupId) chips.push({ key: "groupId", label: `Group: ${groupName ?? filter.groupId}`, field: "groupId", value: filter.groupId });
   const facetKeys: Record<FilterField, keyof LibraryFacetsDto> = {
     years: "years", months: "months", cameraModels: "cameraModels", lenses: "lenses",

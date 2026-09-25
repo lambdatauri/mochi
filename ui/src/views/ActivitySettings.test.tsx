@@ -44,7 +44,7 @@ const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => (
   ...overrides,
 });
 const dashboard = (status: AnalysisStatusDto): DashboardDto => ({
-  uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, sources: 1,
+  uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1,
   previewsReady: 3, previewsFailed: 0, scans: idle, hashing: idle, previews: idle,
   analysis: status,
 });
@@ -118,7 +118,7 @@ it("lists jobs by state with their target and last error", async () => {
           id: "j1", kind: "ai_analysis", state: "failed", attempts: 4, maxAttempts: 4,
           createdAt: "2026-09-25T10:00:00.000Z", updatedAt: "2026-09-25T10:05:00.000Z",
           leaseExpiresAt: null, lastError: "the model returned an invalid result", origin: "user",
-          assetId: "a1", target: "2026/IMG_9.CR3",
+          assetId: "a1", target: "2026/IMG_9.CR3", folder: "D:\\Photos",
         }] : [],
         next: null,
       };
@@ -128,7 +128,11 @@ it("lists jobs by state with their target and last error", async () => {
   expect(await screen.findByText("No running jobs.")).toBeInTheDocument();
   const user = userEvent.setup();
   await user.click(screen.getByRole("tab", { name: "Failed" }));
-  expect(await screen.findByText("2026/IMG_9.CR3")).toBeInTheDocument();
+  const row = (await screen.findByText("in D:\\Photos")).closest("tr");
+  if (row === null) throw new Error("job row missing");
+  expect(within(row).getAllByText("2026/IMG_9.CR3")[0]).toBeInTheDocument();
+  expect(within(row).getByText("D:\\Photos")).toBeInTheDocument();
+  expect(within(row).getByText("By you")).toBeInTheDocument();
   expect(within(screen.getByRole("tabpanel")).getByText("Categorization")).toBeInTheDocument();
   expect(screen.getByText("4 of 4")).toBeInTheDocument();
   expect(screen.getByText("the model returned an invalid result")).toBeInTheDocument();
@@ -188,7 +192,7 @@ it("analyzes selected images from the Library selection bar", async () => {
   respond({
     get_settings: () => settings,
     list_assets: () => ({
-      assets: [{ id: "a1", name: "one.cr3", displayPath: "one.cr3", fileCopies: 1, online: true, preview: "ready" }],
+      assets: [{ id: "a1", name: "one.cr3", displayPath: "one.cr3", fileCopies: 1, online: true, orphaned: false, preview: "ready" }],
       next: null,
     }),
     get_library_facets: () => ({

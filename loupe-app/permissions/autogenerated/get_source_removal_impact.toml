@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-source-removal-impact"
+description = "Enables the get_source_removal_impact command without any pre-configured scope."
+commands.allow = ["get_source_removal_impact"]
+
+[[permission]]
+identifier = "deny-get-source-removal-impact"
+description = "Denies the get_source_removal_impact command without any pre-configured scope."
+commands.deny = ["get_source_removal_impact"]

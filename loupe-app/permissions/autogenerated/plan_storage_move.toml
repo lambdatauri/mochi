@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-plan-storage-move"
+description = "Enables the plan_storage_move command without any pre-configured scope."
+commands.allow = ["plan_storage_move"]
+
+[[permission]]
+identifier = "deny-plan-storage-move"
+description = "Denies the plan_storage_move command without any pre-configured scope."
+commands.deny = ["plan_storage_move"]

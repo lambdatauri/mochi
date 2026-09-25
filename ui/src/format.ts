@@ -63,3 +63,18 @@ export function formatAgo(iso: string, now = Date.now()): string {
   if (seconds < 45) return "just now";
   return `${formatDuration(seconds)} ago`;
 }
+
+/** Time elapsed since an ISO timestamp, such as "3 min". */
+export function formatSince(iso: string, now = Date.now()): string {
+  const seconds = (now - Date.parse(iso)) / 1000;
+  return Number.isFinite(seconds) ? formatDuration(seconds) : "";
+}
+
+/** A local date and time for an ISO timestamp, such as "2026-09-25 14:05". */
+export function formatTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
