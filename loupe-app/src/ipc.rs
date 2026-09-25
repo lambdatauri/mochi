@@ -815,3 +815,65 @@ mod tests {
         assert_eq!(file_name("IMG_3.CR3"), "IMG_3.CR3");
     }
 }
+
+dto! {
+    /// A folder Loupe keeps files in.
+    pub struct StorageFolderDto {
+        /// `cache` or `models`.
+        pub kind: String,
+        pub path: String,
+        pub default_path: String,
+        pub is_default: bool,
+        /// The chosen folder was missing at startup; the default is in use.
+        pub unavailable: bool,
+    }
+}
+
+dto! {
+    pub struct StorageDto {
+        /// Holds the library database and settings; it does not move.
+        pub data_folder: String,
+        pub cache: StorageFolderDto,
+        pub models: StorageFolderDto,
+        pub moving: Option<StorageMoveStatusDto>,
+    }
+}
+
+dto! {
+    /// A folder move described for approval.
+    pub struct StorageMovePlanDto {
+        pub id: String,
+        pub kind: String,
+        pub from: String,
+        pub to: String,
+        #[ts(type = "number")]
+        pub total_bytes: u64,
+        #[ts(type = "number")]
+        pub file_count: u64,
+        #[ts(type = "number | null")]
+        pub free_bytes: Option<u64>,
+        pub warnings: Vec<String>,
+    }
+}
+
+dto! {
+    pub struct StorageMoveStatusDto {
+        pub running: bool,
+        pub kind: String,
+        /// `waiting`, `copying`, `switching`, `restarting`, or `failed`.
+        pub stage: String,
+        #[ts(type = "number")]
+        pub done_bytes: u64,
+        #[ts(type = "number")]
+        pub total_bytes: u64,
+        pub message: Option<String>,
+    }
+}
+
+dto! {
+    pub struct ExportedDatabaseDto {
+        pub path: String,
+        #[ts(type = "number")]
+        pub size_bytes: u64,
+    }
+}

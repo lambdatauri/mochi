@@ -25,9 +25,12 @@ pub use ai::{
 };
 mod annotations;
 mod settings;
-pub use settings::{BackendPreference, Settings, SettingsPatch, Theme};
+pub use settings::{
+    BackendPreference, MovedModelProfile, Settings, SettingsPatch, StorageKind, Theme,
+};
 mod groups;
 pub use groups::{GroupDetail, GroupSummary, InheritedTag};
+mod export;
 mod filter;
 pub use filter::{ApertureBucket, FocalBucket, IsoBucket, LibraryFilter};
 mod facets;
@@ -116,6 +119,8 @@ pub enum DbError {
     UnknownGroup,
     #[error("group name must have 1 to 120 characters")]
     InvalidGroupName,
+    #[error("the export path is not valid Unicode")]
+    NonUtf8ExportPath,
 }
 
 /// A single owner serializes writes through one connection.

@@ -21,9 +21,10 @@ use uuid::Uuid;
 
 use crate::analysis::{AiPaths, AnalysisJobHandler, RuntimeMonitor};
 use crate::ipc::{AddedSourceDto, AssetDetailDto, DashboardDto, SourceDto};
+use crate::storage::{Folder, StorageFolders};
 use crate::{
     AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, SourceService, WorkerCommand,
-    ai_commands, ai_downloads, commands, indexing_runner, register_previews,
+    ai_commands, ai_downloads, commands, indexing_runner, register_previews, storage,
 };
 
 /// Per-file limit for the preview worker, including a half-size demosaic.
@@ -44,6 +45,8 @@ pub struct AppState {
     pub(crate) ai_paths: AiPaths,
     pub(crate) capabilities: Arc<OnceLock<PlatformCapabilities>>,
     pub(crate) downloads: Arc<crate::ai_downloads::DownloadControl>,
+    pub(crate) storage: StorageFolders,
+    pub(crate) storage_control: Arc<crate::storage::StorageControl>,
     sources: SourceService,
     cache: PreviewCache,
     shutdown: ShutdownTrigger,
@@ -279,15 +282,17 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     init_logging(&paths);
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "Loupe starting");
     std::fs::create_dir_all(paths.data_dir())?;
-    std::fs::create_dir_all(paths.cache_dir())?;
     let database_path = paths.data_dir().join("library.sqlite");
-    let (writer, _thread) = DatabaseWriter::spawn(Database::open(&database_path)?)?;
+    let database = Database::open(&database_path)?;
+    let storage = storage_folders(&database, &paths);
+    std::fs::create_dir_all(&storage.cache.path)?;
+    let (writer, _thread) = DatabaseWriter::spawn(database)?;
     let reads = ReadPool::open(&database_path, ReadPoolOptions::default())?;
-    let cache = PreviewCache::new(paths.cache_dir().to_path_buf());
+    let cache = PreviewCache::new(storage.cache.path.clone());
     let ai_paths = AiPaths {
-        cache_root: paths.cache_dir().to_path_buf(),
+        cache_root: storage.cache.path.clone(),
         logs_dir: paths.logs_dir().to_path_buf(),
-        models_dir: paths.data_dir().join("models"),
+        models_dir: storage.models.path.clone(),
     };
 
     let (mut runner, sources) = indexing_runner(
@@ -346,7 +351,11 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         .ok()
         .and_then(Result::ok)
         .is_some_and(|settings| settings.analysis_paused);
-    control.set_kind_paused(JobKind::AiAnalysis, paused);
+    control.set_kind_paused(JobKind::AiAnalysis, paused || storage.cache.unavailable);
+    if storage.cache.unavailable {
+        // Never scatter previews into the default while the chosen cache is away.
+        control.set_kind_paused(JobKind::PreviewGeneration, true);
+    }
 
     let (shutdown, signal) = shutdown_channel();
     tauri::async_runtime::spawn(runner.run(signal));
@@ -362,10 +371,41 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         ai_paths,
         capabilities: Arc::new(OnceLock::new()),
         downloads: Arc::default(),
+        storage,
+        storage_control: Arc::default(),
         sources,
         cache,
         shutdown,
     })
+}
+
+/// The cache and models folders chosen in Settings, or the platform
+/// defaults. A chosen folder that is missing, such as one on a disconnected
+/// drive, is reported and the default is used for this launch.
+fn storage_folders(database: &Database, paths: &NativePlatformPaths) -> StorageFolders {
+    let chosen = |kind| {
+        let key = database.storage_location(kind).ok().flatten()?;
+        loupe_platform::path_from_key(&key).ok()
+    };
+    let folders = StorageFolders {
+        data_dir: paths.data_dir().to_path_buf(),
+        cache: Folder::resolve(
+            chosen(loupe_db::StorageKind::Cache),
+            paths.cache_dir().to_path_buf(),
+        ),
+        models: Folder::resolve(
+            chosen(loupe_db::StorageKind::Models),
+            paths.data_dir().join("models"),
+        ),
+    };
+    if folders.cache.unavailable || folders.models.unavailable {
+        tracing::warn!(
+            cache = folders.cache.unavailable,
+            models = folders.models.unavailable,
+            "a chosen folder is unavailable; using the default"
+        );
+    }
+    folders
 }
 
 /// Build and run the application until its last window closes.
@@ -417,7 +457,12 @@ pub fn run() {
             ai_downloads::get_download_plan,
             ai_downloads::get_download_status,
             ai_downloads::start_ai_download,
-            ai_downloads::cancel_ai_download
+            ai_downloads::cancel_ai_download,
+            storage::get_storage,
+            storage::plan_storage_move,
+            storage::start_storage_move,
+            storage::cancel_storage_move,
+            storage::export_database
         ])
         .build(tauri::generate_context!())
         .expect("the Loupe application could not start");

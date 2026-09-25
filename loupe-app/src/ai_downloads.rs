@@ -46,6 +46,11 @@ impl DownloadControl {
         *self.status.lock().unwrap_or_else(PoisonError::into_inner) = Some(status);
     }
 
+    /// Whether a download is running, so a folder move waits for it.
+    pub(crate) fn running(&self) -> bool {
+        self.status().is_some_and(|status| status.running)
+    }
+
     /// Claim the slot; false when a download is already running.
     fn begin(&self) -> bool {
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
@@ -192,6 +197,9 @@ pub async fn start_ai_download(
         .collect();
     if approved.len() != artifact_ids.len() {
         return Err("The download list changed; review it again.".to_owned());
+    }
+    if state.storage_control.running() {
+        return Err("Wait for the folder move to finish first.".to_owned());
     }
     if approved.is_empty() {
         return Err("Everything is already set up.".to_owned());

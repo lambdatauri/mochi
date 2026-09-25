@@ -1,3 +1,4 @@
+use loupe_core::PathKey;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +35,66 @@ pub struct SettingsPatch {
     pub backend: Option<BackendPreference>,
     pub active_model_profile: Option<Option<String>>,
     pub analysis_paused: Option<bool>,
+}
+
+/// A folder the user may move out of its platform default (plan §5.2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StorageKind {
+    /// Previews, thumbnails, and installed runtimes.
+    Cache,
+    /// Models and archives Loupe downloads itself.
+    Models,
+}
+
+impl StorageKind {
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Cache => "cache_dir",
+            Self::Models => "models_dir",
+        }
+    }
+}
+
+/// A model profile's files after a models-folder move.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MovedModelProfile {
+    pub id: String,
+    pub model_path_key: Vec<u8>,
+    pub projector_path_key: Vec<u8>,
+}
+
+fn encode_key(key: &PathKey) -> String {
+    key.as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn decode_key(value: &str) -> Option<PathKey> {
+    if value.is_empty() || value.len() % 2 != 0 {
+        return None;
+    }
+    (0..value.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(value.get(index..index + 2)?, 16).ok())
+        .collect::<Option<Vec<u8>>>()
+        .map(PathKey::from_bytes)
+}
+
+/// The chosen folder for `kind`, or `None` for the platform default. Paths
+/// are stored as lossless native path keys, hex-encoded.
+pub(crate) fn read_storage_location(
+    connection: &Connection,
+    kind: StorageKind,
+) -> Result<Option<PathKey>, DbError> {
+    let stored = setting(connection, kind.key(), None::<String>)?;
+    Ok(stored.and_then(|value| {
+        let key = decode_key(&value);
+        if key.is_none() {
+            tracing::warn!(setting = kind.key(), "invalid stored folder; using default");
+        }
+        key
+    }))
 }
 
 fn setting<T: serde::de::DeserializeOwned>(
@@ -93,9 +154,55 @@ impl Database {
     }
 }
 
+impl Database {
+    pub fn storage_location(&self, kind: StorageKind) -> Result<Option<PathKey>, DbError> {
+        read_storage_location(&self.connection, kind)
+    }
+
+    /// Switch `kind` to the folder its files were just copied and verified
+    /// into, repointing moved model files in the same transaction, so the
+    /// setting never names a folder the profiles disagree with.
+    pub fn complete_storage_move(
+        &mut self,
+        kind: StorageKind,
+        folder: &PathKey,
+        profiles: &[MovedModelProfile],
+    ) -> Result<(), DbError> {
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET \
+             value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+            params![
+                kind.key(),
+                serde_json::Value::String(encode_key(folder)).to_string()
+            ],
+        )?;
+        for profile in profiles {
+            let changed = transaction.execute(
+                "UPDATE model_profiles SET model_path_key = ?2, projector_path_key = ?3 \
+                 WHERE id = ?1",
+                params![
+                    profile.id,
+                    profile.model_path_key,
+                    profile.projector_path_key
+                ],
+            )?;
+            if changed != 1 {
+                return Err(DbError::InvalidStoredValue("model profile"));
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+}
+
 impl PooledReader {
     pub fn settings(&self) -> Result<Settings, DbError> {
         read_settings(self)
+    }
+
+    pub fn storage_location(&self, kind: StorageKind) -> Result<Option<PathKey>, DbError> {
+        read_storage_location(self, kind)
     }
 }
 
@@ -130,5 +237,72 @@ mod tests {
             )
             .unwrap();
         assert_eq!(db.settings().unwrap().theme, Theme::System);
+    }
+
+    fn profile(db: &mut Database, id: &str, model: &[u8]) {
+        db.record_model_profile(&crate::ModelProfileRecord {
+            id: id.into(),
+            kind: "bonsai".into(),
+            model_identity: "bonsai-27b".into(),
+            model_path_key: model.to_vec(),
+            projector_path_key: b"/old/mmproj.gguf".to_vec(),
+            verified_at: String::new(),
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn storage_locations_default_round_trip_and_repoint_models() {
+        let mut db = Database::open_in_memory_for_tests();
+        assert_eq!(db.storage_location(StorageKind::Cache).unwrap(), None);
+        profile(&mut db, "bonsai", b"/old/model.gguf");
+        let folder = PathKey::from_bytes(vec![0, 0xff, b'/', b'n']);
+        db.complete_storage_move(
+            StorageKind::Models,
+            &folder,
+            &[MovedModelProfile {
+                id: "bonsai".into(),
+                model_path_key: b"/new/model.gguf".to_vec(),
+                projector_path_key: b"/new/mmproj.gguf".to_vec(),
+            }],
+        )
+        .unwrap();
+        assert_eq!(
+            db.storage_location(StorageKind::Models).unwrap(),
+            Some(folder)
+        );
+        assert_eq!(db.storage_location(StorageKind::Cache).unwrap(), None);
+        let moved = &db.model_profiles().unwrap()[0];
+        assert_eq!(moved.model_path_key, b"/new/model.gguf");
+        assert_eq!(moved.projector_path_key, b"/new/mmproj.gguf");
+    }
+
+    #[test]
+    fn storage_move_with_unknown_profile_changes_nothing() {
+        let mut db = Database::open_in_memory_for_tests();
+        let folder = PathKey::from_bytes(b"/cache".to_vec());
+        let result = db.complete_storage_move(
+            StorageKind::Cache,
+            &folder,
+            &[MovedModelProfile {
+                id: "missing".into(),
+                model_path_key: b"/m".to_vec(),
+                projector_path_key: b"/p".to_vec(),
+            }],
+        );
+        assert!(result.is_err());
+        assert_eq!(db.storage_location(StorageKind::Cache).unwrap(), None);
+    }
+
+    #[test]
+    fn invalid_stored_folder_falls_back_to_default() {
+        let db = Database::open_in_memory_for_tests();
+        db.connection
+            .execute(
+                "INSERT INTO settings(key, value) VALUES ('cache_dir', '\"zz\"')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(db.storage_location(StorageKind::Cache).unwrap(), None);
     }
 }

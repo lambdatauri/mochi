@@ -14,6 +14,7 @@ mod preview;
 mod scanning;
 pub mod shell;
 mod sources;
+mod storage;
 
 pub use hashing::HashJobHandler;
 pub use preview::{PreviewJobHandler, ProcessPreviewGenerator, WorkerCommand};
