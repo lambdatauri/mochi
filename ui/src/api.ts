@@ -8,7 +8,11 @@ import type { AssetDetailDto } from "./bindings/AssetDetailDto";
 import type { AssetPageDto } from "./bindings/AssetPageDto";
 import type { CursorDto } from "./bindings/CursorDto";
 import type { DashboardDto } from "./bindings/DashboardDto";
-import type { SearchAssetPageDto } from "./bindings/SearchAssetPageDto";
+import type { GroupCursorDto } from "./bindings/GroupCursorDto";
+import type { GroupDetailDto } from "./bindings/GroupDetailDto";
+import type { GroupPageDto } from "./bindings/GroupPageDto";
+import type { LibraryFacetsDto } from "./bindings/LibraryFacetsDto";
+import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import type { SourceDto } from "./bindings/SourceDto";
 import type { SettingsDto } from "./types/settings";
 
@@ -19,11 +23,23 @@ export const api = {
   sources: () => invoke<SourceDto[]>("list_sources"),
   addSource: () => invoke<AddedSourceDto | null>("add_source"),
   rescan: (id: string) => invoke<null>("rescan_source", { id }),
-  assets: (after: CursorDto | null) =>
-    invoke<AssetPageDto>("list_assets", { after, limit: PAGE_SIZE }),
-  search: (query: string, after: number | null) =>
-    invoke<SearchAssetPageDto>("search_assets", { query, after, limit: PAGE_SIZE }),
+  assets: (filter: LibraryFilterDto | null, after: CursorDto | null) =>
+    invoke<AssetPageDto>("list_assets", { filter, after, limit: PAGE_SIZE }),
+  facets: (filter: LibraryFilterDto) => invoke<LibraryFacetsDto>("get_library_facets", { filter }),
   asset: (id: string) => invoke<AssetDetailDto | null>("get_asset", { id }),
+  keywords: (prefix: string) => invoke<string[]>("list_keywords", { prefix }),
+  groups: (after: GroupCursorDto | null, limit = PAGE_SIZE) =>
+    invoke<GroupPageDto>("list_groups", { after, limit }),
+  group: (id: string) => invoke<GroupDetailDto | null>("get_group", { id }),
+  groupAssets: (id: string, after: CursorDto | null) =>
+    invoke<AssetPageDto>("list_group_assets", { id, after, limit: PAGE_SIZE }),
+  createGroup: (name: string, assetIds: string[], tags: string[]) =>
+    invoke<string>("create_group", { name, assetIds, tags }),
+  renameGroup: (id: string, name: string) => invoke<null>("rename_group", { id, name }),
+  deleteGroup: (id: string) => invoke<null>("delete_group", { id }),
+  addToGroup: (id: string, assetIds: string[]) => invoke<null>("add_to_group", { id, assetIds }),
+  removeFromGroup: (id: string, assetIds: string[]) => invoke<null>("remove_from_group", { id, assetIds }),
+  setGroupTags: (id: string, tags: string[]) => invoke<null>("set_group_tags", { id, tags }),
   getSettings: () => invoke<SettingsDto>("get_settings"),
   updateSettings: (settings: SettingsDto) => invoke<SettingsDto>("update_settings", { settings }),
 };

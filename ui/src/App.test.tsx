@@ -5,6 +5,7 @@ import { useState } from "react";
 import { App } from "./App";
 import type { AssetPageDto } from "./bindings/AssetPageDto";
 import type { DashboardDto } from "./bindings/DashboardDto";
+import type { LibraryFacetsDto } from "./bindings/LibraryFacetsDto";
 import { AssetGrid } from "./components/AssetGrid";
 import { Dialog } from "./components/Dialog";
 import { TagInput } from "./components/TagInput";
@@ -27,6 +28,11 @@ vi.mock("@tanstack/react-virtual", () => ({
 vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => undefined) }));
 
 const idle = { queued: 0, running: 0, failed: 0 };
+const facets: LibraryFacetsDto = {
+  years: [{ id: "2026", label: "2026", count: 2 }], months: [],
+  cameraModels: [{ id: "EOS 5D", label: "EOS 5D", count: 2 }], lenses: [],
+  iso: [], apertures: [], focalLengths: [], tags: [], categories: [],
+};
 const dashboard = (overrides: Partial<DashboardDto>): DashboardDto => ({
   uniqueImages: 0,
   fileCopies: 0,
@@ -131,10 +137,10 @@ it("searches indexed text and clears results when the query changes", async () =
     id: "a1", name: "IMG_0001.CR2", displayPath: "oak/IMG_0001.CR2",
     fileCopies: 1, online: true, preview: "pending" as const,
   };
-  invoke.mockImplementation((command: string, args?: { query?: string }) => {
+  invoke.mockImplementation((command: string, args?: { filter?: { query?: string | null } }) => {
     if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 1 }));
-    if (command === "list_assets") return Promise.resolve({ assets: [tile], next: null });
-    if (command === "search_assets") return Promise.resolve({ assets: args?.query === "oak" ? [tile] : [], next: null });
+    if (command === "list_assets") return Promise.resolve({ assets: !args?.filter?.query || args.filter.query === "oak" ? [tile] : [], next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
     return Promise.reject(new Error(command));
   });
   render(<ThemeProvider><App /></ThemeProvider>);
@@ -142,13 +148,13 @@ it("searches indexed text and clears results when the query changes", async () =
   expect(await screen.findByTitle("oak/IMG_0001.CR2")).toBeInTheDocument();
 
   fireEvent.change(search, { target: { value: "oak" } });
-  await waitFor(() => expect(invoke).toHaveBeenCalledWith("search_assets", {
-    query: "oak", after: null, limit: 200,
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("list_assets", {
+    filter: expect.objectContaining({ query: "oak" }), after: null, limit: 200,
   }));
   expect(await screen.findByTitle("oak/IMG_0001.CR2")).toBeInTheDocument();
 
   fireEvent.change(search, { target: { value: "pine" } });
-  expect(await screen.findByText("No images match your search.")).toBeInTheDocument();
+  expect(await screen.findByText("No images match your filters.")).toBeInTheDocument();
   fireEvent.change(search, { target: { value: "" } });
   expect(await screen.findByTitle("oak/IMG_0001.CR2")).toBeInTheDocument();
 });
@@ -276,4 +282,114 @@ it("passes shift selection from AssetGrid checkbox without opening tile", async 
   fireEvent.click(screen.getByRole("checkbox", { name: "Select Oak.CR2" }), { shiftKey: true });
   expect(onToggleSelect).toHaveBeenCalledWith("a1", { shiftKey: true });
   expect(onOpen).not.toHaveBeenCalled();
+});
+
+const twoTiles = ["a1", "a2"].map((id) => ({ id, name: `${id}.CR2`, displayPath: `${id}.CR2`,
+  fileCopies: 1, online: true, preview: "pending" as const }));
+
+it("creates a group from selected tiles and opens it from the toast", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 2 }));
+    if (command === "list_assets") return Promise.resolve({ assets: twoTiles, next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    if (command === "list_keywords") return Promise.resolve([]);
+    if (command === "create_group") return Promise.resolve("g1");
+    if (command === "get_group") return Promise.resolve({ id: "g1", name: "Favorites", memberCount: 2,
+      manualTags: ["keepers"], inheritedTags: [], createdAt: "", updatedAt: "" });
+    if (command === "list_group_assets") return Promise.resolve({ assets: twoTiles, next: null });
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await screen.findByRole("checkbox", { name: "Select a1.CR2" });
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select a1.CR2" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select a2.CR2" }));
+  expect(screen.getByText("2 selected")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Create group" }));
+  await userEvent.type(screen.getByRole("textbox", { name: "Group name" }), " Favorites ");
+  await userEvent.type(screen.getByRole("combobox", { name: "Add group tag" }), "keepers{Enter}");
+  const submit = screen.getByRole("dialog").querySelector("button.primary");
+  if (!submit) throw new Error("Create group submit missing");
+  await userEvent.click(submit);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("create_group", {
+    name: "Favorites", assetIds: ["a1", "a2"], tags: ["keepers"],
+  }));
+  expect(screen.getByText("Group created")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Open group" }));
+  expect(await screen.findByRole("heading", { name: "Favorites" })).toBeInTheDocument();
+});
+
+it("filters by camera and clears all active filters", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 2 }));
+    if (command === "list_assets") return Promise.resolve({ assets: twoTiles, next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(await screen.findByRole("checkbox", { name: /EOS 5D/ }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("list_assets", {
+    filter: expect.objectContaining({ cameraModels: ["EOS 5D"] }), after: null, limit: 200,
+  }));
+  expect(screen.getByRole("button", { name: "Remove EOS 5D" })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Clear all" }));
+  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("list_assets", expect.objectContaining({
+    filter: expect.objectContaining({ cameraModels: [] }),
+  })));
+});
+
+it("shows manual and inherited group tags and renames a group", async () => {
+  let name = "Favorites";
+  invoke.mockImplementation((command: string, args?: { name?: string }) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1 }));
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    if (command === "list_groups") return Promise.resolve({ groups: [{ id: "g1", name,
+      memberCount: 2, coverAssetId: null, manualTags: ["keepers"] }], next: null });
+    if (command === "get_group") return Promise.resolve({ id: "g1", name,
+      memberCount: 2, manualTags: ["keepers"], inheritedTags: [{ keyword: "forest", memberCount: 1 }],
+      createdAt: "", updatedAt: "" });
+    if (command === "list_group_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "rename_group") { name = args?.name ?? name; return Promise.resolve(null); }
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(screen.getByRole("button", { name: "Groups" }));
+  await userEvent.click(await screen.findByRole("button", { name: /Favorites/ }));
+  expect(await screen.findByText("keepers")).toBeInTheDocument();
+  expect(screen.getByTitle("From 1 of 2 images")).toHaveTextContent("forest");
+  await userEvent.click(screen.getByRole("button", { name: "Rename" }));
+  const input = screen.getByRole("textbox", { name: "Group name" });
+  await userEvent.clear(input);
+  await userEvent.type(input, "Best{Enter}");
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("rename_group", { id: "g1", name: "Best" }));
+  expect(await screen.findByRole("heading", { name: "Best" })).toBeInTheDocument();
+});
+
+it("adds a selection to an existing group and opens the group filter", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 2 }));
+    if (command === "list_assets") return Promise.resolve({ assets: twoTiles, next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    if (command === "list_groups") return Promise.resolve({ groups: [{ id: "g1", name: "Favorites",
+      memberCount: 2, coverAssetId: null, manualTags: [] }], next: null });
+    if (command === "add_to_group") return Promise.resolve(null);
+    if (command === "get_group") return Promise.resolve({ id: "g1", name: "Favorites", memberCount: 2,
+      manualTags: [], inheritedTags: [], createdAt: "", updatedAt: "" });
+    if (command === "list_group_assets") return Promise.resolve({ assets: twoTiles, next: null });
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(await screen.findByRole("checkbox", { name: "Select a1.CR2" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add to group" }));
+  const addDialog = await screen.findByRole("dialog", { name: "Add to group" });
+  const addSubmit = addDialog.querySelector("button.primary");
+  if (!addSubmit) throw new Error("Add to group submit missing");
+  await userEvent.click(addSubmit);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("add_to_group", { id: "g1", assetIds: ["a1"] }));
+  await userEvent.click(screen.getByRole("button", { name: "Open group" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Show in Library" }));
+  expect(await screen.findByRole("button", { name: "Remove Group: Favorites" })).toBeInTheDocument();
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("list_assets", {
+    filter: expect.objectContaining({ groupId: "g1" }), after: null, limit: 200,
+  }));
 });

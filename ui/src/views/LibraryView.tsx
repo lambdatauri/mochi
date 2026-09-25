@@ -1,49 +1,233 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { api, errorMessage } from "../api";
 import type { DashboardDto } from "../bindings/DashboardDto";
+import type { FacetValueDto } from "../bindings/FacetValueDto";
+import type { GroupSummaryDto } from "../bindings/GroupSummaryDto";
+import type { LibraryFacetsDto } from "../bindings/LibraryFacetsDto";
+import type { LibraryFilterDto } from "../bindings/LibraryFilterDto";
 import { AssetGrid } from "../components/AssetGrid";
+import { Dialog } from "../components/Dialog";
+import { TagInput } from "../components/TagInput";
+import { useToast } from "../components/Toast";
+import { emptyFilter, filterChips, isFilterEmpty, toggleFilterValue, type FilterField } from "../filters";
 import { plural } from "../format";
 import { useLibrary } from "../useLibrary";
 import { AssetPanel } from "./AssetPanel";
 
-export function LibraryView({ dashboard }: { dashboard: DashboardDto | null }) {
-  const [searchText, setSearchText] = useState("");
-  const [query, setQuery] = useState("");
+const REREAD_INTERVAL_MS = 1500;
+
+function Facet({ title, values, field, filter, onToggle, children }: {
+  title: string; values: FacetValueDto[]; field: FilterField; filter: LibraryFilterDto;
+  onToggle: (field: FilterField, value: string | number) => void; children?: ReactNode;
+}) {
+  const shown = [...values];
+  for (const value of filter[field]) {
+    if (!shown.some((item) => item.id === String(value)))
+      shown.push({ id: String(value), label: String(value), count: 0 });
+  }
+  return <section className="facet"><h3>{title}</h3>{children}{shown.map((item) => {
+    const value = field === "years" ? Number(item.id) : item.id;
+    const checked = (filter[field] as (string | number)[]).includes(value);
+    return <label className={item.count === 0 ? "facet-value zero" : "facet-value"} key={item.id}>
+      <input type="checkbox" checked={checked} onChange={() => onToggle(field, value)} />
+      <span>{item.label}</span><span className="muted">{item.count}</span>
+    </label>;
+  })}</section>;
+}
+
+function FilterPanel({ filter, facets, error, onToggle }: {
+  filter: LibraryFilterDto; facets: LibraryFacetsDto | null; error: string | null;
+  onToggle: (field: FilterField, value: string | number) => void;
+}) {
+  const [expandedYears, setExpandedYears] = useState<number[]>([]);
+  const [tagSearch, setTagSearch] = useState("");
+  const [showMore, setShowMore] = useState(false);
+  const tags = facets?.tags.filter((tag) => tag.label.toLocaleLowerCase().includes(tagSearch.toLocaleLowerCase())) ?? [];
+  return <details className="filter-panel" open>
+    <summary>Filters</summary>
+    {error && <p role="alert" className="notice">{error}</p>}
+    {!facets && !error && <p className="muted">Loading filters…</p>}
+    <section className="facet"><h3>Date</h3>{[...(facets?.years ?? []), ...filter.years.filter((year) =>
+      !(facets?.years ?? []).some((item) => item.id === String(year))).map((year) =>
+      ({ id: String(year), label: String(year), count: 0 }))].map((year) => {
+      const number = Number(year.id);
+      const checked = filter.years.includes(number);
+      const expanded = expandedYears.includes(number) || filter.months.some((month) => month.startsWith(`${year.id}-`));
+      return <div key={year.id}>
+        <div className="facet-year"><label className={year.count === 0 ? "facet-value zero" : "facet-value"}>
+          <input type="checkbox" checked={checked} onChange={() => onToggle("years", number)} />
+          <span>{year.label}</span><span className="muted">{year.count}</span>
+        </label><button type="button" aria-label={`${expanded ? "Collapse" : "Expand"} ${year.label}`}
+          aria-expanded={expanded} onClick={() => setExpandedYears((current) => expanded
+            ? current.filter((item) => item !== number) : [...current, number])}>{expanded ? "−" : "+"}</button></div>
+        {expanded && <div className="facet-months"><Facet title="Months" values={(facets?.months ?? []).filter((month) => month.id.startsWith(`${year.id}-`))}
+          field="months" filter={filter} onToggle={onToggle} /></div>}
+      </div>;
+    })}</section>
+    <h3 className="filter-section-title">Camera</h3>
+    <Facet title="Models" values={facets?.cameraModels ?? []} field="cameraModels" filter={filter} onToggle={onToggle} />
+    <Facet title="Lenses" values={facets?.lenses ?? []} field="lenses" filter={filter} onToggle={onToggle} />
+    <h3 className="filter-section-title">Exposure</h3>
+    <Facet title="ISO" values={facets?.iso ?? []} field="iso" filter={filter} onToggle={onToggle} />
+    <Facet title="Aperture" values={facets?.apertures ?? []} field="apertures" filter={filter} onToggle={onToggle} />
+    <Facet title="Focal length" values={facets?.focalLengths ?? []} field="focalLengths" filter={filter} onToggle={onToggle} />
+    <Facet title="Tags" values={showMore || tagSearch ? tags : tags.slice(0, 10)} field="keywordIds" filter={filter} onToggle={onToggle}>
+      <input type="search" aria-label="Filter tags" placeholder="Find tags" value={tagSearch}
+        onChange={(event) => setTagSearch(event.target.value)} />
+      {!tagSearch && tags.length > 10 && <button type="button" onClick={() => setShowMore(!showMore)}>
+        {showMore ? "Show less" : "Show more"}</button>}
+    </Facet>
+    <Facet title="Categories" values={facets?.categories ?? []} field="categories" filter={filter} onToggle={onToggle} />
+  </details>;
+}
+
+export function LibraryView({ dashboard, initialFilter, groupName, onOpenGroup, analyzeSelectionAction }: {
+  dashboard: DashboardDto | null; initialFilter: LibraryFilterDto;
+  groupName?: string | undefined; onOpenGroup: (id: string) => void; analyzeSelectionAction?: ReactNode;
+}) {
+  const { showToast } = useToast();
+  const [filter, setFilter] = useState(initialFilter);
+  const [searchText, setSearchText] = useState(initialFilter.query ?? "");
+  const [facets, setFacets] = useState<LibraryFacetsDto | null>(null);
+  const [facetError, setFacetError] = useState<string | null>(null);
+  const facetGeneration = useRef(0);
+  const lastFacetRead = useRef(0);
+  const previousFacetFilter = useRef(filter);
+  const { assets, hasMore, loadMore, loading, error } = useLibrary(dashboard, filter);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const anchor = useRef<string | null>(null);
+  const [dialog, setDialog] = useState<"create" | "add" | null>(null);
+  const [name, setName] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
+  const [groups, setGroups] = useState<GroupSummaryDto[]>([]);
+  const [groupId, setGroupId] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
   useEffect(() => {
-    const timer = setTimeout(() => setQuery(searchText.trim()), 250);
+    const timer = setTimeout(() => setFilter((current) => current.query === (searchText.trim() || null)
+      ? current : { ...current, query: searchText.trim() || null }), 250);
     return () => clearTimeout(timer);
   }, [searchText]);
-  const { assets, hasMore, loadMore, loading, error } = useLibrary(dashboard, query);
-  const [selected, setSelected] = useState<string | null>(null);
 
-  return (
-    <div className="library">
-      <div className="library-main">
-        <header className="page-header">
-          <h1>Library</h1>
-          {dashboard !== null && (
-            <span className="muted">
-              {plural(dashboard.uniqueImages, "image")} · {plural(dashboard.duplicateCopies, "duplicate")}
-            </span>
-          )}
-        </header>
-        <div className="search-bar">
-          <input type="search" aria-label="Search library"
-            placeholder="Search descriptions, tags, categories, names, folders"
-            value={searchText} onChange={(event) => setSearchText(event.target.value)} />
-        </div>
-        {error !== null && <p className="notice" role="alert">{error}</p>}
-        <AssetGrid assets={assets} hasMore={hasMore} loadMore={loadMore}
-          activeId={selected} onOpen={setSelected} resetKey={query}
-          empty={<p className="muted">
-            {loading ? "Loading…" : error !== null ? "Images could not be loaded."
-              : query ? "No images match your search."
-              : "No images yet. Add a folder to start indexing."}
-          </p>} />
-      </div>
-      {selected !== null && (
-        <AssetPanel assetId={selected} version={dashboard} onClose={() => setSelected(null)} />
-      )}
+  useEffect(() => {
+    const request = ++facetGeneration.current;
+    const filterChanged = previousFacetFilter.current !== filter;
+    previousFacetFilter.current = filter;
+    const wait = filterChanged ? 250 : Math.max(0, lastFacetRead.current + REREAD_INTERVAL_MS - Date.now());
+    const timer = setTimeout(() => {
+      lastFacetRead.current = Date.now();
+      void api.facets(filter).then((result) => {
+        if (request === facetGeneration.current) { setFacets(result); setFacetError(null); }
+      }, (reason: unknown) => { if (request === facetGeneration.current) setFacetError(errorMessage(reason)); });
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [filter, dashboard]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && dialog === null)
+        setSelectedIds(new Set());
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [dialog]);
+
+  const toggle = useCallback((id: string, modifiers: { shiftKey: boolean }) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      const start = assets.findIndex((asset) => asset.id === anchor.current);
+      const end = assets.findIndex((asset) => asset.id === id);
+      if (modifiers.shiftKey && start >= 0 && end >= 0) {
+        for (let index = Math.min(start, end); index <= Math.max(start, end); index++) {
+          const asset = assets[index]; if (asset) next.add(asset.id);
+        }
+      } else { if (next.has(id)) next.delete(id); else next.add(id); }
+      return next;
+    });
+    anchor.current = id;
+  }, [assets]);
+
+  const chips = useMemo(() => filterChips(filter, facets, groupName), [filter, facets, groupName]);
+  const clearSelection = () => { setSelectedIds(new Set()); anchor.current = null; };
+  const openAdd = async () => {
+    setDialog("add"); setFormError(null);
+    try {
+      const all: GroupSummaryDto[] = [];
+      let after = null;
+      do { const page = await api.groups(after); all.push(...page.groups); after = page.next; } while (after !== null);
+      setGroups(all); setGroupId(all[0]?.id ?? "");
+    } catch (reason) { setFormError(errorMessage(reason)); }
+  };
+  const submit = async () => {
+    const trimmed = name.trim();
+    if (dialog === "create" && (!trimmed || trimmed.length > 120)) {
+      setFormError("Name must be 1–120 characters."); return;
+    }
+    setPending(true); setFormError(null);
+    try {
+      const assetIds = [...selectedIds];
+      if (dialog === "create") {
+        const id = await api.createGroup(trimmed, assetIds, tags);
+        showToast({ message: "Group created", action: { label: "Open group", onClick: () => onOpenGroup(id) } });
+      } else if (groupId) {
+        await api.addToGroup(groupId, assetIds);
+        showToast({ message: "Added to group", action: { label: "Open group", onClick: () => onOpenGroup(groupId) } });
+      }
+      clearSelection(); setDialog(null); setName(""); setTags([]);
+    } catch (reason) { setFormError(errorMessage(reason)); }
+    finally { setPending(false); }
+  };
+
+  return <div className="library">
+    <FilterPanel filter={filter} facets={facets} error={facetError}
+      onToggle={(field, value) => setFilter((current) => toggleFilterValue(current, field, value))} />
+    <div className="library-main">
+      <header className="page-header"><h1>Library</h1>{dashboard && <span className="muted">
+        {plural(dashboard.uniqueImages, "image")} · {plural(dashboard.duplicateCopies, "duplicate")}</span>}</header>
+      <div className="search-bar"><input type="search" aria-label="Search library"
+        placeholder="Search descriptions, tags, categories, names, folders" value={searchText}
+        onChange={(event) => setSearchText(event.target.value)} /></div>
+      {chips.length > 0 && <div className="filter-chips" aria-label="Active filters">{chips.map((chip) =>
+        <button key={chip.key} type="button" aria-label={`Remove ${chip.label}`} onClick={() => {
+          if (chip.field === "query") { setSearchText(""); setFilter((current) => ({ ...current, query: null })); }
+          else if (chip.field === "groupId") setFilter((current) => ({ ...current, groupId: null }));
+          else setFilter((current) => toggleFilterValue(current, chip.field as FilterField, chip.value));
+        }}>{chip.label} ×</button>)}<button type="button" onClick={() => {
+          setFilter(emptyFilter()); setSearchText("");
+        }}>Clear all</button></div>}
+      {selectedIds.size > 0 && <div className="selection-bar" aria-label="Selection actions">
+        <strong>{selectedIds.size} selected</strong>
+        <button type="button" onClick={() => { setDialog("create"); setFormError(null); }}>Create group</button>
+        <button type="button" onClick={() => void openAdd()}>Add to group</button>
+        {analyzeSelectionAction}
+        <button type="button" onClick={clearSelection}>Clear</button>
+      </div>}
+      {assets.length > 0 && <button className="select-loaded" type="button" onClick={() =>
+        setSelectedIds(new Set(assets.map((asset) => asset.id)))}>Select all loaded</button>}
+      {error && <p className="notice" role="alert">{error}</p>}
+      <AssetGrid assets={assets} hasMore={hasMore} loadMore={loadMore} activeId={activeId}
+        onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle} resetKey={filter}
+        empty={<p className="muted">{loading ? "Loading…" : error ? "Images could not be loaded."
+          : !isFilterEmpty(filter) ? "No images match your filters." : "No images yet. Add a folder to start indexing."}</p>} />
     </div>
-  );
+    {activeId && <AssetPanel assetId={activeId} version={dashboard} onClose={() => setActiveId(null)} />}
+    {dialog && <Dialog title={dialog === "create" ? "Create group" : "Add to group"} onClose={() => { if (!pending) setDialog(null); }}>
+      {dialog === "create" ? <><label className="form-field">Name
+        <input aria-label="Group name" value={name} maxLength={120} onChange={(event) => setName(event.target.value)} />
+      </label><label className="form-field">Manual tags<TagInput value={tags} onChange={setTags}
+        suggest={api.keywords} maxCount={50} label="Add group tag" /></label></> :
+        <label className="form-field">Group<select aria-label="Choose group" value={groupId}
+          onChange={(event) => setGroupId(event.target.value)}>{groups.map((group) =>
+            <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>}
+      {formError && <p role="alert" className="form-error">{formError}</p>}
+      {dialog === "add" && groups.length === 0 && !formError && <p>No groups yet. Create one from this selection.</p>}
+      <div className="dialog-actions"><button type="button" onClick={() => setDialog(null)} disabled={pending}>Cancel</button>
+        <button type="button" className="primary" onClick={() => void submit()}
+          disabled={pending || (dialog === "create" ? !name.trim() : !groupId)}>
+          {pending ? "Saving…" : dialog === "create" ? "Create group" : "Add to group"}</button></div>
+    </Dialog>}
+  </div>;
 }

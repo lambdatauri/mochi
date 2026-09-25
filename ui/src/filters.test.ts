@@ -1,0 +1,22 @@
+import { emptyFilter, filterChips, isFilterEmpty, toggleFilterValue } from "./filters";
+
+it("starts empty and toggles one value without changing other facets", () => {
+  const empty = emptyFilter();
+  expect(isFilterEmpty(empty)).toBe(true);
+  const years = toggleFilterValue(empty, "years", 2026);
+  const camera = toggleFilterValue(years, "cameraModels", "EOS 5D");
+  expect(camera.years).toEqual([2026]);
+  expect(camera.cameraModels).toEqual(["EOS 5D"]);
+  expect(empty.years).toEqual([]);
+  expect(toggleFilterValue(camera, "years", 2026).years).toEqual([]);
+  expect(isFilterEmpty(camera)).toBe(false);
+});
+
+it("uses facet labels for chips and falls back to ids for absent values", () => {
+  const filter = { ...emptyFilter(), keywordIds: ["tag-1", "tag-2"], groupId: "group-1", query: "oak" };
+  const chips = filterChips(filter, {
+    years: [], months: [], cameraModels: [], lenses: [], iso: [], apertures: [],
+    focalLengths: [], tags: [{ id: "tag-1", label: "forest", count: 0 }], categories: [],
+  }, "Favorites");
+  expect(chips.map((chip) => chip.label)).toEqual(["Search: oak", "Group: Favorites", "forest", "tag-2"]);
+});

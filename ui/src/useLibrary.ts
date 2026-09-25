@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage, PAGE_SIZE } from "./api";
 import type { AssetTileDto } from "./bindings/AssetTileDto";
 import type { CursorDto } from "./bindings/CursorDto";
+import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 
 const REREAD_INTERVAL_MS = 1500;
 
@@ -19,9 +20,9 @@ type Library = {
  * the loaded range is then re-read so tiles pick up new previews without
  * losing the scroll position.
  */
-export function useLibrary(version: unknown, query: string): Library {
+export function useLibrary(version: unknown, filter: LibraryFilterDto): Library {
   const [assets, setAssets] = useState<AssetTileDto[]>([]);
-  const [next, setNext] = useState<CursorDto | number | null>(null);
+  const [next, setNext] = useState<CursorDto | null>(null);
   const [hasMore, setHasMore] = useState(true);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -29,12 +30,10 @@ export function useLibrary(version: unknown, query: string): Library {
   const loaded = useRef(0);
   const lastRead = useRef(0);
   const generation = useRef(0);
-  const previousQuery = useRef(query);
+  const previousFilter = useRef(filter);
 
-  const fetchPage = useCallback((cursor: CursorDto | number | null) =>
-    query === ""
-      ? api.assets(cursor as CursorDto | null)
-      : api.search(query, cursor as number | null), [query]);
+  const fetchPage = useCallback((cursor: CursorDto | null) =>
+    api.assets(filter, cursor), [filter]);
 
   const loadMore = useCallback(() => {
     if (loading.current || !hasMore || next === null) return;
@@ -64,15 +63,15 @@ export function useLibrary(version: unknown, query: string): Library {
   useEffect(() => {
     let cancelled = false;
     const request = ++generation.current;
-    const queryChanged = previousQuery.current !== query;
-    if (queryChanged) {
-      previousQuery.current = query;
+    const filterChanged = previousFilter.current !== filter;
+    if (filterChanged) {
+      previousFilter.current = filter;
       loaded.current = 0;
       lastRead.current = 0;
     }
     loading.current = true;
     const reread = async () => {
-      if (queryChanged) {
+      if (filterChanged) {
         setAssets([]);
         setNext(null);
         setHasMore(true);
@@ -82,7 +81,7 @@ export function useLibrary(version: unknown, query: string): Library {
       try {
         const wanted = Math.max(loaded.current, PAGE_SIZE);
         const fresh: AssetTileDto[] = [];
-        let cursor: CursorDto | number | null = null;
+        let cursor: CursorDto | null = null;
         let more = true;
         while (more && fresh.length < wanted) {
           const page = await fetchPage(cursor);
@@ -114,7 +113,7 @@ export function useLibrary(version: unknown, query: string): Library {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [version, query, fetchPage]);
+  }, [version, filter, fetchPage]);
 
   return { assets, hasMore, loadMore, loading: busy, error };
 }

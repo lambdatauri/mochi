@@ -10,6 +10,8 @@ export function Dialog({ title, onClose, children }: {
 }) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  useEffect(() => { close.current = onClose; }, [onClose]);
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -18,7 +20,7 @@ export function Dialog({ title, onClose, children }: {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        close.current();
       } else if (event.key === "Tab") {
         const targets = [...(panel.current?.querySelectorAll<HTMLElement>(focusable) ?? [])];
         if (targets.length === 0) { event.preventDefault(); return; }
@@ -38,7 +40,7 @@ export function Dialog({ title, onClose, children }: {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => { document.removeEventListener("keydown", onKeyDown); opener?.focus(); };
-  }, [onClose]);
+  }, []);
 
   return createPortal(
     <div className="dialog-backdrop" onClick={(event) => {

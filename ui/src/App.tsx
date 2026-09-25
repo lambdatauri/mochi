@@ -2,6 +2,8 @@ import { useState } from "react";
 
 import { formatCount } from "./format";
 import { ToastProvider } from "./components/Toast";
+import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
+import { emptyFilter } from "./filters";
 import { isBusy, useDashboard } from "./useDashboard";
 import { ActivityView } from "./views/ActivityView";
 import { GroupsView } from "./views/GroupsView";
@@ -35,6 +37,9 @@ function NavIcon({ section }: { section: Section }) {
 export function App() {
   const dashboard = useDashboard();
   const [section, setSection] = useState<Section>("library");
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const [libraryFilter, setLibraryFilter] = useState<LibraryFilterDto>(emptyFilter);
+  const [groupName, setGroupName] = useState<string | undefined>();
   const empty = dashboard !== null && dashboard.sources === 0;
   const active = empty && section === "library" ? "sources" : section;
 
@@ -69,8 +74,13 @@ export function App() {
         </button>
       </nav>
       <main className="content">
-        {active === "library" && <LibraryView dashboard={dashboard} />}
-        {active === "groups" && <GroupsView />}
+        {active === "library" && <LibraryView key={JSON.stringify(libraryFilter)} dashboard={dashboard}
+          initialFilter={libraryFilter} groupName={groupName}
+          onOpenGroup={(id) => { setGroupId(id); setSection("groups"); }} />}
+        {active === "groups" && <GroupsView groupId={groupId} onOpenGroup={setGroupId}
+          onShowInLibrary={(id, name) => {
+            setLibraryFilter({ ...emptyFilter(), groupId: id }); setGroupName(name); setSection("library");
+          }} />}
         {active === "sources" && <SourcesView dashboard={dashboard} />}
         {active === "activity" && <ActivityView dashboard={dashboard} />}
         {active === "settings" && <SettingsView />}
