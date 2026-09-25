@@ -11,6 +11,7 @@
     "allow-add-source",
     "allow-rescan-source",
     "allow-list-assets",
+    "allow-search-assets",
     "allow-get-asset"
   ]
 }

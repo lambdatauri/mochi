@@ -97,7 +97,7 @@ const NEXT_PAGE: &str = browse_sql!(
     ":fetch"
 );
 
-type BrowseRow = (String, String, i64, i64, bool, String, Option<String>);
+pub(crate) type BrowseRow = (String, String, i64, i64, bool, String, Option<String>);
 
 fn browse_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BrowseRow> {
     Ok((
@@ -155,7 +155,7 @@ pub(crate) fn browse_assets(
     Ok(AssetPage { assets, next })
 }
 
-fn library_asset(row: BrowseRow) -> Result<LibraryAsset, DbError> {
+pub(crate) fn library_asset(row: BrowseRow) -> Result<LibraryAsset, DbError> {
     let (id, discovered_at, byte_length, copies, online, display_path, preview) = row;
     Ok(LibraryAsset {
         asset_id: Uuid::parse_str(&id)?,

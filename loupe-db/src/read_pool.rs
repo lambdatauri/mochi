@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::browse::{self, AssetCursor, AssetPage};
+use crate::search::{self, SearchAssetPage};
 use crate::{DbError, SCHEMA_VERSION};
 
 /// Upper bound on open read connections for one pool.
@@ -189,6 +190,15 @@ impl PooledReader {
         limit: u32,
     ) -> Result<AssetPage, DbError> {
         browse::browse_assets(self, after, limit)
+    }
+
+    pub fn search_assets(
+        &self,
+        query: &str,
+        after: Option<i64>,
+        limit: u32,
+    ) -> Result<SearchAssetPage, DbError> {
+        search::search_asset_page(self, query, after, limit)
     }
 }
 

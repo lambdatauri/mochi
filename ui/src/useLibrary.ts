@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, PAGE_SIZE } from "./api";
+import { api, errorMessage, PAGE_SIZE } from "./api";
 import type { AssetTileDto } from "./bindings/AssetTileDto";
 import type { CursorDto } from "./bindings/CursorDto";
 
@@ -10,6 +10,8 @@ type Library = {
   assets: AssetTileDto[];
   hasMore: boolean;
   loadMore: () => void;
+  loading: boolean;
+  error: string | null;
 };
 
 /**
@@ -17,53 +19,89 @@ type Library = {
  * the loaded range is then re-read so tiles pick up new previews without
  * losing the scroll position.
  */
-export function useLibrary(version: unknown): Library {
+export function useLibrary(version: unknown, query: string): Library {
   const [assets, setAssets] = useState<AssetTileDto[]>([]);
-  const [next, setNext] = useState<CursorDto | null>(null);
+  const [next, setNext] = useState<CursorDto | number | null>(null);
   const [hasMore, setHasMore] = useState(true);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const loading = useRef(false);
   const loaded = useRef(0);
   const lastRead = useRef(0);
+  const generation = useRef(0);
+  const previousQuery = useRef(query);
+
+  const fetchPage = useCallback((cursor: CursorDto | number | null) =>
+    query === ""
+      ? api.assets(cursor as CursorDto | null)
+      : api.search(query, cursor as number | null), [query]);
 
   const loadMore = useCallback(() => {
-    if (loading.current || !hasMore) return;
+    if (loading.current || !hasMore || next === null) return;
     loading.current = true;
-    void api
-      .assets(next)
+    const request = generation.current;
+    setBusy(true);
+    setError(null);
+    void fetchPage(next)
       .then((page) => {
+        if (request !== generation.current) return;
         setAssets((current) => [...current, ...page.assets]);
         loaded.current += page.assets.length;
         setNext(page.next);
         setHasMore(page.next !== null);
       })
+      .catch((reason: unknown) => {
+        if (request === generation.current) setError(errorMessage(reason));
+      })
       .finally(() => {
-        loading.current = false;
+        if (request === generation.current) {
+          loading.current = false;
+          setBusy(false);
+        }
       });
-  }, [hasMore, next]);
+  }, [hasMore, next, fetchPage]);
 
   useEffect(() => {
     let cancelled = false;
+    const request = ++generation.current;
+    const queryChanged = previousQuery.current !== query;
+    if (queryChanged) {
+      previousQuery.current = query;
+      loaded.current = 0;
+      lastRead.current = 0;
+    }
+    loading.current = true;
     const reread = async () => {
-      if (loading.current) return;
-      loading.current = true;
+      if (queryChanged) {
+        setAssets([]);
+        setNext(null);
+        setHasMore(true);
+      }
+      setBusy(true);
+      setError(null);
       try {
         const wanted = Math.max(loaded.current, PAGE_SIZE);
         const fresh: AssetTileDto[] = [];
-        let cursor: CursorDto | null = null;
+        let cursor: CursorDto | number | null = null;
         let more = true;
         while (more && fresh.length < wanted) {
-          const page = await api.assets(cursor);
+          const page = await fetchPage(cursor);
           fresh.push(...page.assets);
           cursor = page.next;
           more = page.next !== null;
         }
-        if (cancelled) return;
+        if (cancelled || request !== generation.current) return;
         setAssets(fresh);
         loaded.current = fresh.length;
         setNext(cursor);
         setHasMore(more);
+      } catch (reason) {
+        if (!cancelled && request === generation.current) setError(errorMessage(reason));
       } finally {
-        loading.current = false;
+        if (request === generation.current) {
+          loading.current = false;
+          setBusy(false);
+        }
       }
     };
     // At most one re-read per interval while indexing streams changes.
@@ -76,7 +114,7 @@ export function useLibrary(version: unknown): Library {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [version]);
+  }, [version, query, fetchPage]);
 
-  return { assets, hasMore, loadMore };
+  return { assets, hasMore, loadMore, loading: busy, error };
 }

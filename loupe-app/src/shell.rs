@@ -17,7 +17,8 @@ use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
 use crate::ipc::{
-    AddedSourceDto, AssetDetailDto, AssetPageDto, CursorDto, DashboardDto, SourceDto,
+    AddedSourceDto, AssetDetailDto, AssetPageDto, CursorDto, DashboardDto, SearchAssetPageDto,
+    SourceDto,
 };
 use crate::{
     AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, SourceService, WorkerCommand,
@@ -138,6 +139,22 @@ async fn list_assets(
         .transpose()?;
     read(&state, move |reader| {
         reader.browse_assets(after.as_ref(), limit).map(Into::into)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn search_assets(
+    state: State<'_, AppState>,
+    query: String,
+    after: Option<i64>,
+    limit: u32,
+) -> CommandResult<SearchAssetPageDto> {
+    if query.len() > 512 || after.is_some_and(|cursor| cursor < 0) {
+        return Err("invalid search request".to_owned());
+    }
+    read(&state, move |reader| {
+        reader.search_assets(&query, after, limit).map(Into::into)
     })
     .await
 }
@@ -313,6 +330,7 @@ pub fn run() {
             add_source,
             rescan_source,
             list_assets,
+            search_assets,
             get_asset
         ])
         .build(tauri::generate_context!())

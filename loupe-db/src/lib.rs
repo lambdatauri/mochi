@@ -41,7 +41,7 @@ mod search;
 mod sources;
 mod views;
 mod writer;
-pub use search::{SearchDocument, SearchHit};
+pub use search::{SearchAssetPage, SearchDocument, SearchHit};
 pub use sources::{SourceAddition, SourceRecord, scan_source_from_payload};
 pub use views::{
     AssetDetail, Dashboard, LocationAvailability, LocationView, QueueDepth, SourceSummary,

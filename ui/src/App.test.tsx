@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { App } from "./App";
@@ -111,4 +111,31 @@ it("shows images and their details without exposing file paths to image URLs", a
     "loupe-preview://localhost/preview/a1",
   );
   expect(await screen.findByText(/1 image · 1 duplicate/)).toBeInTheDocument();
+});
+
+it("searches indexed text and clears results when the query changes", async () => {
+  const tile = {
+    id: "a1", name: "IMG_0001.CR2", displayPath: "oak/IMG_0001.CR2",
+    fileCopies: 1, online: true, preview: "pending" as const,
+  };
+  invoke.mockImplementation((command: string, args?: { query?: string }) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 1 }));
+    if (command === "list_assets") return Promise.resolve({ assets: [tile], next: null });
+    if (command === "search_assets") return Promise.resolve({ assets: args?.query === "oak" ? [tile] : [], next: null });
+    return Promise.reject(new Error(command));
+  });
+  render(<App />);
+  const search = screen.getByRole("searchbox", { name: "Search library" });
+  expect(await screen.findByTitle("oak/IMG_0001.CR2")).toBeInTheDocument();
+
+  fireEvent.change(search, { target: { value: "oak" } });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("search_assets", {
+    query: "oak", after: null, limit: 200,
+  }));
+  expect(await screen.findByTitle("oak/IMG_0001.CR2")).toBeInTheDocument();
+
+  fireEvent.change(search, { target: { value: "pine" } });
+  expect(await screen.findByText("No images match your search.")).toBeInTheDocument();
+  fireEvent.change(search, { target: { value: "" } });
+  expect(await screen.findByTitle("oak/IMG_0001.CR2")).toBeInTheDocument();
 });

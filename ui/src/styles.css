@@ -68,6 +68,9 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 
 .library { display: flex; height: 100%; }
 .library-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 24px 0 0 28px; }
+.search-bar { padding: 0 20px 16px 0; }
+.search-bar input { width: 100%; max-width: 520px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
+.search-bar input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .grid-scroller { flex: 1; overflow: auto; padding-right: 20px; }
 .grid-row { position: absolute; top: 0; left: 0; display: flex; }
 .tile { width: 188px; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; text-align: left; }

@@ -8,6 +8,7 @@ import type { AssetDetailDto } from "./bindings/AssetDetailDto";
 import type { AssetPageDto } from "./bindings/AssetPageDto";
 import type { CursorDto } from "./bindings/CursorDto";
 import type { DashboardDto } from "./bindings/DashboardDto";
+import type { SearchAssetPageDto } from "./bindings/SearchAssetPageDto";
 import type { SourceDto } from "./bindings/SourceDto";
 
 export const PAGE_SIZE = 200;
@@ -19,6 +20,8 @@ export const api = {
   rescan: (id: string) => invoke<null>("rescan_source", { id }),
   assets: (after: CursorDto | null) =>
     invoke<AssetPageDto>("list_assets", { after, limit: PAGE_SIZE }),
+  search: (query: string, after: number | null) =>
+    invoke<SearchAssetPageDto>("search_assets", { query, after, limit: PAGE_SIZE }),
   asset: (id: string) => invoke<AssetDetailDto | null>("get_asset", { id }),
 };
 

@@ -46,10 +46,20 @@ function Tile({
 }
 
 export function LibraryView({ dashboard }: { dashboard: DashboardDto | null }) {
-  const { assets, hasMore, loadMore } = useLibrary(dashboard);
+  const [searchText, setSearchText] = useState("");
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(searchText.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [searchText]);
+  const { assets, hasMore, loadMore, loading, error } = useLibrary(dashboard, query);
   const [selected, setSelected] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+
+  useEffect(() => {
+    if (scroller.current !== null) scroller.current.scrollTop = 0;
+  }, [query]);
 
   useEffect(() => {
     const element = scroller.current;
@@ -94,9 +104,27 @@ export function LibraryView({ dashboard }: { dashboard: DashboardDto | null }) {
             </span>
           )}
         </header>
+        <div className="search-bar">
+          <input
+            type="search"
+            aria-label="Search library"
+            placeholder="Search descriptions, tags, categories, names, folders"
+            value={searchText}
+            onChange={(event) => setSearchText(event.target.value)}
+          />
+        </div>
+        {error !== null && <p className="notice" role="alert">{error}</p>}
         <div className="grid-scroller" ref={scroller}>
           {assets.length === 0 ? (
-            <p className="muted">No images yet. Add a folder to start indexing.</p>
+            <p className="muted">
+              {loading
+                ? "Loading…"
+                : error !== null
+                  ? "Images could not be loaded."
+                  : query
+                    ? "No images match your search."
+                    : "No images yet. Add a folder to start indexing."}
+            </p>
           ) : (
             <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
               {items.map((row) => (
