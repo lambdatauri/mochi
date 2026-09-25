@@ -42,7 +42,7 @@ The filename, folder, volume, timestamps, extension, and XMP sidecar are not par
 - The UI separately reports file copies and duplicate copies.
 - A logical image remains available while at least one of its physical locations is online.
 - Any byte change, including Lightroom embedding metadata into a DNG, produces a new logical asset. If the same location's new content yields a byte-identical generated preview, reuse its prior analysis under the new content hash while retaining both content identities and provenance. Do not reuse an analysis across unrelated locations based on preview equality alone. A separately validated image-data identity may replace this same-location rule after the MVP.
-- A logical asset left with no locations after a relink is marked orphaned. Its preview and analysis are garbage-collected after 30 days unless a matching location reappears.
+- A logical asset left with no retained location (after a relink, or when its folder is removed with **Keep as orphaned files**, §7.2) is marked orphaned. Its preview, analysis, edits, and group memberships are kept, it is hidden from the Library unless the user turns on **Show orphaned files**, and a later scan of any folder that finds a byte-identical file re-attaches it with all of its data (ADR 0010). Orphans are removed only when the user deletes a folder's index.
 
 ### 1.2 Lightroom interoperability policy
 
@@ -160,7 +160,7 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `list_assets`
 - `get_asset`
 - `add_source`
-- `remove_source`
+- `remove_source`, `get_source_removal_impact`
 - `rescan_source`
 - `pause_processing`
 - `resume_processing`
@@ -181,6 +181,7 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `get_library_facets`
 - `list_groups`, `get_group`, `create_group`, `rename_group`, `delete_group`, `add_to_group`, `remove_from_group`, `set_group_tags`
 - `get_system_capabilities`
+- `get_storage`, `plan_storage_move`, `start_storage_move`, `cancel_storage_move`, `export_database`
 - `set_description`
 - `revert_description`
 - `edit_asset_tags`
@@ -435,7 +436,7 @@ Defaults:
 - LRU eviction only for previews and thumbnails. Previews for offline images may be evicted too; they regenerate when a location reconnects.
 - Never automatically remove the active model or runtime.
 - Pause cache writes and downloads below 2 GB free space.
-- Relocate cache through copy, verification, atomic setting switch, and optional removal of the old cache.
+- Relocate the cache, or the folder for downloaded models (default `<Data>/models`, ADR 0009), through copy, byte-for-byte verification, atomic setting switch, optional removal of the copied files from the old folder, and an application restart (ADR 0010). The target must be empty and must not overlap a library source, the other managed folder, or contain the data folder. If a chosen folder is missing at startup, the default is used for that launch with preview generation and analysis paused. The data folder holding the database does not move.
 - Reconcile stale temporary and orphaned files at startup.
 - Clearing or regenerating a preview never invalidates completed analysis, even when the regenerated preview's bytes differ.
 
@@ -592,7 +593,8 @@ Within each asset, hashing and XMP import precede preview and inference so dupli
 
 - Enforce a single running Loupe instance per user.
 - Keep two automatic local snapshots of the SQLite database next to it using `VACUUM INTO`. Snapshots never leave the local disk.
-- Removing a source removes its locations. Assets and analyses still referenced by other locations are kept. After user confirmation, everything else is purged, including previews.
+- Removing a source removes its locations. Assets still referenced by other locations are kept. The user chooses, in a confirmation that lists the affected, analyzed, edited, and grouped images, what happens to assets left without any location: **Keep as orphaned files** (the default) retains them as orphans (§1.1); **Delete the folder index** purges them with their previews, analyses, edits, and group memberships. Queued jobs for the source and purged assets are cancelled. Originals and sidecars are never touched (ADR 0010).
+- The user can export the whole library database from Settings as a `VACUUM INTO` snapshot written beside the chosen file and renamed into place, never inside the data folder. It contains folder paths and file names, so it is shown as private.
 - No crash reporting or telemetry in the MVP. Logs stay local, and users can export a sanitized diagnostic bundle manually.
 
 ### 7.3 UI
@@ -620,6 +622,8 @@ Library:
 - **Select all matching** extends a selection to the current search and filters without loading every ID into the UI.
 - Bulk action bar: **Add tags**, **Remove tags** (lists tags in the selection with counts), **Set categories**, **Analyze missing**, **Re-analyze**, **Clear description overrides**, and **Undo last bulk edit**. Every bulk action shows affected images and, when write-back applies, affected sidecars before confirmation.
 - Filters for edited by me, unanalyzed, older-model analysis, has hidden tags, and tag origin.
+- **Show orphaned files** includes orphaned assets (§1.1), badged as orphaned; it is off by default and part of the filter state, so **Clear all** turns it off.
+- The applied filter survives navigation between views; **Clear all** clears it everywhere, so returning to the Library after clearing shows the unfiltered library.
 - Detail panel, editable in place with one command per change and no Save button:
   - Description with an `AI` or `Edited` badge and **Revert to AI**.
   - Tag chips with origin badges (`AI`, `You`, `Lightroom`, `Kept by Lightroom`). Removing a chip drops an AI tag, hides a Lightroom keyword locally, or deletes a user tag. An add field autocompletes from the vocabulary. **Show hidden** lists removed and hidden tags with **Restore**.
@@ -640,13 +644,17 @@ Groups screen (ADR 0008):
 - Each group shows its manual tags and **inherited tags**: the deduplicated union of its members' effective tags, excluding hidden tags and tags already set manually, with member counts. Group tags stay on the group; they never enter image tags, search documents, or XMP.
 - Rename, edit tags, remove members, delete, **Analyze group**, and **Show in Library**.
 
-Activity screen (formerly Processing): the current analysis image with backend, rate, and ETA; **Pause**, **Resume**, and **Stop** for analysis; running, queued, failed, and recent jobs with kind, target, attempts, timing, and last error; and analysis and bulk-edit batches with scope, progress, and cancel.
+Activity screen (formerly Processing): the current analysis image with backend, rate, and ETA; **Pause**, **Resume**, and **Stop** for analysis; running, queued, failed, and recent jobs with kind, target file, library folder, origin, attempts, time running or last update, creation time, job ID, and last error; and analysis and bulk-edit batches with scope, progress, and cancel.
 
 Settings screen:
 
 - Appearance: System, Light, or Dark.
 - AI model: model profiles with verification and install state; only verified profiles can be activated (§6.3). **Download and set up** fetches the pinned model and the runtimes this computer can use after the user approves the listed files, sizes, sources, and destination (ADR 0009); files the user already has can be set up from a folder instead.
 - Processing hardware: detected CPU, memory, and GPU, each backend's availability or disabled reason, measured or reference rate, quality note, and a recommendation computed in Rust. Changing the backend never re-queues work.
+- Storage: the cache, AI models, and data folders with **Change** and **Use default** for the first two, a review of each move (size, free space, warnings, and whether to remove the old copies), and move progress with cancel (§5.2).
+- Library data: **Export library** (§7.2).
+
+Folders screen: each source with **Rescan** and **Remove**; removal asks what happens to its index (§7.2). A notice links to orphaned images kept from removed folders.
 
 Lightroom/XMP settings per source:
 
