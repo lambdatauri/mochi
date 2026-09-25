@@ -20,7 +20,7 @@ use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
 use crate::analysis::{AiPaths, AnalysisJobHandler, RuntimeMonitor};
-use crate::ipc::{AddedSourceDto, AssetDetailDto, DashboardDto, SearchAssetPageDto, SourceDto};
+use crate::ipc::{AddedSourceDto, AssetDetailDto, DashboardDto, SourceDto};
 use crate::{
     AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, SourceService, WorkerCommand,
     ai_commands, commands, indexing_runner, register_previews,
@@ -142,22 +142,6 @@ async fn rescan_source(state: State<'_, AppState>, id: String) -> CommandResult<
         .await
         .map(|_| ())
         .map_err(|_| "could not schedule the scan".to_owned())
-}
-
-#[tauri::command]
-async fn search_assets(
-    state: State<'_, AppState>,
-    query: String,
-    after: Option<i64>,
-    limit: u32,
-) -> CommandResult<SearchAssetPageDto> {
-    if query.len() > 512 || after.is_some_and(|cursor| cursor < 0) {
-        return Err("invalid search request".to_owned());
-    }
-    read(&state, move |reader| {
-        reader.search_assets(&query, after, limit).map(Into::into)
-    })
-    .await
 }
 
 #[tauri::command]
@@ -403,7 +387,6 @@ pub fn run() {
             list_sources,
             add_source,
             rescan_source,
-            search_assets,
             get_asset,
             commands::list_assets,
             commands::get_library_facets,

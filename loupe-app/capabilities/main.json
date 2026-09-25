@@ -13,7 +13,6 @@
     "allow-add-source",
     "allow-rescan-source",
     "allow-list-assets",
-    "allow-search-assets",
     "allow-get-asset",
     "allow-get-library-facets",
     "allow-list-keywords",

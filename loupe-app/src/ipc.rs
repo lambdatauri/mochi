@@ -9,7 +9,7 @@ use loupe_core::preview::{PreviewErrorKind, PreviewOrigin, RawMetadata};
 use loupe_db::{
     AssetAvailability, AssetCursor, AssetDetail, AssetPage, Dashboard, FacetValue, GroupDetail,
     GroupSummary, LibraryAsset, LibraryFacets, LocationAvailability, PreviewRecord, PreviewState,
-    QueueDepth, SearchAssetPage, SourceSummary,
+    QueueDepth, SourceSummary,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -109,14 +109,6 @@ dto! {
     pub struct AssetPageDto {
         pub assets: Vec<AssetTileDto>,
         pub next: Option<CursorDto>,
-    }
-}
-
-dto! {
-    pub struct SearchAssetPageDto {
-        pub assets: Vec<AssetTileDto>,
-        #[ts(type = "number | null")]
-        pub next: Option<i64>,
     }
 }
 
@@ -261,15 +253,6 @@ impl From<AssetPage> for AssetPageDto {
         Self {
             assets: page.assets.into_iter().map(Into::into).collect(),
             next: page.next.map(Into::into),
-        }
-    }
-}
-
-impl From<SearchAssetPage> for SearchAssetPageDto {
-    fn from(page: SearchAssetPage) -> Self {
-        Self {
-            assets: page.assets.into_iter().map(Into::into).collect(),
-            next: page.next,
         }
     }
 }

@@ -7,7 +7,6 @@ const COMMANDS: &[&str] = &[
     "add_source",
     "rescan_source",
     "list_assets",
-    "search_assets",
     "get_asset",
     "get_library_facets",
     "list_keywords",
