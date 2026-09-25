@@ -200,7 +200,7 @@ it("analyzes selected images from the Library selection bar", async () => {
   const onOpenActivity = vi.fn();
   render(<ThemeProvider><ToastProvider>
     <LibraryView dashboard={dashboard(analysis({}))} initialFilter={emptyFilter()}
-      onOpenGroup={() => undefined} onOpenActivity={onOpenActivity} />
+      onFilterChange={() => undefined} onOpenGroup={() => undefined} onOpenActivity={onOpenActivity} />
   </ToastProvider></ThemeProvider>);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("checkbox", { name: /one\.cr3/ }));

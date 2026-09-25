@@ -48,8 +48,11 @@ export function App() {
   const dashboard = useDashboard();
   const [section, setSection] = useState<Section>("library");
   const [groupId, setGroupId] = useState<string | null>(null);
-  const [libraryFilter, setLibraryFilter] = useState<LibraryFilterDto>(emptyFilter);
-  const [groupName, setGroupName] = useState<string | undefined>();
+  // The Library's filter lives here so it survives navigation, and a clear in
+  // the Library clears it here too. `opened` remounts the Library when another
+  // view replaces the filter, such as Show in Library.
+  const [library, setLibrary] = useState<{ filter: LibraryFilterDto; groupName?: string; opened: number }>(
+    () => ({ filter: emptyFilter(), opened: 0 }));
   const empty = dashboard !== null && dashboard.sources === 0;
   const active = empty && section === "library" ? "sources" : section;
 
@@ -85,14 +88,18 @@ export function App() {
         </button>
       </nav>
       <main className="content">
-        {active === "library" && <LibraryView key={JSON.stringify(libraryFilter)} dashboard={dashboard}
-          initialFilter={libraryFilter} groupName={groupName}
+        {active === "library" && <LibraryView key={library.opened} dashboard={dashboard}
+          initialFilter={library.filter} groupName={library.groupName}
+          onFilterChange={(filter) => setLibrary((current) => current.filter === filter ? current
+            : { ...current, filter })}
           onOpenGroup={(id) => { setGroupId(id); setSection("groups"); }}
           onOpenActivity={() => setSection("activity")} />}
         {active === "groups" && <GroupsView groupId={groupId} onOpenGroup={setGroupId}
           onOpenActivity={() => setSection("activity")}
           onShowInLibrary={(id, name) => {
-            setLibraryFilter({ ...emptyFilter(), groupId: id }); setGroupName(name); setSection("library");
+            setLibrary((current) => ({ filter: { ...emptyFilter(), groupId: id }, groupName: name,
+              opened: current.opened + 1 }));
+            setSection("library");
           }} />}
         {active === "sources" && <SourcesView dashboard={dashboard} />}
         {active === "activity" && <ActivityView dashboard={dashboard}

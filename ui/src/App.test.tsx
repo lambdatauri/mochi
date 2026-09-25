@@ -337,6 +337,62 @@ it("filters by camera and clears all active filters", async () => {
   })));
 });
 
+it("keeps applied filters across views and never restores cleared ones", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 2 }));
+    if (command === "list_assets") return Promise.resolve({ assets: twoTiles, next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    if (command === "list_groups") return Promise.resolve({ groups: [], next: null });
+    if (command === "list_sources") return Promise.resolve([]);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(await screen.findByRole("checkbox", { name: /EOS 5D/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Groups" }));
+  await userEvent.click(screen.getByRole("button", { name: "Library" }));
+  expect(await screen.findByRole("button", { name: "Remove EOS 5D" })).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: /EOS 5D/ })).toBeChecked();
+
+  await userEvent.click(screen.getByRole("button", { name: "Clear all" }));
+  await userEvent.click(screen.getByRole("button", { name: "Groups" }));
+  invoke.mockClear();
+  await userEvent.click(screen.getByRole("button", { name: "Library" }));
+  expect(await screen.findByRole("checkbox", { name: /EOS 5D/ })).not.toBeChecked();
+  expect(screen.queryByRole("button", { name: "Remove EOS 5D" })).not.toBeInTheDocument();
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("list_assets", expect.objectContaining({
+    filter: expect.objectContaining({ cameraModels: [], groupId: null }),
+  })));
+  expect(invoke).not.toHaveBeenCalledWith("list_assets", expect.objectContaining({
+    filter: expect.objectContaining({ cameraModels: ["EOS 5D"] }),
+  }));
+});
+
+it("clears a group filter opened from Groups for good", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 2 }));
+    if (command === "list_assets") return Promise.resolve({ assets: twoTiles, next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    if (command === "list_groups") return Promise.resolve({ groups: [{ id: "g1", name: "Favorites",
+      memberCount: 2, coverAssetId: null, manualTags: [] }], next: null });
+    if (command === "get_group") return Promise.resolve({ id: "g1", name: "Favorites", memberCount: 2,
+      manualTags: [], inheritedTags: [], createdAt: "", updatedAt: "" });
+    if (command === "list_group_assets") return Promise.resolve({ assets: twoTiles, next: null });
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(screen.getByRole("button", { name: "Groups" }));
+  await userEvent.click(await screen.findByRole("button", { name: /Favorites/ }));
+  await userEvent.click(await screen.findByRole("button", { name: "Show in Library" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Clear all" }));
+  await userEvent.click(screen.getByRole("button", { name: "Activity" }));
+  invoke.mockClear();
+  await userEvent.click(screen.getByRole("button", { name: "Library" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("list_assets", expect.objectContaining({
+    filter: expect.objectContaining({ groupId: null }),
+  })));
+  expect(screen.queryByRole("button", { name: "Remove Group: Favorites" })).not.toBeInTheDocument();
+});
+
 it("shows manual and inherited group tags and renames a group", async () => {
   let name = "Favorites";
   invoke.mockImplementation((command: string, args?: { name?: string }) => {

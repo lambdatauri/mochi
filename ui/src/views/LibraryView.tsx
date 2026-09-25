@@ -83,9 +83,11 @@ function FilterPanel({ filter, facets, error, onToggle }: {
   </details>;
 }
 
-export function LibraryView({ dashboard, initialFilter, groupName, onOpenGroup, onOpenActivity }: {
-  dashboard: DashboardDto | null; initialFilter: LibraryFilterDto;
-  groupName?: string | undefined; onOpenGroup: (id: string) => void; onOpenActivity: () => void;
+export function LibraryView({ dashboard, initialFilter, groupName, onFilterChange, onOpenGroup, onOpenActivity }: {
+  dashboard: DashboardDto | null; initialFilter: LibraryFilterDto; groupName?: string | undefined;
+  /** Reports every applied filter, including a cleared one, to the owner of the filter state. */
+  onFilterChange: (filter: LibraryFilterDto) => void;
+  onOpenGroup: (id: string) => void; onOpenActivity: () => void;
 }) {
   const { showToast } = useToast();
   const { analyze, pending: analyzing } = useAnalyze(onOpenActivity);
@@ -113,6 +115,8 @@ export function LibraryView({ dashboard, initialFilter, groupName, onOpenGroup, 
       ? current : { ...current, query: searchText.trim() || null }), 250);
     return () => clearTimeout(timer);
   }, [searchText]);
+
+  useEffect(() => onFilterChange(filter), [filter, onFilterChange]);
 
   useEffect(() => {
     const request = ++facetGeneration.current;
