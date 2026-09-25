@@ -1,8 +1,14 @@
 # Implementation status
 
-Last updated: 2026-09-24, branch `docs/plan-review`.
+Last updated: 2026-09-25, branch `docs/plan-review`.
 
 This file summarizes progress against the delivery order in `docs/implementation-plan.md` §9.3. The plan remains the specification. Design discoveries are recorded in `docs/decisions/`.
+
+## Current update
+
+Since the snapshot below, migration 0008 and Rust services for immutable analyses, user edits, vocabulary rules, and resumable search projection were added. `loupe-inference` now provides the v3 analysis contract, verified artifact setup, and a supervised `llama-server` service with CPU fallback. Windows child containment uses a Job Object. These services are not yet connected to Tauri commands or the job pipeline.
+
+Loupe is not complete. Remaining work includes app-level inference and user-scoped analysis, editing and search commands and UI, XMP import integration and safe opt-in write-back, cache limits, native platform containment, packaged end-to-end tests, and certified support rows. The detailed inventory and verification results below describe the earlier 2026-09-24 snapshot; read this update for later changes.
 
 ## Delivery order
 

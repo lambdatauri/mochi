@@ -78,6 +78,7 @@ mod tests {
             .spawn()
             .unwrap();
         containment.contain(&child).unwrap();
+        #[cfg(windows)]
         drop(containment);
         if ChildContainment::kills_children_on_exit() {
             let started = std::time::Instant::now();
