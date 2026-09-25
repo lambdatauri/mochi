@@ -317,6 +317,8 @@ impl JobHandler for AnalysisJobHandler {
         match stored {
             // A finished image is kept even when the user stopped the run.
             Ok(Ok(_)) => JobOutcome::Completed,
+            // Its folder index was deleted while the image was being analyzed.
+            Ok(Err(DbError::UnknownAsset)) => JobOutcome::Completed,
             _ => JobOutcome::Retry("could not store the analysis".to_owned()),
         }
     }
