@@ -147,7 +147,8 @@ impl Database {
     }
 
     /// The source's root is unavailable: keep its locations as offline without
-    /// marking any file missing.
+    /// marking any file missing. Advance the generation so the next rescan
+    /// cannot reuse this completed offline scan's idempotency key.
     pub fn mark_source_offline(&mut self, source_id: Uuid) -> Result<(), DbError> {
         let transaction = self
             .connection
@@ -155,6 +156,7 @@ impl Database {
         let source = source_id.to_string();
         let updated = transaction.execute(
             "UPDATE library_sources SET availability = 'offline', \
+             scan_generation = scan_generation + 1, \
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
             [&source],
         )?;

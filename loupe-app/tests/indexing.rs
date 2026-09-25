@@ -228,3 +228,76 @@ async fn completed_hashes_survive_restart_without_rehashing() {
     }
     app.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn disconnected_source_keeps_assets_and_reconnects_without_duplicate_work() {
+    let app = App::start();
+    let second_root = app.directory.path().join("other-photos");
+    fs::create_dir(&second_root).unwrap();
+    app.write("shared.cr3", b"shared raw bytes");
+    app.write("only-here.nef", b"unique raw bytes");
+    fs::write(second_root.join("copy.cr3"), b"shared raw bytes").unwrap();
+
+    let source = app.sources.add_source(&app.root()).await.unwrap();
+    app.sources.add_source(&second_root).await.unwrap();
+    app.wait_for(counts(2, 3, 0)).await;
+    let hashed = app.hash_jobs().await;
+    let trusted = NativeFileIdentityProvider::for_source_root(&app.root())
+        .is_ok_and(|identity| identity.is_trusted());
+
+    let disconnected_root = app.directory.path().join("disconnected-photos");
+    fs::rename(app.root(), &disconnected_root).unwrap();
+    let scan = app.sources.rescan(source.id).await.unwrap();
+    app.wait_until_done(scan).await;
+    app.wait_for(counts(2, 3, 1)).await;
+    assert!(
+        !app.writer
+            .call(move |db| db.source(source.id))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .online
+    );
+    assert_eq!(app.hash_jobs().await, hashed);
+
+    let still_offline = app.sources.rescan(source.id).await.unwrap();
+    assert_ne!(
+        still_offline, scan,
+        "an offline scan must allow a later retry"
+    );
+    app.wait_until_done(still_offline).await;
+
+    fs::rename(&disconnected_root, app.root()).unwrap();
+    let scan = app.sources.rescan(source.id).await.unwrap();
+    assert_ne!(scan, still_offline, "reconnection needs a fresh scan");
+    app.wait_until_done(scan).await;
+    app.wait_for(counts(2, 3, 0)).await;
+    assert!(
+        app.writer
+            .call(move |db| db.source(source.id))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .online
+    );
+    if trusted {
+        assert_eq!(app.hash_jobs().await, hashed);
+    }
+    assert_eq!(
+        fs::read(app.root().join("shared.cr3")).unwrap(),
+        b"shared raw bytes"
+    );
+    assert_eq!(
+        fs::read(second_root.join("copy.cr3")).unwrap(),
+        b"shared raw bytes"
+    );
+
+    // A complete scan after reconnection removes a genuinely deleted copy.
+    fs::remove_file(app.root().join("only-here.nef")).unwrap();
+    let scan = app.sources.rescan(source.id).await.unwrap();
+    app.wait_until_done(scan).await;
+    app.wait_for(counts(1, 2, 0)).await;
+    app.stop().await;
+}
