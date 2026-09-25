@@ -9,6 +9,18 @@ const COMMANDS: &[&str] = &[
     "list_assets",
     "search_assets",
     "get_asset",
+    "get_library_facets",
+    "list_keywords",
+    "list_groups",
+    "get_group",
+    "list_group_assets",
+    "create_group",
+    "rename_group",
+    "delete_group",
+    "add_to_group",
+    "remove_from_group",
+    "set_group_tags",
+    "list_jobs",
 ];
 
 fn main() {

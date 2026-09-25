@@ -1,8 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The library window: read the library, add and rescan sources, and receive refresh events. No filesystem, shell, or network access.",
-  "windows": ["main"],
+  "description": "The library window: read and filter the library, manage groups, list jobs, add and rescan sources, and receive refresh events. No filesystem, shell, or network access.",
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
@@ -12,6 +14,18 @@
     "allow-rescan-source",
     "allow-list-assets",
     "allow-search-assets",
-    "allow-get-asset"
+    "allow-get-asset",
+    "allow-get-library-facets",
+    "allow-list-keywords",
+    "allow-list-groups",
+    "allow-get-group",
+    "allow-list-group-assets",
+    "allow-create-group",
+    "allow-rename-group",
+    "allow-delete-group",
+    "allow-add-to-group",
+    "allow-remove-from-group",
+    "allow-set-group-tags",
+    "allow-list-jobs"
   ]
 }

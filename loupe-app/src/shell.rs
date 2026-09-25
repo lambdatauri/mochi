@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use loupe_cache::PreviewCache;
 use loupe_core::PlatformPaths;
-use loupe_db::{AssetCursor, Database, DatabaseWriter, PreviewRecord, ReadPool, ReadPoolOptions};
+use loupe_db::{Database, DatabaseWriter, PreviewRecord, ReadPool, ReadPoolOptions};
 use loupe_jobs::{RunnerConfig, ShutdownTrigger, SystemClock, shutdown_channel};
 use loupe_platform::NativePlatformPaths;
 use tauri::http::{Response, StatusCode, header};
@@ -16,13 +16,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
-use crate::ipc::{
-    AddedSourceDto, AssetDetailDto, AssetPageDto, CursorDto, DashboardDto, SearchAssetPageDto,
-    SourceDto,
-};
+use crate::ipc::{AddedSourceDto, AssetDetailDto, DashboardDto, SearchAssetPageDto, SourceDto};
 use crate::{
     AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, SourceService, WorkerCommand,
-    indexing_runner, register_previews,
+    commands, indexing_runner, register_previews,
 };
 
 /// Per-file limit for the preview worker, including a half-size demosaic.
@@ -32,16 +29,17 @@ const REFRESH_INTERVAL: Duration = Duration::from_millis(750);
 const PREVIEW_SCHEME: &str = "loupe-preview";
 
 pub struct AppState {
-    reads: ReadPool,
+    pub(crate) reads: ReadPool,
+    pub(crate) writer: DatabaseWriter,
     sources: SourceService,
     cache: PreviewCache,
     shutdown: ShutdownTrigger,
 }
 
-type CommandResult<T> = Result<T, String>;
+pub(crate) type CommandResult<T> = Result<T, String>;
 
 /// Run a read on the blocking pool; errors become short, path-free messages.
-async fn read<T, F>(state: &State<'_, AppState>, query: F) -> CommandResult<T>
+pub(crate) async fn read<T, F>(state: &State<'_, AppState>, query: F) -> CommandResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&loupe_db::PooledReader) -> Result<T, loupe_db::DbError> + Send + 'static,
@@ -58,7 +56,7 @@ where
     .map_err(|_| "the library read was interrupted".to_owned())?
 }
 
-fn parse_id(id: &str) -> CommandResult<Uuid> {
+pub(crate) fn parse_id(id: &str) -> CommandResult<Uuid> {
     Uuid::parse_str(id).map_err(|_| "invalid identifier".to_owned())
 }
 
@@ -121,26 +119,6 @@ async fn rescan_source(state: State<'_, AppState>, id: String) -> CommandResult<
         .await
         .map(|_| ())
         .map_err(|_| "could not schedule the scan".to_owned())
-}
-
-#[tauri::command]
-async fn list_assets(
-    state: State<'_, AppState>,
-    after: Option<CursorDto>,
-    limit: u32,
-) -> CommandResult<AssetPageDto> {
-    let after = after
-        .map(|cursor| {
-            Ok::<_, String>(AssetCursor {
-                discovered_at: cursor.discovered_at,
-                asset_id: parse_id(&cursor.asset_id)?,
-            })
-        })
-        .transpose()?;
-    read(&state, move |reader| {
-        reader.browse_assets(after.as_ref(), limit).map(Into::into)
-    })
-    .await
 }
 
 #[tauri::command]
@@ -295,12 +273,13 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         PREVIEW_TIMEOUT,
         crate::PREVIEW_WORKERS,
     ));
-    register_previews(&mut runner, writer, cache.clone(), generator)?;
+    register_previews(&mut runner, writer.clone(), cache.clone(), generator)?;
     let (shutdown, signal) = shutdown_channel();
     tauri::async_runtime::spawn(runner.run(signal));
     tauri::async_runtime::spawn(refresh_loop(app.clone()));
     Ok(AppState {
         reads,
+        writer,
         sources,
         cache,
         shutdown,
@@ -329,9 +308,21 @@ pub fn run() {
             list_sources,
             add_source,
             rescan_source,
-            list_assets,
             search_assets,
-            get_asset
+            get_asset,
+            commands::list_assets,
+            commands::get_library_facets,
+            commands::list_keywords,
+            commands::list_groups,
+            commands::get_group,
+            commands::list_group_assets,
+            commands::create_group,
+            commands::rename_group,
+            commands::delete_group,
+            commands::add_to_group,
+            commands::remove_from_group,
+            commands::set_group_tags,
+            commands::list_jobs
         ])
         .build(tauri::generate_context!())
         .expect("the Loupe application could not start");

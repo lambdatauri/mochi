@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-group-tags"
+description = "Enables the set_group_tags command without any pre-configured scope."
+commands.allow = ["set_group_tags"]
+
+[[permission]]
+identifier = "deny-set-group-tags"
+description = "Denies the set_group_tags command without any pre-configured scope."
+commands.deny = ["set_group_tags"]

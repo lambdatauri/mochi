@@ -4,10 +4,12 @@
 //! are generated from them into `ui/src/bindings` by `cargo test`; CI checks
 //! that the committed bindings are current.
 
+use loupe_core::JobState;
 use loupe_core::preview::{PreviewErrorKind, PreviewOrigin, RawMetadata};
 use loupe_db::{
-    AssetAvailability, AssetCursor, AssetDetail, AssetPage, Dashboard, LibraryAsset,
-    LocationAvailability, PreviewRecord, PreviewState, QueueDepth, SearchAssetPage, SourceSummary,
+    AssetAvailability, AssetCursor, AssetDetail, AssetPage, Dashboard, FacetValue, GroupDetail,
+    GroupSummary, LibraryAsset, LibraryFacets, LocationAvailability, PreviewRecord, PreviewState,
+    QueueDepth, SearchAssetPage, SourceSummary,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -352,6 +354,230 @@ impl From<AssetDetail> for AssetDetailDto {
                 .collect(),
             preview: detail.preview.map(Into::into),
             metadata: detail.metadata.map(Into::into),
+        }
+    }
+}
+
+dto! {
+    /// Every active library filter; values OR within a field and AND across
+    /// fields (ADR 0008). Missing fields mean "no restriction".
+    #[serde(default)]
+    #[derive(Default)]
+    pub struct LibraryFilterDto {
+        pub query: Option<String>,
+        pub years: Vec<i32>,
+        /// `YYYY-MM`, as returned by the month facet.
+        pub months: Vec<String>,
+        pub camera_models: Vec<String>,
+        pub lenses: Vec<String>,
+        /// Bucket ids from the ISO facet.
+        pub iso: Vec<String>,
+        pub apertures: Vec<String>,
+        pub focal_lengths: Vec<String>,
+        pub keyword_ids: Vec<String>,
+        pub categories: Vec<String>,
+        pub group_id: Option<String>,
+    }
+}
+
+dto! {
+    pub struct FacetValueDto {
+        pub id: String,
+        pub label: String,
+        #[ts(type = "number")]
+        pub count: u64,
+    }
+}
+
+dto! {
+    pub struct LibraryFacetsDto {
+        pub years: Vec<FacetValueDto>,
+        pub months: Vec<FacetValueDto>,
+        pub camera_models: Vec<FacetValueDto>,
+        pub lenses: Vec<FacetValueDto>,
+        pub iso: Vec<FacetValueDto>,
+        pub apertures: Vec<FacetValueDto>,
+        pub focal_lengths: Vec<FacetValueDto>,
+        pub tags: Vec<FacetValueDto>,
+        pub categories: Vec<FacetValueDto>,
+    }
+}
+
+dto! {
+    pub struct GroupCursorDto {
+        pub name_key: String,
+        pub id: String,
+    }
+}
+
+dto! {
+    pub struct GroupSummaryDto {
+        pub id: String,
+        pub name: String,
+        #[ts(type = "number")]
+        pub member_count: u64,
+        pub cover_asset_id: Option<String>,
+        pub manual_tags: Vec<String>,
+    }
+}
+
+dto! {
+    pub struct GroupPageDto {
+        pub groups: Vec<GroupSummaryDto>,
+        pub next: Option<GroupCursorDto>,
+    }
+}
+
+dto! {
+    pub struct InheritedTagDto {
+        pub keyword: String,
+        #[ts(type = "number")]
+        pub member_count: u64,
+    }
+}
+
+dto! {
+    pub struct GroupDetailDto {
+        pub id: String,
+        pub name: String,
+        pub created_at: String,
+        pub updated_at: String,
+        #[ts(type = "number")]
+        pub member_count: u64,
+        pub manual_tags: Vec<String>,
+        pub inherited_tags: Vec<InheritedTagDto>,
+    }
+}
+
+dto! {
+    pub enum JobStateDto {
+        Queued,
+        Running,
+        Completed,
+        Failed,
+        Cancelled,
+    }
+}
+
+dto! {
+    pub struct JobCursorDto {
+        pub updated_at: String,
+        pub id: String,
+    }
+}
+
+dto! {
+    pub struct JobDto {
+        pub id: String,
+        /// The stored job kind, such as `ai_analysis`.
+        pub kind: String,
+        pub state: JobStateDto,
+        pub attempts: u32,
+        pub max_attempts: u32,
+        pub created_at: String,
+        pub updated_at: String,
+        /// Unix seconds.
+        #[ts(type = "number | null")]
+        pub lease_expires_at: Option<i64>,
+        pub last_error: Option<String>,
+        /// `user` or `automatic`.
+        pub origin: String,
+        pub asset_id: Option<String>,
+        /// A file name or folder shown for the job's target.
+        pub target: Option<String>,
+    }
+}
+
+dto! {
+    pub struct JobPageDto {
+        pub jobs: Vec<JobDto>,
+        pub next: Option<JobCursorDto>,
+    }
+}
+
+impl From<FacetValue> for FacetValueDto {
+    fn from(value: FacetValue) -> Self {
+        Self {
+            id: value.id,
+            label: value.label,
+            count: value.count,
+        }
+    }
+}
+
+fn facet_values(values: Vec<FacetValue>) -> Vec<FacetValueDto> {
+    values.into_iter().map(Into::into).collect()
+}
+
+impl From<LibraryFacets> for LibraryFacetsDto {
+    fn from(facets: LibraryFacets) -> Self {
+        Self {
+            years: facet_values(facets.years),
+            months: facet_values(facets.months),
+            camera_models: facet_values(facets.camera_models),
+            lenses: facet_values(facets.lenses),
+            iso: facet_values(facets.iso),
+            apertures: facet_values(facets.apertures),
+            focal_lengths: facet_values(facets.focal_lengths),
+            tags: facet_values(facets.tags),
+            categories: facet_values(facets.categories),
+        }
+    }
+}
+
+impl From<GroupSummary> for GroupSummaryDto {
+    fn from(group: GroupSummary) -> Self {
+        Self {
+            id: group.id.to_string(),
+            name: group.name,
+            member_count: group.member_count,
+            cover_asset_id: group.cover_asset_id.map(|id| id.to_string()),
+            manual_tags: group.manual_tags,
+        }
+    }
+}
+
+impl From<GroupDetail> for GroupDetailDto {
+    fn from(group: GroupDetail) -> Self {
+        Self {
+            id: group.id.to_string(),
+            name: group.name,
+            created_at: group.created_at,
+            updated_at: group.updated_at,
+            member_count: group.member_count,
+            manual_tags: group.manual_tags,
+            inherited_tags: group
+                .inherited_tags
+                .into_iter()
+                .map(|tag| InheritedTagDto {
+                    keyword: tag.keyword,
+                    member_count: tag.member_count,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<JobState> for JobStateDto {
+    fn from(state: JobState) -> Self {
+        match state {
+            JobState::Queued => Self::Queued,
+            JobState::Running => Self::Running,
+            JobState::Completed => Self::Completed,
+            JobState::Failed => Self::Failed,
+            JobState::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+impl From<JobStateDto> for JobState {
+    fn from(state: JobStateDto) -> Self {
+        match state {
+            JobStateDto::Queued => Self::Queued,
+            JobStateDto::Running => Self::Running,
+            JobStateDto::Completed => Self::Completed,
+            JobStateDto::Failed => Self::Failed,
+            JobStateDto::Cancelled => Self::Cancelled,
         }
     }
 }

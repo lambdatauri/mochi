@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-library-facets"
+description = "Enables the get_library_facets command without any pre-configured scope."
+commands.allow = ["get_library_facets"]
+
+[[permission]]
+identifier = "deny-get-library-facets"
+description = "Denies the get_library_facets command without any pre-configured scope."
+commands.deny = ["get_library_facets"]

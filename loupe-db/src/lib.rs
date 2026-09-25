@@ -40,6 +40,8 @@ mod browse;
 pub use browse::{
     AssetAvailability, AssetCursor, AssetPage, LibraryAsset, MAX_BROWSE_PAGE, PreviewState,
 };
+mod lookups;
+pub use lookups::MAX_KEYWORD_SUGGESTIONS;
 mod read_pool;
 pub use read_pool::{MAX_READ_CONNECTIONS, PooledReader, ReadPool, ReadPoolOptions};
 mod previews;
