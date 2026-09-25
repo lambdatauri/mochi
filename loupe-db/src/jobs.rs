@@ -229,6 +229,17 @@ impl Database {
         )? == 1)
     }
 
+    /// Cancel only the still-held running claim. The consumed attempt remains recorded.
+    pub fn cancel_claimed_job(&mut self, claim: &JobClaim, now: i64) -> Result<bool, DbError> {
+        Ok(self.connection.execute(
+            "UPDATE jobs SET state = 'cancelled', lease_expires_at = NULL, lease_token = NULL, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+             WHERE id = ?1 AND lease_token = ?2 AND state = 'running' \
+             AND lease_expires_at > ?3",
+            params![claim.id.to_string(), claim.lease_token.to_string(), now],
+        )? == 1)
+    }
+
     /// Requeue expired work after a crash. A claim consumes one attempt.
     pub fn recover_expired_leases(&mut self, now: i64) -> Result<usize, DbError> {
         Ok(self.connection.execute(

@@ -1,7 +1,7 @@
 //! Runner behavior against the real SQLite writer actor.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use loupe_core::{JobKind, JobRepository, JobState};
@@ -86,6 +86,17 @@ impl Harness {
             .call(move |db| db.last_job_error(id))
             .await
             .unwrap()
+            .unwrap()
+    }
+
+    fn attempts(&self, id: Uuid) -> i64 {
+        rusqlite::Connection::open(self._directory.path().join("jobs.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT attempts FROM jobs WHERE id = ?1",
+                [id.to_string()],
+                |row| row.get(0),
+            )
             .unwrap()
     }
 
@@ -227,23 +238,105 @@ async fn cancelling_a_running_job_interrupts_its_handler() {
     runner
         .register(JobKind::AiAnalysis, 1, long_running.clone())
         .unwrap();
+    let writer = harness.writer.clone();
+    runner.set_cancel_callback(move |claim, now| {
+        let writer = writer.clone();
+        async move {
+            writer
+                .call(move |db| db.cancel_claimed_job(&claim, now))
+                .await
+                .is_ok_and(|result| result.unwrap_or(false))
+        }
+    });
+    let control = runner.control();
     let id = harness.enqueue(JobKind::AiAnalysis, "long").await;
+    assert!(!control.cancel(id));
 
     let (trigger, signal) = shutdown_channel();
     let running = tokio::spawn(runner.run(signal));
     harness.wait_for(id, JobState::Running).await;
-    assert!(
-        harness
-            .writer
-            .call(move |db| db.cancel_job(id))
-            .await
-            .unwrap()
-            .unwrap()
-    );
+    assert_eq!(control.running_jobs(JobKind::AiAnalysis).len(), 1);
+    assert!(!control.cancel(Uuid::new_v4()));
+    assert!(control.cancel(id));
     while long_running.active.load(Ordering::SeqCst) != 0 {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    assert_eq!(harness.state(id).await, JobState::Cancelled);
+    harness.wait_for(id, JobState::Cancelled).await;
+    assert_eq!(harness.attempts(id), 1);
+    trigger.shutdown();
+    running.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn paused_kind_waits_while_other_kind_runs_and_resume_wakes_it() {
+    let harness = Harness::new();
+    let analysis = Recording::new(|_, _| JobOutcome::Completed);
+    let hashing = Recording::new(|_, _| JobOutcome::Completed);
+    let mut runner = JobRunner::with_clock(
+        harness.writer.clone(),
+        RunnerConfig {
+            idle_poll: Duration::from_secs(30),
+            ..config()
+        },
+        harness.clock.clone(),
+    )
+    .unwrap();
+    runner
+        .register(JobKind::AiAnalysis, 1, analysis.clone())
+        .unwrap();
+    runner
+        .register(JobKind::FullFileHashing, 1, hashing.clone())
+        .unwrap();
+    let control = runner.control();
+    control.set_kind_paused(JobKind::AiAnalysis, true);
+    let analysis_id = harness.enqueue(JobKind::AiAnalysis, "paused").await;
+    let hash_id = harness.enqueue(JobKind::FullFileHashing, "active").await;
+    let (trigger, signal) = shutdown_channel();
+    let running = tokio::spawn(runner.run(signal));
+    harness.wait_for(hash_id, JobState::Completed).await;
+    assert!(control.is_kind_paused(JobKind::AiAnalysis));
+    assert_eq!(harness.state(analysis_id).await, JobState::Queued);
+    assert_eq!(analysis.runs.load(Ordering::SeqCst), 0);
+    control.set_kind_paused(JobKind::AiAnalysis, false);
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        harness.wait_for(analysis_id, JobState::Completed),
+    )
+    .await
+    .unwrap();
+    assert_eq!(hashing.runs.load(Ordering::SeqCst), 1);
+    trigger.shutdown();
+    running.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pausing_does_not_interrupt_running_job() {
+    let harness = Harness::new();
+    let release = Arc::new(AtomicBool::new(false));
+    let ready = release.clone();
+    let handler = Recording::new(move |context, _| {
+        while !ready.load(Ordering::SeqCst) {
+            assert!(!context.is_cancelled());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        JobOutcome::Completed
+    });
+    let mut runner = harness.runner();
+    runner.register(JobKind::AiAnalysis, 1, handler).unwrap();
+    let control = runner.control();
+    let first = harness.enqueue(JobKind::AiAnalysis, "first").await;
+    let second = harness.enqueue(JobKind::AiAnalysis, "second").await;
+    let (trigger, signal) = shutdown_channel();
+    let running = tokio::spawn(runner.run(signal));
+    harness.wait_for(first, JobState::Running).await;
+    while control.running_jobs(JobKind::AiAnalysis).is_empty() {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    control.set_kind_paused(JobKind::AiAnalysis, true);
+    release.store(true, Ordering::SeqCst);
+    harness.wait_for(first, JobState::Completed).await;
+    assert_eq!(harness.state(second).await, JobState::Queued);
+    assert!(control.running_jobs(JobKind::AiAnalysis).is_empty());
     trigger.shutdown();
     running.await.unwrap();
 }

@@ -1987,6 +1987,7 @@ version = "0.1.0"
 dependencies = [
  "loupe-core",
  "loupe-db",
+ "rusqlite",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

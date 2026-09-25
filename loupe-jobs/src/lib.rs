@@ -8,9 +8,11 @@
 //! are asked to stop and interrupted jobs are returned to the queue without
 //! consuming an attempt.
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use loupe_core::{JobClaim, JobKind, JobRepository};
@@ -18,6 +20,7 @@ use thiserror::Error;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep};
+use uuid::Uuid;
 
 /// Seconds in the job queue's clock.
 pub trait Clock: Send + Sync + 'static {
@@ -48,6 +51,8 @@ pub enum JobOutcome {
     Failed(String),
     /// The handler stopped because [`JobContext::is_cancelled`] became true.
     Interrupted,
+    /// The handler stopped after a user cancellation request.
+    Cancelled,
 }
 
 /// What a handler sees while it runs.
@@ -154,6 +159,78 @@ impl JobWaker {
     }
 }
 
+type CancelFuture = Pin<Box<dyn Future<Output = bool> + Send>>;
+type CancelCallback = Arc<dyn Fn(JobClaim, i64) -> CancelFuture + Send + Sync>;
+
+struct RunningJob {
+    kind: JobKind,
+    started: Instant,
+    cancel: Arc<AtomicBool>,
+    requested: bool,
+}
+
+#[derive(Default)]
+struct ControlState {
+    paused: HashSet<JobKind>,
+    running: HashMap<Uuid, RunningJob>,
+}
+
+/// Runtime controls retained by command handlers after [`JobRunner::run`] starts.
+#[derive(Clone, Default)]
+pub struct RunnerControl {
+    state: Arc<Mutex<ControlState>>,
+    waker: JobWaker,
+    can_cancel: Arc<AtomicBool>,
+}
+
+impl RunnerControl {
+    pub fn set_kind_paused(&self, kind: JobKind, paused: bool) {
+        let mut state = self.state.lock().unwrap();
+        if paused {
+            state.paused.insert(kind);
+        } else {
+            state.paused.remove(&kind);
+        }
+        drop(state);
+        if !paused {
+            self.waker.wake();
+        }
+    }
+
+    #[must_use]
+    pub fn is_kind_paused(&self, kind: JobKind) -> bool {
+        self.state.lock().unwrap().paused.contains(&kind)
+    }
+
+    /// Request cancellation of a running job. Queued and unknown IDs return false.
+    /// The handler must cooperate by returning `Interrupted` or `Cancelled`.
+    #[must_use]
+    pub fn cancel(&self, job_id: Uuid) -> bool {
+        if !self.can_cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        let mut state = self.state.lock().unwrap();
+        let Some(job) = state.running.get_mut(&job_id) else {
+            return false;
+        };
+        job.requested = true;
+        job.cancel.store(true, Ordering::Relaxed);
+        true
+    }
+
+    #[must_use]
+    pub fn running_jobs(&self, kind: JobKind) -> Vec<(Uuid, Instant)> {
+        self.state
+            .lock()
+            .unwrap()
+            .running
+            .iter()
+            .filter(|(_, job)| job.kind == kind)
+            .map(|(id, job)| (*id, job.started))
+            .collect()
+    }
+}
+
 struct Pool {
     kind: JobKind,
     concurrency: usize,
@@ -166,6 +243,8 @@ pub struct JobRunner<R: JobRepository> {
     config: RunnerConfig,
     pools: Vec<Pool>,
     waker: JobWaker,
+    control: RunnerControl,
+    cancel_callback: Option<CancelCallback>,
 }
 
 impl<R: JobRepository> JobRunner<R> {
@@ -182,13 +261,37 @@ impl<R: JobRepository> JobRunner<R> {
         if config.heartbeat >= Duration::from_secs(lease) {
             return Err(RunnerError::HeartbeatTooSlow);
         }
+        let waker = JobWaker::default();
         Ok(Self {
             repository,
             clock,
             config,
             pools: Vec::new(),
-            waker: JobWaker::default(),
+            control: RunnerControl {
+                waker: waker.clone(),
+                ..RunnerControl::default()
+            },
+            waker,
+            cancel_callback: None,
         })
+    }
+
+    /// Connect user cancellation to a lease-token-checked writer operation.
+    /// The callback must atomically persist cancellation of the supplied claim
+    /// only while its lease is valid, and return whether it did.
+    /// A cancelled claim retains its consumed attempt; shutdown releases do not.
+    pub fn set_cancel_callback<F, Fut>(&mut self, callback: F)
+    where
+        F: Fn(JobClaim, i64) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = bool> + Send + 'static,
+    {
+        self.cancel_callback = Some(Arc::new(move |claim, now| Box::pin(callback(claim, now))));
+        self.control.can_cancel.store(true, Ordering::Relaxed);
+    }
+
+    #[must_use]
+    pub fn control(&self) -> RunnerControl {
+        self.control.clone()
     }
 
     pub fn register(
@@ -228,6 +331,8 @@ impl<R: JobRepository> JobRunner<R> {
             clock: self.clock,
             config: self.config,
             waker: self.waker,
+            control: self.control,
+            cancel_callback: self.cancel_callback,
         });
         shared.recover().await;
         let mut tasks = JoinSet::new();
@@ -251,6 +356,8 @@ struct Shared<R> {
     clock: Arc<dyn Clock>,
     config: RunnerConfig,
     waker: JobWaker,
+    control: RunnerControl,
+    cancel_callback: Option<CancelCallback>,
 }
 
 impl<R: JobRepository> Shared<R> {
@@ -291,12 +398,31 @@ async fn worker<R: JobRepository>(
         let woken = shared.waker.0.notified();
         tokio::pin!(woken);
         woken.as_mut().enable();
+        if shared.control.is_kind_paused(kind) {
+            tokio::select! {
+                () = woken => {}
+                () = shutdown.wait() => return,
+            }
+            continue;
+        }
         let claimed = shared
             .repository
             .claim_job_of_kind(kind, shared.clock.now(), shared.config.lease_seconds)
             .await;
         match claimed {
-            Ok(Some(claim)) => execute(&shared, &handler, claim, &mut shutdown).await,
+            Ok(Some(claim)) => {
+                if shared.control.is_kind_paused(kind) {
+                    if let Err(error) = shared
+                        .repository
+                        .release_job(claim, shared.clock.now())
+                        .await
+                    {
+                        tracing::warn!(%error, "could not release paused job");
+                    }
+                    continue;
+                }
+                execute(&shared, &handler, claim, &mut shutdown).await;
+            }
             Ok(None) => {
                 tokio::select! {
                     () = woken => {}
@@ -322,6 +448,15 @@ async fn execute<R: JobRepository>(
     shutdown: &mut ShutdownSignal,
 ) {
     let cancel = Arc::new(AtomicBool::new(false));
+    shared.control.state.lock().unwrap().running.insert(
+        claim.id,
+        RunningJob {
+            kind: claim.kind,
+            started: Instant::now(),
+            cancel: cancel.clone(),
+            requested: false,
+        },
+    );
     let context = JobContext {
         claim: claim.clone(),
         cancel: cancel.clone(),
@@ -358,16 +493,38 @@ async fn execute<R: JobRepository>(
             }
         }
     };
+    let requested = shared
+        .control
+        .state
+        .lock()
+        .unwrap()
+        .running
+        .remove(&claim.id)
+        .is_some_and(|job| job.requested);
     if !lease_held {
         return;
     }
+    let should_cancel = requested || matches!(&result, Ok(JobOutcome::Cancelled));
     let now = shared.clock.now();
     let repository = &shared.repository;
     let recorded = match result {
         Ok(JobOutcome::Completed) => repository.complete_job(claim, now).await,
         Ok(JobOutcome::Retry(message)) => repository.fail_job(claim, now, true, message).await,
         Ok(JobOutcome::Failed(message)) => repository.fail_job(claim, now, false, message).await,
-        Ok(JobOutcome::Interrupted) => repository.release_job(claim, now).await,
+        Ok(JobOutcome::Cancelled | JobOutcome::Interrupted) if should_cancel => {
+            if let Some(callback) = &shared.cancel_callback {
+                if callback(claim.clone(), now).await {
+                    Ok(true)
+                } else {
+                    repository.release_job(claim, now).await
+                }
+            } else {
+                repository.release_job(claim, now).await
+            }
+        }
+        Ok(JobOutcome::Interrupted | JobOutcome::Cancelled) => {
+            repository.release_job(claim, now).await
+        }
         Err(_) => {
             repository
                 .fail_job(claim, now, true, "handler panicked".to_owned())
