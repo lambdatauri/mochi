@@ -17,8 +17,8 @@ use tauri_plugin_dialog::DialogExt;
 use crate::analysis::{BONSAI_PROFILE_ID, RuntimeMonitor, active_model_identity, files_json};
 use crate::ipc::{
     AiSetupProgressDto, AiSetupResultDto, AnalysisRequestDto, AnalysisScopeDto, AnalysisStatusDto,
-    BackendDto, BackendOptionDto, GpuDto, ModelProfileDto, ModelStateDto, RuntimeStateDto,
-    SettingsDto, SystemCapabilitiesDto, ThemeDto,
+    BackendDto, BackendOptionDto, GpuDto, ModelProfileDto, ModelStateDto, RequiredFileDto,
+    RuntimeStateDto, SettingsDto, SystemCapabilitiesDto, ThemeDto,
 };
 use crate::shell::{AppState, CommandResult, parse_id, read};
 
@@ -59,6 +59,26 @@ fn settings_dto(settings: loupe_db::Settings) -> SettingsDto {
     }
 }
 
+/// Pinned files of `kinds` for `backend` (`None` for the model itself).
+fn required_files(kinds: &[ArtifactKind], backend: Option<Backend>) -> Vec<RequiredFileDto> {
+    CATALOG
+        .iter()
+        .filter(|artifact| kinds.contains(&artifact.kind) && artifact.backend == backend)
+        .map(|artifact| RequiredFileDto {
+            file_name: artifact.file_name.to_owned(),
+            description: artifact.description.to_owned(),
+            size_bytes: artifact.byte_length,
+        })
+        .collect()
+}
+
+fn runtime_files(backend: Backend) -> Vec<RequiredFileDto> {
+    required_files(
+        &[ArtifactKind::Runtime, ArtifactKind::Support],
+        Some(backend),
+    )
+}
+
 /// Decide which backends can run here and which one to recommend. Rust
 /// owns this rule (ADR 0008): CUDA is recommended only on Windows with an
 /// NVIDIA GPU that has enough memory and with both the CUDA runtime and the
@@ -82,13 +102,13 @@ pub(crate) fn backend_options(
     } else if best_vram.is_some_and(|bytes| bytes < MIN_CUDA_VRAM_BYTES) {
         Some("The GPU needs at least 6 GB of memory for this model.")
     } else if !cuda_installed {
-        Some("Install the CUDA runtime files first.")
+        Some("The CUDA runtime is not installed yet.")
     } else if !cpu_installed {
-        Some("Install the CPU runtime first; it is the fallback if the GPU fails.")
+        Some("The CPU runtime must be installed too; it is the fallback if the GPU fails.")
     } else {
         None
     };
-    let cpu_reason = (!cpu_installed).then_some("Install the CPU runtime files first.");
+    let cpu_reason = (!cpu_installed).then_some("The CPU runtime is not installed yet.");
     let cuda_available = cuda_reason.is_none();
     vec![
         BackendOptionDto {
@@ -104,6 +124,7 @@ pub(crate) fn backend_options(
                 "Validated on one test machine; not yet certified for this GPU.".to_owned(),
             ),
             recommended: cuda_available,
+            required_files: runtime_files(Backend::Cuda),
         },
         BackendOptionDto {
             backend: BackendDto::Cpu,
@@ -119,6 +140,7 @@ pub(crate) fn backend_options(
                     .to_owned(),
             ),
             recommended: !cuda_available,
+            required_files: runtime_files(Backend::Cpu),
         },
     ]
 }
@@ -340,6 +362,7 @@ fn model_profiles_dto(
         state,
         verified: true,
         verified_at: installed.map(|profile| profile.verified_at.clone()),
+        required_files: required_files(&[ArtifactKind::Model, ArtifactKind::Projector], None),
     }]
 }
 
@@ -640,7 +663,7 @@ mod tests {
             (
                 host(OsFamily::Windows, gpu(16)),
                 &[Backend::Cpu][..],
-                "CUDA runtime",
+                "CUDA runtime is not installed",
             ),
             (
                 host(OsFamily::Windows, gpu(16)),
@@ -654,6 +677,30 @@ mod tests {
             assert!(cuda.reason.as_deref().unwrap().contains(reason), "{reason}");
             assert!(pick(&options, BackendDto::Cpu).recommended);
         }
+    }
+
+    #[test]
+    fn each_backend_lists_the_files_its_runtime_is_installed_from() {
+        let options = backend_options(&host(OsFamily::Windows, NvidiaProbe::NotProbed), &[]);
+        let names = |backend| -> Vec<String> {
+            pick(&options, backend)
+                .required_files
+                .iter()
+                .map(|file| file.file_name.clone())
+                .collect()
+        };
+        assert_eq!(
+            names(BackendDto::Cpu),
+            ["llama-prism-b10735-842b188-bin-win-cpu-x64.zip"]
+        );
+        assert_eq!(
+            names(BackendDto::Cuda),
+            [
+                "llama-prism-b10735-842b188-bin-win-cuda-13.3-x64.zip",
+                "cudart-llama-bin-win-cuda-13.3-x64.zip"
+            ]
+        );
+        assert_eq!(model_profiles_dto(&[], None)[0].required_files.len(), 2);
     }
 
     #[test]

@@ -235,7 +235,8 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .jobs summary { cursor: pointer; color: var(--muted); }
 .option-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin: 12px 0; }
 .option-card { display: grid; gap: 4px; align-content: start; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
-label.option-card { cursor: pointer; }
+label.option-card-header { cursor: pointer; }
+.option-card.unavailable label.option-card-header { cursor: default; }
 .option-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .option-card.unavailable { cursor: default; }
 .option-card.unavailable strong { color: var(--muted); }
@@ -248,4 +249,8 @@ label.option-card { cursor: pointer; }
 .setup-progress { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .setup-progress progress { flex: 1; max-width: 320px; accent-color: var(--accent); }
 .hardware-facts { margin: 8px 0 12px; }
+.required-files summary { cursor: pointer; color: var(--muted); }
+.required-files ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.required-files code { font-size: 12px; word-break: break-all; }
+.runtime-install { display: grid; gap: 8px; justify-items: start; margin-top: 6px; }
 @media (max-width: 850px) { .filter-panel { width: 180px; } .group-header { flex-direction: column; } }

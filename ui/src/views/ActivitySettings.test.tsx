@@ -137,11 +137,16 @@ const capabilities: SystemCapabilitiesDto = {
       backend: "cuda", label: "NVIDIA GPU (CUDA)", available: false,
       reason: "No NVIDIA GPU was detected.", runtimeInstalled: false, verified: false,
       imagesPerHour: 699.47, rateSource: "reference", qualityNote: null, recommended: false,
+      requiredFiles: [
+        { fileName: "llama-prism-b10735-842b188-bin-win-cuda-13.3-x64.zip", description: "llama.cpp runtime for NVIDIA CUDA", sizeBytes: 146021367 },
+        { fileName: "cudart-llama-bin-win-cuda-13.3-x64.zip", description: "NVIDIA CUDA runtime libraries", sizeBytes: 390970417 },
+      ],
     },
     {
       backend: "cpu", label: "Processor (CPU)", available: true, reason: null,
       runtimeInstalled: true, verified: false, imagesPerHour: 20.54, rateSource: "reference",
       qualityNote: "Quality on CPU is not yet verified.", recommended: true,
+      requiredFiles: [{ fileName: "llama-prism-b10735-842b188-bin-win-cpu-x64.zip", description: "llama.cpp runtime for CPU", sizeBytes: 19030039 }],
     },
   ],
 };
@@ -154,6 +159,7 @@ it("explains unavailable hardware, recommends the CPU, and saves the choice", as
     list_model_profiles: () => [{
       id: "bonsai-27b-q1_0", name: "Bonsai 27B", description: "Default photo model.",
       sizeBytes: 4_432_699_360, state: "notInstalled", verified: true, verifiedAt: null,
+      requiredFiles: [],
     }],
   });
   render(<ThemeProvider><ToastProvider><SettingsView /></ToastProvider></ThemeProvider>);
@@ -216,4 +222,32 @@ it("keeps a saved backend when the theme changes afterwards", async () => {
   await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("update_settings", {
     settings: { ...settings, backend: "cpu", theme: "light" },
   }));
+});
+
+it("installs a missing CUDA runtime from the hardware card and lists what was not found", async () => {
+  const withGpu: SystemCapabilitiesDto = {
+    ...capabilities,
+    gpuProbe: "detected",
+    gpus: [{ name: "NVIDIA GeForce RTX 5060 Ti", memoryBytes: 16 * 2 ** 30, driverVersion: "617.14" }],
+    backends: capabilities.backends.map((option) => option.backend === "cuda"
+      ? { ...option, reason: "The CUDA runtime is not installed yet." } : option),
+  };
+  respond({
+    get_settings: () => settings,
+    get_system_capabilities: () => withGpu,
+    list_model_profiles: () => [],
+    locate_ai_files: () => ({
+      modelReady: false, installedRuntimes: [], missing: ["NVIDIA CUDA runtime libraries"],
+    }),
+  });
+  render(<ThemeProvider><ToastProvider><SettingsView /></ToastProvider></ThemeProvider>);
+  const user = userEvent.setup();
+  await user.click(await screen.findByText(/Files needed/));
+  expect(screen.getByText("cudart-llama-bin-win-cuda-13.3-x64.zip")).toBeInTheDocument();
+  const cuda = screen.getByRole("radio", { name: /NVIDIA GPU/ });
+  await user.click(screen.getByRole("button", { name: "Install runtime files…" }));
+  expect(invoke).toHaveBeenCalledWith("locate_ai_files", undefined);
+  expect(await screen.findByText(/Not found in that folder: NVIDIA CUDA runtime libraries/)).toBeInTheDocument();
+  expect(invoke).not.toHaveBeenCalledWith("update_settings", expect.anything());
+  expect(cuda).toBeChecked();
 });

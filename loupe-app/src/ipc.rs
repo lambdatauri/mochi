@@ -515,6 +515,17 @@ dto! {
 }
 
 dto! {
+    /// A pinned download the user places in a folder for setup.
+    pub struct RequiredFileDto {
+        /// The publisher's file name Loupe looks for.
+        pub file_name: String,
+        pub description: String,
+        #[ts(type = "number")]
+        pub size_bytes: u64,
+    }
+}
+
+dto! {
     /// One processing backend as the Settings screen offers it. Rust decides
     /// availability and the recommendation; the interface only displays them.
     pub struct BackendOptionDto {
@@ -531,6 +542,8 @@ dto! {
         pub rate_source: String,
         pub quality_note: Option<String>,
         pub recommended: bool,
+        /// Files this backend's runtime is installed from.
+        pub required_files: Vec<RequiredFileDto>,
     }
 }
 
@@ -568,6 +581,8 @@ dto! {
         /// Pinned by version and SHA-256 and verified before use.
         pub verified: bool,
         pub verified_at: Option<String>,
+        /// Files the model is set up from.
+        pub required_files: Vec<RequiredFileDto>,
     }
 }
 

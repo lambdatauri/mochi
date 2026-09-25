@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 
 import { api, errorMessage, onAiSetupProgress } from "../api";
 import type { AiSetupProgressDto } from "../bindings/AiSetupProgressDto";
+import type { AiSetupResultDto } from "../bindings/AiSetupResultDto";
 import type { BackendOptionDto } from "../bindings/BackendOptionDto";
 import type { ModelProfileDto } from "../bindings/ModelProfileDto";
+import type { RequiredFileDto } from "../bindings/RequiredFileDto";
 import type { SystemCapabilitiesDto } from "../bindings/SystemCapabilitiesDto";
 import { useToast } from "../components/Toast";
 import { formatBytes, formatCount, plural } from "../format";
@@ -39,50 +41,105 @@ function Appearance() {
   );
 }
 
-function ModelSection({ onChanged }: { onChanged: () => void }) {
+type AiSetup = {
+  busy: boolean;
+  progress: AiSetupProgressDto | null;
+  /** What the last folder check installed and did not find, for the section that asked. */
+  result: { origin: string; result: AiSetupResultDto } | null;
+  error: { origin: string; message: string } | null;
+  locate: (origin: string) => Promise<void>;
+  version: number;
+};
+
+const BACKEND_NAMES: Record<string, string> = { cpu: "CPU", cuda: "CUDA" };
+
+/** One folder check for the model and runtimes, shared by every Settings section. */
+function useAiSetup(): AiSetup {
   const { showToast } = useToast();
   const { reload } = useSettings();
-  const [profiles, setProfiles] = useState<ModelProfileDto[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<AiSetupProgressDto | null>(null);
+  const [result, setResult] = useState<AiSetup["result"]>(null);
+  const [error, setError] = useState<AiSetup["error"]>(null);
+  const [version, setVersion] = useState(0);
 
-  const load = useCallback(() => {
-    api.modelProfiles().then((loaded) => { setProfiles(loaded); setError(null); },
-      (reason: unknown) => setError(errorMessage(reason)));
-  }, []);
-  useEffect(load, [load]);
-
-  const locate = async () => {
+  const locate = async (origin: string) => {
     setBusy(true);
     setError(null);
+    setResult(null);
     const unlisten = await onAiSetupProgress(setProgress).catch(() => null);
     try {
-      const result = await api.locateAiFiles();
-      if (result === null) return;
+      const found = await api.locateAiFiles();
+      if (found === null) return;
+      setResult({ origin, result: found });
       const parts = [
-        result.modelReady ? "Model verified" : null,
-        result.installedRuntimes.length > 0
-          ? `${result.installedRuntimes.map((backend) => backend.toUpperCase()).join(" and ")} runtime installed`
+        found.modelReady ? "Model verified" : null,
+        found.installedRuntimes.length > 0
+          ? `${found.installedRuntimes.map((backend) => BACKEND_NAMES[backend]).join(" and ")} runtime installed`
           : null,
       ].filter((part) => part !== null);
       showToast({
         message: parts.length > 0 ? `${parts.join(" · ")}.` : "No new AI files were found in that folder.",
       });
-      if (result.missing.length > 0 && !result.modelReady) {
-        setError(`Not found in that folder: ${result.missing.join(", ")}.`);
-      }
-      load();
-      onChanged();
+      setVersion((current) => current + 1);
       await reload();
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError({ origin, message: errorMessage(reason) });
     } finally {
       unlisten?.();
       setProgress(null);
       setBusy(false);
     }
   };
+
+  return { busy, progress, result, error, locate, version };
+}
+
+function RequiredFiles({ files, summary }: { files: RequiredFileDto[]; summary: string }) {
+  if (files.length === 0) return null;
+  const total = files.reduce((sum, file) => sum + file.sizeBytes, 0);
+  return (
+    <details className="required-files">
+      <summary>{summary} ({formatBytes(total)})</summary>
+      <ul>
+        {files.map((file) => <li key={file.fileName}>
+          <code>{file.fileName}</code> <span className="muted">· {file.description} · {formatBytes(file.sizeBytes)}</span>
+        </li>)}
+      </ul>
+    </details>
+  );
+}
+
+function SetupFeedback({ setup, origin }: { setup: AiSetup; origin: string }) {
+  return <>
+    {setup.error?.origin === origin && <p className="form-error" role="alert">{setup.error.message}</p>}
+    {setup.busy && setup.progress !== null && (
+      <div className="setup-progress" aria-live="polite">
+        <span>{setup.progress.description}</span>
+        <progress max={setup.progress.total || 1} value={setup.progress.done} />
+      </div>
+    )}
+    {setup.result?.origin === origin && setup.result.result.missing.length > 0 && (
+      <p className="notice">
+        Not found in that folder: {setup.result.result.missing.join(", ")}. Add them to the same
+        folder and choose it again; files already set up are kept.
+      </p>
+    )}
+  </>;
+}
+
+function ModelSection({ setup }: { setup: AiSetup }) {
+  const { showToast } = useToast();
+  const { reload } = useSettings();
+  const [profiles, setProfiles] = useState<ModelProfileDto[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => {
+    api.modelProfiles().then((loaded) => { setProfiles(loaded); setError(null); },
+      (reason: unknown) => setError(errorMessage(reason)));
+  }, []);
+  useEffect(load, [load, setup.version]);
 
   const activate = async (id: string) => {
     setBusy(true);
@@ -120,6 +177,9 @@ function ModelSection({ onChanged }: { onChanged: () => void }) {
               </div>
               <p className="muted">{profile.description}</p>
               <p className="muted">{formatBytes(profile.sizeBytes)} on disk</p>
+              {profile.state === "notInstalled" && (
+                <RequiredFiles files={profile.requiredFiles} summary="Files needed" />
+              )}
               {profile.state === "installed" && (
                 <button type="button" disabled={busy} onClick={() => void activate(profile.id)}>Use this model</button>
               )}
@@ -128,23 +188,24 @@ function ModelSection({ onChanged }: { onChanged: () => void }) {
         </div>
       )}
       <div className="settings-actions">
-        <button type="button" className="primary" disabled={busy} onClick={() => void locate()}>
-          {busy ? "Checking files…" : "Locate model files…"}
+        <button type="button" className="primary" disabled={setup.busy} onClick={() => void setup.locate("model")}>
+          {setup.busy ? "Checking files…" : "Locate AI files…"}
         </button>
         <span className="muted">
-          Choose the folder with the downloaded model, projector, and runtime files. Each file is
-          checked against its expected checksum before it is used.
+          Choose the folder with the downloaded files. One folder can hold the model and the
+          runtimes; Loupe sets up everything it finds and checks each file against its expected
+          checksum first.
         </span>
       </div>
-      {progress !== null && (
-        <div className="setup-progress" aria-live="polite">
-          <span>{progress.description}</span>
-          <progress max={progress.total || 1} value={progress.done} />
-        </div>
-      )}
+      <SetupFeedback setup={setup} origin="model" />
       <p className="muted small">More models will be available later.</p>
     </section>
   );
+}
+
+/** CUDA files only help on a machine that can run CUDA at all. */
+function canInstall(capabilities: SystemCapabilitiesDto, option: BackendOptionDto): boolean {
+  return option.backend === "cpu" || capabilities.gpus.length > 0;
 }
 
 function rateText(option: BackendOptionDto): string {
@@ -152,7 +213,7 @@ function rateText(option: BackendOptionDto): string {
   return option.rateSource === "measured" ? `${rate} on this computer` : `${rate} on the test computer`;
 }
 
-function HardwareSection({ version }: { version: number }) {
+function HardwareSection({ setup }: { setup: AiSetup }) {
   const { settings, setBackend } = useSettings();
   const { showToast } = useToast();
   const [capabilities, setCapabilities] = useState<SystemCapabilitiesDto | null>(null);
@@ -164,7 +225,7 @@ function HardwareSection({ version }: { version: number }) {
     api.capabilities().then((loaded) => { if (active) { setCapabilities(loaded); setError(null); } },
       (reason: unknown) => { if (active) setError(errorMessage(reason)); });
     return () => { active = false; };
-  }, [version]);
+  }, [setup.version]);
 
   const choose = async (option: BackendOptionDto) => {
     if (option.backend === settings.backend) return;
@@ -208,20 +269,26 @@ function HardwareSection({ version }: { version: number }) {
           {capabilities.backends.map((option) => {
             const checked = settings.backend === option.backend;
             return (
-              <label key={option.backend}
+              <div key={option.backend}
                 className={`option-card${checked ? " selected" : ""}${option.available ? "" : " unavailable"}`}>
-                <div className="option-card-header">
+                <label className="option-card-header">
                   <input type="radio" name="backend" value={option.backend} checked={checked}
                     disabled={saving || (!option.available && !checked)}
                     onChange={() => void choose(option)} />
                   <strong>{option.label}</strong>
                   {option.recommended && <span className="status-pill ok">Recommended</span>}
                   {!option.available && <span className="status-pill idle">Unavailable</span>}
-                </div>
+                </label>
                 {option.reason !== null && <p className="warn">{option.reason}</p>}
                 <p className="muted">{rateText(option)}</p>
                 {option.qualityNote !== null && <p className="muted small">{option.qualityNote}</p>}
-              </label>
+                {!option.runtimeInstalled && canInstall(capabilities, option) && <div className="runtime-install">
+                  <RequiredFiles files={option.requiredFiles} summary="Files needed" />
+                  <button type="button" disabled={setup.busy}
+                    onClick={() => void setup.locate(option.backend)}>{setup.busy ? "Checking files…" : "Install runtime files…"}</button>
+                  <SetupFeedback setup={setup} origin={option.backend} />
+                </div>}
+              </div>
             );
           })}
         </div>
@@ -232,11 +299,11 @@ function HardwareSection({ version }: { version: number }) {
 }
 
 export function SettingsView() {
-  const [version, setVersion] = useState(0);
+  const setup = useAiSetup();
   return <section className="page settings-page">
     <h1>Settings</h1>
     <Appearance />
-    <ModelSection onChanged={() => setVersion((current) => current + 1)} />
-    <HardwareSection version={version} />
+    <ModelSection setup={setup} />
+    <HardwareSection setup={setup} />
   </section>;
 }
