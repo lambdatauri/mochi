@@ -268,10 +268,12 @@ mod tests {
     #[test]
     fn time_tokens_distinguish_instants_on_both_sides_of_the_epoch() {
         let after = UNIX_EPOCH + Duration::new(5, 7);
-        let before = UNIX_EPOCH - Duration::new(0, 1);
+        // 100 ns is the finest step every platform's `SystemTime` can
+        // represent (Windows counts 100 ns ticks).
+        let before = UNIX_EPOCH - Duration::new(0, 100);
         assert_ne!(time_token(after), time_token(before));
         assert_eq!(&time_token(before)[..8], &(-1_i64).to_le_bytes());
-        assert_eq!(&time_token(before)[8..], &999_999_999_u32.to_le_bytes());
+        assert_eq!(&time_token(before)[8..], &999_999_900_u32.to_le_bytes());
     }
 
     #[test]

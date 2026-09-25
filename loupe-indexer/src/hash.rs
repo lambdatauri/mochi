@@ -32,6 +32,11 @@ impl ContentHasher for StreamingContentHasher {
         path: &Path,
         progress: &mut dyn FnMut(u64),
     ) -> Result<ContentHash, Self::Error> {
+        // Windows cannot open a directory as a file, so classify first; the
+        // check after opening still catches a swap in between.
+        if !fs::symlink_metadata(path)?.is_file() {
+            return Err(HashError::NotRegularFile);
+        }
         let mut file = File::open(path)?;
         let before = file.metadata()?;
         if !before.is_file() {
