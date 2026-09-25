@@ -3,10 +3,12 @@
 
 use std::sync::atomic::AtomicBool;
 
+use std::path::Path;
+
 use loupe_core::JobKind;
 use loupe_db::{
-    AnalysisProgress, BackendPreference, DbError, JobOrigin, LibraryFilter, ModelProfileRecord,
-    PooledReader, RuntimeRecord, SettingsPatch, Theme,
+    AnalysisProgress, BackendPreference, DatabaseWriter, DbError, JobOrigin, LibraryFilter,
+    ModelProfileRecord, PooledReader, RuntimeRecord, SettingsPatch, Theme,
 };
 use loupe_inference::artifacts::{ArtifactKind, BONSAI_MODEL_IDENTITY};
 use loupe_inference::{Backend, CATALOG, PROMPT_VERSION, RuntimeStatus, setup};
@@ -285,20 +287,35 @@ pub async fn update_settings(
     Ok(settings_dto(saved))
 }
 
+/// The detected hardware, probed once per launch (`nvidia-smi` can take
+/// seconds, so it runs on the blocking pool).
+pub(crate) async fn capabilities(
+    state: &State<'_, AppState>,
+) -> CommandResult<PlatformCapabilities> {
+    let capabilities = state.capabilities.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        capabilities
+            .get_or_init(|| loupe_platform::detect(&loupe_platform::DetectOptions::default()))
+            .clone()
+    })
+    .await
+    .map_err(|_| "the hardware could not be detected".to_owned())
+}
+
+pub(crate) fn backend_from_dto(backend: &BackendDto) -> Backend {
+    match backend {
+        BackendDto::Cpu => Backend::Cpu,
+        BackendDto::Cuda => Backend::Cuda,
+    }
+}
+
 /// Detect the hardware (once per launch; `nvidia-smi` can take seconds) and
 /// evaluate each backend against what is installed.
 #[tauri::command]
 pub async fn get_system_capabilities(
     state: State<'_, AppState>,
 ) -> CommandResult<SystemCapabilitiesDto> {
-    let capabilities = state.capabilities.clone();
-    let capabilities = tauri::async_runtime::spawn_blocking(move || {
-        capabilities
-            .get_or_init(|| loupe_platform::detect(&loupe_platform::DetectOptions::default()))
-            .clone()
-    })
-    .await
-    .map_err(|_| "the hardware could not be detected".to_owned())?;
+    let capabilities = capabilities(&state).await?;
     let runtimes = read(&state, |reader| reader.installed_runtimes()).await?;
     let gpus = match &capabilities.nvidia {
         NvidiaProbe::Detected { gpus } => gpus
@@ -421,58 +438,90 @@ pub async fn locate_ai_files(
     let folder = folder
         .into_path()
         .map_err(|_| "the chosen folder is not a local path".to_owned())?;
-    let already: Vec<String> = read(&state, |reader| {
-        Ok(reader
-            .installed_runtimes()?
-            .into_iter()
-            .map(|runtime| runtime.artifact_id)
-            .collect())
-    })
-    .await?;
+    let writer = state.writer.clone();
     let cache_root = state.ai_paths.cache_root.clone();
     let events = app.clone();
-    let verified = tauri::async_runtime::spawn_blocking(move || {
-        let found = setup::discover(&folder);
-        let missing: Vec<String> = CATALOG
-            .iter()
-            .filter(|artifact| !found.iter().any(|item| item.artifact.id == artifact.id))
-            .map(|artifact| artifact.description.to_owned())
-            .collect();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let cancel = AtomicBool::new(false);
-        let mut progress = |description: &str, done: u64, total: u64| {
-            let _ = events.emit(
-                "ai-setup-progress",
-                AiSetupProgressDto {
-                    description: description.to_owned(),
-                    done,
-                    total,
-                },
-            );
-        };
-        let model = setup::verify_model(&found, &cancel, &mut progress)?;
-        let already: Vec<&str> = already.iter().map(String::as_str).collect();
-        let runtimes =
-            setup::install_runtimes(&found, &cache_root, &already, &cancel, &mut progress)?;
-        Ok::<_, loupe_inference::ArtifactError>((model, runtimes, missing))
+        set_up_from_folder(
+            &writer,
+            &cache_root,
+            &folder,
+            &cancel,
+            &mut |description: &str, done: u64, total: u64| {
+                let _ = events.emit(
+                    "ai-setup-progress",
+                    AiSetupProgressDto {
+                        description: description.to_owned(),
+                        done,
+                        total,
+                    },
+                );
+            },
+        )
     })
     .await
-    .map_err(|_| "the files could not be checked".to_owned())?;
-    let (model, runtimes, missing) = verified.map_err(|error| {
+    .map_err(|_| "the files could not be checked".to_owned())??;
+    Ok(Some(result))
+}
+
+/// Verify every pinned file in `folder` by SHA-256, keep the model where it
+/// is, install runtimes under the cache, and record what was verified.
+/// Nothing unverified is recorded. Runs on a blocking thread.
+pub(crate) fn set_up_from_folder(
+    writer: &DatabaseWriter,
+    cache_root: &Path,
+    folder: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn setup::SetupProgress,
+) -> CommandResult<AiSetupResultDto> {
+    const FAILED: &str = "The AI files could not be set up.";
+    let (runtimes_before, model_before) = writer
+        .call_blocking(|db| Ok::<_, DbError>((db.installed_runtimes()?, db.model_profiles()?)))
+        .map_err(|_| FAILED.to_owned())?
+        .map_err(|_| FAILED.to_owned())?;
+    let already: Vec<&str> = runtimes_before
+        .iter()
+        .map(|runtime| runtime.artifact_id.as_str())
+        .collect();
+    let model_set_up = model_before
+        .iter()
+        .any(|profile| profile.id == BONSAI_PROFILE_ID);
+    let found = setup::discover(folder);
+    // Files already set up are not reported as missing.
+    let missing: Vec<String> = CATALOG
+        .iter()
+        .filter(|artifact| !found.iter().any(|item| item.artifact.id == artifact.id))
+        .filter(|artifact| match artifact.kind {
+            ArtifactKind::Model | ArtifactKind::Projector => !model_set_up,
+            ArtifactKind::Runtime | ArtifactKind::Support => {
+                !runtimes_before.iter().any(|runtime| {
+                    Some(runtime.backend.as_str()) == artifact.backend.map(Backend::as_str)
+                })
+            }
+        })
+        .map(|artifact| artifact.description.to_owned())
+        .collect();
+    let map_error = |error: loupe_inference::ArtifactError| {
         tracing::warn!(%error, "AI setup failed");
         match error {
             loupe_inference::ArtifactError::Mismatch => {
                 "A file does not match the expected download. Download it again.".to_owned()
             }
-            _ => "The AI files could not be set up.".to_owned(),
+            loupe_inference::ArtifactError::Cancelled => "Setup was cancelled.".to_owned(),
+            _ => FAILED.to_owned(),
         }
-    })?;
-    let model_ready = model.is_some();
+    };
+    let model = setup::verify_model(&found, cancel, progress).map_err(map_error)?;
+    let runtimes = setup::install_runtimes(&found, cache_root, &already, cancel, progress)
+        .map_err(map_error)?;
+    let model_ready = model.is_some() || model_set_up;
     let installed_runtimes = runtimes
         .iter()
         .map(|(_, runtime)| backend_dto(runtime.backend))
         .collect();
-    let cache_root = state.ai_paths.cache_root.clone();
-    write(&state, move |db| {
+    let cache_root = cache_root.to_path_buf();
+    let recorded = writer.call_blocking(move |db| {
         if let Some(model) = model {
             db.record_model_profile(&ModelProfileRecord {
                 id: BONSAI_PROFILE_ID.to_owned(),
@@ -500,14 +549,16 @@ pub async fn locate_ai_files(
                 verified_at: String::new(),
             })?;
         }
-        Ok(())
-    })
-    .await?;
-    Ok(Some(AiSetupResultDto {
+        Ok::<_, DbError>(())
+    });
+    if !matches!(recorded, Ok(Ok(()))) {
+        return Err(FAILED.to_owned());
+    }
+    Ok(AiSetupResultDto {
         model_ready,
         installed_runtimes,
         missing,
-    }))
+    })
 }
 
 async fn scope_assets(

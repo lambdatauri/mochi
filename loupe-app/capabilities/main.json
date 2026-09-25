@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The library window: read and filter the library, manage groups, list jobs, change settings, set up and control local AI analysis, add and rescan sources, and receive refresh events. No filesystem, shell, or network access.",
+  "description": "The library window: read and filter the library, manage groups, list jobs, change settings, set up, download, and control local AI analysis, add and rescan sources, and receive refresh events. No filesystem or shell access; network use is limited to user-approved pinned AI downloads made by Rust.",
   "windows": [
     "main"
   ],
@@ -35,6 +35,10 @@
     "allow-analyze-assets",
     "allow-pause-analysis",
     "allow-resume-analysis",
-    "allow-cancel-analysis"
+    "allow-cancel-analysis",
+    "allow-get-download-plan",
+    "allow-get-download-status",
+    "allow-start-ai-download",
+    "allow-cancel-ai-download"
   ]
 }

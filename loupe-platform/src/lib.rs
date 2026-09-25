@@ -21,7 +21,7 @@ mod version;
 
 pub use capabilities::{
     Architecture, DetectOptions, MemoryInfo, NvidiaProbe, OsFamily, OsInfo, PlatformCapabilities,
-    detect,
+    available_space, detect,
 };
 pub use classify::NativeEntryClassifier;
 pub use containment::ChildContainment;

@@ -30,6 +30,10 @@ const COMMANDS: &[&str] = &[
     "pause_analysis",
     "resume_analysis",
     "cancel_analysis",
+    "get_download_plan",
+    "get_download_status",
+    "start_ai_download",
+    "cancel_ai_download",
 ];
 
 fn main() {

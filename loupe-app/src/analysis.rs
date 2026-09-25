@@ -119,6 +119,8 @@ impl From<DbError> for SetupError {
 pub struct AiPaths {
     pub cache_root: PathBuf,
     pub logs_dir: PathBuf,
+    /// Where Loupe keeps the models and archives it downloads itself.
+    pub models_dir: PathBuf,
 }
 
 impl AiPaths {

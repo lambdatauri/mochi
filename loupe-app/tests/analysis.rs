@@ -163,6 +163,7 @@ impl Library {
         AiPaths {
             cache_root: self.directory.path().join("cache"),
             logs_dir: self.directory.path().join("logs"),
+            models_dir: self.directory.path().join("models"),
         }
     }
 

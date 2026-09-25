@@ -23,7 +23,7 @@ use crate::analysis::{AiPaths, AnalysisJobHandler, RuntimeMonitor};
 use crate::ipc::{AddedSourceDto, AssetDetailDto, DashboardDto, SourceDto};
 use crate::{
     AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, SourceService, WorkerCommand,
-    ai_commands, commands, indexing_runner, register_previews,
+    ai_commands, ai_downloads, commands, indexing_runner, register_previews,
 };
 
 /// Per-file limit for the preview worker, including a half-size demosaic.
@@ -43,6 +43,7 @@ pub struct AppState {
     pub(crate) waker: JobWaker,
     pub(crate) ai_paths: AiPaths,
     pub(crate) capabilities: Arc<OnceLock<PlatformCapabilities>>,
+    pub(crate) downloads: Arc<crate::ai_downloads::DownloadControl>,
     sources: SourceService,
     cache: PreviewCache,
     shutdown: ShutdownTrigger,
@@ -286,6 +287,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     let ai_paths = AiPaths {
         cache_root: paths.cache_dir().to_path_buf(),
         logs_dir: paths.logs_dir().to_path_buf(),
+        models_dir: paths.data_dir().join("models"),
     };
 
     let (mut runner, sources) = indexing_runner(
@@ -359,6 +361,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         waker,
         ai_paths,
         capabilities: Arc::new(OnceLock::new()),
+        downloads: Arc::default(),
         sources,
         cache,
         shutdown,
@@ -410,7 +413,11 @@ pub fn run() {
             ai_commands::analyze_assets,
             ai_commands::pause_analysis,
             ai_commands::resume_analysis,
-            ai_commands::cancel_analysis
+            ai_commands::cancel_analysis,
+            ai_downloads::get_download_plan,
+            ai_downloads::get_download_status,
+            ai_downloads::start_ai_download,
+            ai_downloads::cancel_ai_download
         ])
         .build(tauri::generate_context!())
         .expect("the Loupe application could not start");

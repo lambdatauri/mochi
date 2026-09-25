@@ -596,6 +596,60 @@ dto! {
 }
 
 dto! {
+    /// One pinned file Loupe offers to download.
+    pub struct DownloadItemDto {
+        pub artifact_id: String,
+        pub file_name: String,
+        pub description: String,
+        #[ts(type = "number")]
+        pub size_bytes: u64,
+        /// The host serving the file, such as `huggingface.co`.
+        pub source: String,
+        /// `model`, `cpu`, or `cuda`.
+        pub purpose: String,
+    }
+}
+
+dto! {
+    /// What Loupe would download to set itself up, shown for approval.
+    pub struct DownloadPlanDto {
+        pub items: Vec<DownloadItemDto>,
+        #[ts(type = "number")]
+        pub total_bytes: u64,
+        /// Downloads plus extracted runtimes and a margin.
+        #[ts(type = "number")]
+        pub required_bytes: u64,
+        #[ts(type = "number | null")]
+        pub free_bytes: Option<u64>,
+        pub enough_space: bool,
+        /// Where downloaded files are kept.
+        pub destination: String,
+        pub note: Option<String>,
+    }
+}
+
+dto! {
+    #[derive(Default)]
+    pub struct AiDownloadStatusDto {
+        pub running: bool,
+        pub artifact_id: Option<String>,
+        pub description: String,
+        /// `downloading`, `verifying`, `installing`, `done`, `failed`, or `cancelled`.
+        pub stage: String,
+        #[ts(type = "number")]
+        pub done: u64,
+        #[ts(type = "number")]
+        pub total: u64,
+        #[ts(type = "number")]
+        pub overall_done: u64,
+        #[ts(type = "number")]
+        pub overall_total: u64,
+        pub message: Option<String>,
+        pub result: Option<AiSetupResultDto>,
+    }
+}
+
+dto! {
     pub struct AiSetupProgressDto {
         pub description: String,
         #[ts(type = "number")]

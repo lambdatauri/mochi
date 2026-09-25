@@ -57,6 +57,9 @@ pub struct PinnedArtifact {
     pub byte_length: u64,
     pub sha256: &'static str,
     pub description: &'static str,
+    /// Where the publisher serves this exact file, pinned by repository
+    /// revision or release tag. Only the SHA-256 authenticates what arrives.
+    pub url: &'static str,
 }
 
 /// Identity of the default model used to key analyses (plan §6.4).
@@ -72,6 +75,7 @@ pub const CATALOG: [PinnedArtifact; 5] = [
         byte_length: 3_803_452_480,
         sha256: "17ef842e47450caeb8eaa3ebfbbab5d2f2278b62b79be107985fb69a2f819aa0",
         description: "Bonsai 27B model (Q1_0)",
+        url: "https://huggingface.co/prism-ml/Bonsai-27B-gguf/resolve/f10afb355f104535e3e3e98cf7ab7795c72bd292/Bonsai-27B-Q1_0.gguf",
     },
     PinnedArtifact {
         id: "bonsai-27b-mmproj-q8_0",
@@ -81,6 +85,7 @@ pub const CATALOG: [PinnedArtifact; 5] = [
         byte_length: 629_246_880,
         sha256: "eb561d41a7bbeb0fcf04883c8af11078ef6cae0a66862a0b68443cfca495269d",
         description: "Bonsai vision projector (Q8_0)",
+        url: "https://huggingface.co/prism-ml/Bonsai-27B-gguf/resolve/f10afb355f104535e3e3e98cf7ab7795c72bd292/Bonsai-27B-mmproj-Q8_0.gguf",
     },
     PinnedArtifact {
         id: "prism-b10735-win-cpu-x64",
@@ -90,6 +95,7 @@ pub const CATALOG: [PinnedArtifact; 5] = [
         byte_length: 19_030_039,
         sha256: "f0b2b80710fc00a38dfd4c9345c97c928ea3e05114e51654b7dad617bc010615",
         description: "llama.cpp runtime for CPU",
+        url: "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10735-842b188/llama-prism-b10735-842b188-bin-win-cpu-x64.zip",
     },
     PinnedArtifact {
         id: "prism-b10735-win-cuda-13.3-x64",
@@ -99,6 +105,7 @@ pub const CATALOG: [PinnedArtifact; 5] = [
         byte_length: 146_021_367,
         sha256: "80e950d34b03a5fc011a5d5aa74a07c7aef58dca0218b6b62ea8fc3177ff1655",
         description: "llama.cpp runtime for NVIDIA CUDA",
+        url: "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10735-842b188/llama-prism-b10735-842b188-bin-win-cuda-13.3-x64.zip",
     },
     PinnedArtifact {
         id: "cudart-win-cuda-13.3-x64",
@@ -108,6 +115,7 @@ pub const CATALOG: [PinnedArtifact; 5] = [
         byte_length: 390_970_417,
         sha256: "1462a050eb4c684921ba51dcc4cc488a036674c3e73e9945ee705b854808d03e",
         description: "NVIDIA CUDA runtime libraries",
+        url: "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10735-842b188/cudart-llama-bin-win-cuda-13.3-x64.zip",
     },
 ];
 

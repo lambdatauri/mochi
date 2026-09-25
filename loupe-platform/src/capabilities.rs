@@ -207,3 +207,24 @@ mod tests {
         assert_eq!(capabilities.nvidia, NvidiaProbe::NotProbed);
     }
 }
+
+/// Free bytes on the volume that holds `path`, the longest matching mount
+/// point. `None` when no mounted volume contains it.
+pub fn available_space(path: &std::path::Path) -> Option<u64> {
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks
+        .list()
+        .iter()
+        .filter(|disk| path.starts_with(disk.mount_point()))
+        .max_by_key(|disk| disk.mount_point().as_os_str().len())
+        .map(sysinfo::Disk::available_space)
+}
+
+#[cfg(test)]
+mod space_tests {
+    #[test]
+    fn the_temporary_directory_reports_free_space() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(super::available_space(directory.path()).is_some_and(|free| free > 0));
+    }
+}

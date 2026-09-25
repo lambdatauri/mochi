@@ -5,6 +5,7 @@
 //! here once the inference feasibility gate passes.
 
 mod ai_commands;
+mod ai_downloads;
 pub mod analysis;
 mod commands;
 mod hashing;

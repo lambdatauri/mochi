@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { AnalysisStatusDto } from "../bindings/AnalysisStatusDto";
@@ -16,7 +16,13 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (command: string, args?: unknown) => invoke(command, args),
   convertFileSrc: (path: string, protocol: string) => `${protocol}://localhost/${path}`,
 }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => undefined) }));
+const listeners = new Map<string, (event: { payload: unknown }) => void>();
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (name: string, callback: (event: { payload: unknown }) => void) => {
+    listeners.set(name, callback);
+    return Promise.resolve(() => undefined);
+  },
+}));
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
     getTotalSize: () => count * 230,
@@ -245,9 +251,63 @@ it("installs a missing CUDA runtime from the hardware card and lists what was no
   await user.click(await screen.findByText(/Files needed/));
   expect(screen.getByText("cudart-llama-bin-win-cuda-13.3-x64.zip")).toBeInTheDocument();
   const cuda = screen.getByRole("radio", { name: /NVIDIA GPU/ });
-  await user.click(screen.getByRole("button", { name: "Install runtime files…" }));
+  await user.click(screen.getByRole("button", { name: "Install from a folder…" }));
   expect(invoke).toHaveBeenCalledWith("locate_ai_files", undefined);
   expect(await screen.findByText(/Not found in that folder: NVIDIA CUDA runtime libraries/)).toBeInTheDocument();
   expect(invoke).not.toHaveBeenCalledWith("update_settings", expect.anything());
   expect(cuda).toBeChecked();
+});
+
+it("downloads the approved AI files, shows progress, and refreshes when done", async () => {
+  const withGpu: SystemCapabilitiesDto = {
+    ...capabilities,
+    gpus: [{ name: "NVIDIA GeForce RTX 5060 Ti", memoryBytes: 16 * 2 ** 30, driverVersion: "617.14" }],
+  };
+  const item = (artifactId: string, purpose: string, sizeBytes: number, source: string) => ({
+    artifactId, fileName: `${artifactId}.bin`, description: `${artifactId} file`, sizeBytes, source, purpose,
+  });
+  respond({
+    get_settings: () => settings,
+    get_system_capabilities: () => withGpu,
+    list_model_profiles: () => [],
+    get_download_status: () => null,
+    get_download_plan: () => ({
+      items: [
+        item("model", "model", 3_803_452_480, "huggingface.co"),
+        item("cpu-runtime", "cpu", 19_030_039, "github.com"),
+        item("cuda-runtime", "cuda", 146_021_367, "github.com"),
+      ],
+      totalBytes: 3_968_503_886, requiredBytes: 4_500_000_000, freeBytes: 200 * 2 ** 30,
+      enoughSpace: true, destination: "C:\\Users\\me\\AppData\\Local\\Loupe\\Data\\models", note: null,
+    }),
+    start_ai_download: () => null,
+    cancel_ai_download: () => null,
+  });
+  render(<ThemeProvider><ToastProvider><SettingsView /></ToastProvider></ThemeProvider>);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Download runtime…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Download and set up AI" });
+  expect(within(dialog).getByRole("checkbox", { name: /model file/ })).not.toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /cuda-runtime file/ })).toBeChecked();
+  expect(within(dialog).getByText("Download").nextElementSibling).toHaveTextContent(/from github\.com$/);
+  await user.click(within(dialog).getByRole("button", { name: /^Download / }));
+  expect(invoke).toHaveBeenCalledWith("start_ai_download", { artifactIds: ["cpu-runtime", "cuda-runtime"] });
+
+  const emit = listeners.get("ai-download-progress");
+  expect(emit).toBeDefined();
+  act(() => emit?.({ payload: {
+    running: true, artifactId: "cuda-runtime", description: "cuda-runtime file", stage: "downloading",
+    done: 50, total: 100, overallDone: 60, overallTotal: 120, message: null, result: null,
+  } }));
+  expect(screen.getAllByText(/Downloading: cuda-runtime file/).length).toBeGreaterThan(0);
+  await user.click(screen.getAllByRole("button", { name: "Cancel" })[0] as HTMLElement);
+  expect(invoke).toHaveBeenCalledWith("cancel_ai_download", undefined);
+
+  act(() => emit?.({ payload: {
+    running: false, artifactId: null, description: "", stage: "done", done: 0, total: 0,
+    overallDone: 120, overallTotal: 120, message: "AI is set up and will run on the NVIDIA GPU.", result: null,
+  } }));
+  expect(await screen.findByText("AI is set up and will run on the NVIDIA GPU.")).toBeInTheDocument();
+  await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === "get_system_capabilities").length)
+    .toBeGreaterThan(1));
 });

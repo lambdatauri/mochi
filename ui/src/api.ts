@@ -4,6 +4,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type { AddedSourceDto } from "./bindings/AddedSourceDto";
+import type { AiDownloadStatusDto } from "./bindings/AiDownloadStatusDto";
 import type { AiSetupProgressDto } from "./bindings/AiSetupProgressDto";
 import type { AiSetupResultDto } from "./bindings/AiSetupResultDto";
 import type { AnalysisRequestDto } from "./bindings/AnalysisRequestDto";
@@ -12,6 +13,7 @@ import type { AssetDetailDto } from "./bindings/AssetDetailDto";
 import type { AssetPageDto } from "./bindings/AssetPageDto";
 import type { CursorDto } from "./bindings/CursorDto";
 import type { DashboardDto } from "./bindings/DashboardDto";
+import type { DownloadPlanDto } from "./bindings/DownloadPlanDto";
 import type { GroupCursorDto } from "./bindings/GroupCursorDto";
 import type { GroupDetailDto } from "./bindings/GroupDetailDto";
 import type { GroupPageDto } from "./bindings/GroupPageDto";
@@ -55,6 +57,10 @@ export const api = {
   modelProfiles: () => invoke<ModelProfileDto[]>("list_model_profiles"),
   activateModel: (id: string) => invoke<null>("activate_model", { id }),
   locateAiFiles: () => invoke<AiSetupResultDto | null>("locate_ai_files"),
+  downloadPlan: () => invoke<DownloadPlanDto>("get_download_plan"),
+  downloadStatus: () => invoke<AiDownloadStatusDto | null>("get_download_status"),
+  startAiDownload: (artifactIds: string[]) => invoke<null>("start_ai_download", { artifactIds }),
+  cancelAiDownload: () => invoke<null>("cancel_ai_download"),
   analyze: (scope: AnalysisScopeDto) => invoke<AnalysisRequestDto>("analyze_assets", { scope }),
   pauseAnalysis: () => invoke<null>("pause_analysis"),
   resumeAnalysis: () => invoke<null>("resume_analysis"),
@@ -79,3 +85,8 @@ export const onLibraryChanged = (
 
 export const errorMessage = (error: unknown): string =>
   typeof error === "string" ? error : "Something went wrong.";
+
+export const onAiDownloadProgress = (
+  callback: (status: AiDownloadStatusDto) => void,
+): Promise<UnlistenFn> =>
+  listen<AiDownloadStatusDto>("ai-download-progress", (event) => callback(event.payload));

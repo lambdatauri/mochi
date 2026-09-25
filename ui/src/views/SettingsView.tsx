@@ -7,6 +7,7 @@ import type { BackendOptionDto } from "../bindings/BackendOptionDto";
 import type { ModelProfileDto } from "../bindings/ModelProfileDto";
 import type { RequiredFileDto } from "../bindings/RequiredFileDto";
 import type { SystemCapabilitiesDto } from "../bindings/SystemCapabilitiesDto";
+import { type AiDownload, DownloadProgress, useAiDownload } from "../components/AiDownload";
 import { useToast } from "../components/Toast";
 import { formatBytes, formatCount, plural } from "../format";
 import type { Theme } from "../types/settings";
@@ -48,6 +49,8 @@ type AiSetup = {
   result: { origin: string; result: AiSetupResultDto } | null;
   error: { origin: string; message: string } | null;
   locate: (origin: string) => Promise<void>;
+  /** Re-read everything after setup changed elsewhere, such as a download. */
+  refresh: () => void;
   version: number;
 };
 
@@ -92,7 +95,12 @@ function useAiSetup(): AiSetup {
     }
   };
 
-  return { busy, progress, result, error, locate, version };
+  const refresh = () => {
+    setVersion((current) => current + 1);
+    void reload().catch(() => undefined);
+  };
+
+  return { busy, progress, result, error, locate, refresh, version };
 }
 
 function RequiredFiles({ files, summary }: { files: RequiredFileDto[]; summary: string }) {
@@ -128,13 +136,14 @@ function SetupFeedback({ setup, origin }: { setup: AiSetup; origin: string }) {
   </>;
 }
 
-function ModelSection({ setup }: { setup: AiSetup }) {
+function ModelSection({ setup, download }: { setup: AiSetup; download: AiDownload }) {
   const { showToast } = useToast();
   const { reload } = useSettings();
   const [profiles, setProfiles] = useState<ModelProfileDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const downloading = download.status?.running === true;
   const load = useCallback(() => {
     api.modelProfiles().then((loaded) => { setProfiles(loaded); setError(null); },
       (reason: unknown) => setError(errorMessage(reason)));
@@ -188,15 +197,18 @@ function ModelSection({ setup }: { setup: AiSetup }) {
         </div>
       )}
       <div className="settings-actions">
-        <button type="button" className="primary" disabled={setup.busy} onClick={() => void setup.locate("model")}>
-          {setup.busy ? "Checking files…" : "Locate AI files…"}
+        <button type="button" className="primary" disabled={setup.busy || downloading}
+          onClick={() => download.review()}>Download and set up…</button>
+        <button type="button" disabled={setup.busy || downloading} onClick={() => void setup.locate("model")}>
+          {setup.busy ? "Checking files…" : "Use files I already have…"}
         </button>
         <span className="muted">
-          Choose the folder with the downloaded files. One folder can hold the model and the
-          runtimes; Loupe sets up everything it finds and checks each file against its expected
-          checksum first.
+          Loupe downloads the pinned model and the runtimes this computer can use, checks each
+          file against its expected checksum, and sets everything up. Already downloaded? Choose
+          the folder that holds the files instead.
         </span>
       </div>
+      <DownloadProgress status={download.status} />
       <SetupFeedback setup={setup} origin="model" />
       <p className="muted small">More models will be available later.</p>
     </section>
@@ -213,7 +225,7 @@ function rateText(option: BackendOptionDto): string {
   return option.rateSource === "measured" ? `${rate} on this computer` : `${rate} on the test computer`;
 }
 
-function HardwareSection({ setup }: { setup: AiSetup }) {
+function HardwareSection({ setup, download }: { setup: AiSetup; download: AiDownload }) {
   const { settings, setBackend } = useSettings();
   const { showToast } = useToast();
   const [capabilities, setCapabilities] = useState<SystemCapabilitiesDto | null>(null);
@@ -284,8 +296,14 @@ function HardwareSection({ setup }: { setup: AiSetup }) {
                 {option.qualityNote !== null && <p className="muted small">{option.qualityNote}</p>}
                 {!option.runtimeInstalled && canInstall(capabilities, option) && <div className="runtime-install">
                   <RequiredFiles files={option.requiredFiles} summary="Files needed" />
-                  <button type="button" disabled={setup.busy}
-                    onClick={() => void setup.locate(option.backend)}>{setup.busy ? "Checking files…" : "Install runtime files…"}</button>
+                  <div className="card-actions">
+                    <button type="button" className="primary" disabled={setup.busy || download.status?.running === true}
+                      onClick={() => download.review(option.backend === "cuda" ? ["cuda", "cpu"] : ["cpu"])}>
+                      Download runtime…</button>
+                    <button type="button" disabled={setup.busy || download.status?.running === true}
+                      onClick={() => void setup.locate(option.backend)}>
+                      {setup.busy ? "Checking files…" : "Install from a folder…"}</button>
+                  </div>
                   <SetupFeedback setup={setup} origin={option.backend} />
                 </div>}
               </div>
@@ -300,10 +318,12 @@ function HardwareSection({ setup }: { setup: AiSetup }) {
 
 export function SettingsView() {
   const setup = useAiSetup();
+  const download = useAiDownload(setup.refresh);
   return <section className="page settings-page">
     <h1>Settings</h1>
     <Appearance />
-    <ModelSection setup={setup} />
-    <HardwareSection setup={setup} />
+    <ModelSection setup={setup} download={download} />
+    <HardwareSection setup={setup} download={download} />
+    {download.dialog}
   </section>;
 }
