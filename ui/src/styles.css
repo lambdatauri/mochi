@@ -110,8 +110,8 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .source-path { font-weight: 500; word-break: break-all; }
 .library { display: flex; height: 100%; }
 .library-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 24px 0 0 28px; }
-.search-bar { padding: 0 20px 16px 0; }
-.search-bar input { width: 100%; max-width: 520px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
+.search-bar { display: flex; align-items: center; gap: 12px; padding: 0 20px 16px 0; }
+.search-bar input { flex: 1; width: 100%; max-width: 520px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
 .grid-scroller { flex: 1; overflow: auto; padding-right: 20px; }
 .grid-row { position: absolute; top: 0; left: 0; display: flex; }
 .tile { width: 188px; position: relative; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; text-align: left; }
@@ -172,6 +172,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .facet-value.zero { opacity: 0.65; }
 .facet-year { display: flex; align-items: center; }
 .facet-year label { flex: 1; min-width: 0; }
+.facet-year { gap: 8px; }
 .facet-year button { padding: 1px 7px; }
 .facet-months { padding-left: 16px; }
 .facet-months h3 { display: none; }
@@ -179,7 +180,9 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .filter-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 20px 12px 0; }
 .filter-chips button { padding: 3px 8px; }
 .selection-bar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; margin: 0 20px 10px 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
-.select-loaded { align-self: flex-start; margin-bottom: 10px; }
+.select-loaded { margin-left: auto; flex: none; }
+.chip-action { margin-left: auto; }
+.library-main .page-header { padding-right: 20px; }
 .form-field { display: grid; gap: 5px; margin-top: 16px; }
 .form-field > input, .form-field > select, .rename-field input { min-width: 0; padding: 8px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 .form-error { color: var(--danger); }

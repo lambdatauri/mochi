@@ -191,7 +191,9 @@ export function LibraryView({ dashboard, initialFilter, groupName, onOpenGroup, 
         {plural(dashboard.uniqueImages, "image")} · {plural(dashboard.duplicateCopies, "duplicate")}</span>}</header>
       <div className="search-bar"><input type="search" aria-label="Search library"
         placeholder="Search descriptions, tags, categories, names, folders" value={searchText}
-        onChange={(event) => setSearchText(event.target.value)} /></div>
+        onChange={(event) => setSearchText(event.target.value)} />
+        {assets.length > 0 && <button className="select-loaded" type="button" onClick={() =>
+          setSelectedIds(new Set(assets.map((asset) => asset.id)))}>Select all loaded</button>}</div>
       {chips.length > 0 && <div className="filter-chips" aria-label="Active filters">{chips.map((chip) =>
         <button key={chip.key} type="button" aria-label={`Remove ${chip.label}`} onClick={() => {
           if (chip.field === "query") { setSearchText(""); setFilter((current) => ({ ...current, query: null })); }
@@ -200,8 +202,8 @@ export function LibraryView({ dashboard, initialFilter, groupName, onOpenGroup, 
         }}>{chip.label} ×</button>)}<button type="button" onClick={() => {
           setFilter(emptyFilter()); setSearchText("");
         }}>Clear all</button>
-        <button type="button" disabled={analyzing} onClick={() => void analyze({ kind: "filter", filter })}>
-          Analyze matching</button></div>}
+        <button type="button" className="chip-action" disabled={analyzing}
+          onClick={() => void analyze({ kind: "filter", filter })}>Analyze matching images</button></div>}
       {selectedIds.size > 0 && <div className="selection-bar" aria-label="Selection actions">
         <strong>{selectedIds.size} selected</strong>
         <button type="button" onClick={() => { setDialog("create"); setFormError(null); }}>Create group</button>
@@ -211,8 +213,6 @@ export function LibraryView({ dashboard, initialFilter, groupName, onOpenGroup, 
         }).then((queued) => { if (queued) clearSelection(); })}>Analyze</button>
         <button type="button" onClick={clearSelection}>Clear</button>
       </div>}
-      {assets.length > 0 && <button className="select-loaded" type="button" onClick={() =>
-        setSelectedIds(new Set(assets.map((asset) => asset.id)))}>Select all loaded</button>}
       {error && <p className="notice" role="alert">{error}</p>}
       <AssetGrid assets={assets} hasMore={hasMore} loadMore={loadMore} activeId={activeId}
         onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle} resetKey={filter}
