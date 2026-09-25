@@ -1,5 +1,7 @@
 use loupe_core::{JobClaim, JobKind, JobState};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, TransactionBehavior, params, params_from_iter, types::Value,
+};
 use uuid::Uuid;
 
 use crate::{Database, DbError};
@@ -11,6 +13,191 @@ const MAX_ATTEMPTS: i64 = MAX_JOB_ATTEMPTS as i64;
 /// Stored failure reasons are truncated to this many characters.
 const MAX_ERROR_CHARS: usize = 1000;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum JobOrigin {
+    User,
+    Automatic,
+}
+impl JobOrigin {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Automatic => "automatic",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct JobTarget {
+    pub asset_id: Option<Uuid>,
+    pub source_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct JobCursor {
+    pub updated_at: String,
+    pub id: Uuid,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct JobRow {
+    pub id: Uuid,
+    pub kind: JobKind,
+    pub state: JobState,
+    pub attempts: u32,
+    pub max_attempts: u32,
+    pub created_at: String,
+    pub updated_at: String,
+    pub lease_expires_at: Option<i64>,
+    pub last_error: Option<String>,
+    pub origin: JobOrigin,
+    pub target: JobTarget,
+}
+impl JobRow {
+    pub fn cursor(&self) -> JobCursor {
+        JobCursor {
+            updated_at: self.updated_at.clone(),
+            id: self.id,
+        }
+    }
+}
+
+fn parse_target(payload: &str) -> JobTarget {
+    let parsed: Option<serde_json::Value> = serde_json::from_str(payload).ok();
+    let id = |key| {
+        parsed
+            .as_ref()
+            .and_then(|value| value.get(key))
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| Uuid::parse_str(value).ok())
+    };
+    JobTarget {
+        asset_id: id("asset_id"),
+        source_id: id("source_id"),
+    }
+}
+
+type StoredJobRow = (
+    String,
+    String,
+    String,
+    i64,
+    String,
+    String,
+    Option<i64>,
+    Option<String>,
+    String,
+    String,
+);
+
+pub(crate) fn list_jobs(
+    connection: &Connection,
+    states: &[JobState],
+    after: Option<&JobCursor>,
+    limit: u32,
+) -> Result<Vec<JobRow>, DbError> {
+    let mut values: Vec<Value> = Vec::new();
+    let mut slots = Vec::new();
+    for state in states {
+        let value = match state {
+            JobState::Queued => "queued",
+            JobState::Running => "running",
+            JobState::Completed => "completed",
+            JobState::Failed => "failed",
+            JobState::Cancelled => "cancelled",
+        };
+        values.push(value.to_owned().into());
+        slots.push(format!("?{}", values.len()));
+    }
+    let mut sql = "SELECT id, kind, state, attempts, created_at, updated_at, lease_expires_at, last_error, origin, payload_json FROM jobs WHERE 1 = 1".to_owned();
+    if !slots.is_empty() {
+        sql.push_str(&format!(" AND state IN ({})", slots.join(",")));
+    }
+    if let Some(cursor) = after {
+        values.push(cursor.updated_at.clone().into());
+        let timestamp = values.len();
+        values.push(cursor.id.to_string().into());
+        let id = values.len();
+        sql.push_str(&format!(" AND (updated_at, id) < (?{timestamp}, ?{id})"));
+    }
+    values.push(i64::from(limit.clamp(1, 200)).into());
+    sql.push_str(&format!(
+        " ORDER BY updated_at DESC, id DESC LIMIT ?{}",
+        values.len()
+    ));
+    let raw: Vec<StoredJobRow> = connection
+        .prepare(&sql)?
+        .query_map(params_from_iter(values.iter()), |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+                r.get(9)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    raw.into_iter()
+        .map(
+            |(
+                id,
+                kind,
+                state,
+                attempts,
+                created_at,
+                updated_at,
+                lease_expires_at,
+                last_error,
+                origin,
+                payload,
+            )| {
+                Ok(JobRow {
+                    id: Uuid::parse_str(&id)?,
+                    kind: JobKind::from_stored(&kind)
+                        .ok_or(DbError::InvalidStoredValue("jobs.kind"))?,
+                    state: match state.as_str() {
+                        "queued" => JobState::Queued,
+                        "running" => JobState::Running,
+                        "completed" => JobState::Completed,
+                        "failed" => JobState::Failed,
+                        "cancelled" => JobState::Cancelled,
+                        _ => return Err(DbError::InvalidStoredValue("jobs.state")),
+                    },
+                    attempts: u32::try_from(attempts)
+                        .map_err(|_| DbError::InvalidStoredValue("jobs.attempts"))?,
+                    max_attempts: MAX_JOB_ATTEMPTS,
+                    created_at,
+                    updated_at,
+                    lease_expires_at,
+                    last_error,
+                    origin: match origin.as_str() {
+                        "user" => JobOrigin::User,
+                        "automatic" => JobOrigin::Automatic,
+                        _ => return Err(DbError::InvalidStoredValue("jobs.origin")),
+                    },
+                    target: parse_target(&payload),
+                })
+            },
+        )
+        .collect()
+}
+
+impl crate::PooledReader {
+    pub fn list_jobs(
+        &self,
+        states: &[JobState],
+        after: Option<&JobCursor>,
+        limit: u32,
+    ) -> Result<Vec<JobRow>, DbError> {
+        list_jobs(self, states, after, limit)
+    }
+}
+
 impl Database {
     /// Persist a job once; repeated scheduling with the same key returns the same ID.
     pub fn enqueue_job(
@@ -20,18 +207,36 @@ impl Database {
         payload_json: &str,
         available_at: i64,
     ) -> Result<Uuid, DbError> {
+        self.enqueue_job_with_origin(
+            kind,
+            idempotency_key,
+            payload_json,
+            available_at,
+            JobOrigin::Automatic,
+        )
+    }
+
+    pub fn enqueue_job_with_origin(
+        &mut self,
+        kind: JobKind,
+        idempotency_key: &str,
+        payload_json: &str,
+        available_at: i64,
+        origin: JobOrigin,
+    ) -> Result<Uuid, DbError> {
         let _: serde_json::Value = serde_json::from_str(payload_json)?;
         let proposed = Uuid::new_v4();
         self.connection.execute(
-            "INSERT INTO jobs(id, kind, idempotency_key, payload_json, available_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5) \
+            "INSERT INTO jobs(id, kind, idempotency_key, payload_json, available_at, origin) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
              ON CONFLICT(idempotency_key) DO NOTHING",
             params![
                 proposed.to_string(),
                 kind.as_str(),
                 idempotency_key,
                 payload_json,
-                available_at
+                available_at,
+                origin.as_str()
             ],
         )?;
         let (id, stored_kind, stored_payload): (String, String, String) =
@@ -238,6 +443,31 @@ impl Database {
              AND lease_expires_at > ?3",
             params![claim.id.to_string(), claim.lease_token.to_string(), now],
         )? == 1)
+    }
+
+    /// Cancel queued jobs of a kind, optionally only those targeting the given
+    /// assets. Running jobs are left to the runner's cooperative cancellation.
+    pub fn cancel_jobs_of_kind(
+        &mut self,
+        kind: JobKind,
+        asset_ids: Option<&[Uuid]>,
+    ) -> Result<usize, DbError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut count = 0;
+        match asset_ids {
+            None => {
+                count = transaction.execute("UPDATE jobs SET state = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE state = 'queued' AND kind = ?1", [kind.as_str()])?;
+            }
+            Some(ids) => {
+                for id in ids {
+                    count += transaction.execute("UPDATE jobs SET state = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE state = 'queued' AND kind = ?1 AND json_extract(payload_json, '$.asset_id') = ?2", params![kind.as_str(),id.to_string()])?;
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(count)
     }
 
     /// Requeue expired work after a crash. A claim consumes one attempt.
@@ -479,5 +709,63 @@ mod tests {
             })
             .collect();
         assert_eq!(claimed, ids);
+    }
+    #[test]
+    fn listing_pages_and_cancellation_preserve_running_jobs() {
+        use super::{JobOrigin, list_jobs};
+        let mut db = memory_db();
+        let asset = uuid::Uuid::new_v4();
+        let a = db
+            .enqueue_job_with_origin(
+                JobKind::AiAnalysis,
+                "analysis:a",
+                &format!(r#"{{"asset_id":"{asset}"}}"#),
+                0,
+                JobOrigin::User,
+            )
+            .unwrap();
+        let b = db
+            .enqueue_job(JobKind::AiAnalysis, "analysis:b", "{}", 0)
+            .unwrap();
+        let c = db
+            .enqueue_job(JobKind::AiAnalysis, "analysis:c", "{}", 0)
+            .unwrap();
+        assert_eq!(list_jobs(&db.connection, &[], None, 10).unwrap().len(), 3);
+        let first = list_jobs(&db.connection, &[JobState::Queued], None, 2).unwrap();
+        assert_eq!(first.len(), 2);
+        let second = list_jobs(
+            &db.connection,
+            &[JobState::Queued],
+            Some(&first[1].cursor()),
+            2,
+        )
+        .unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(
+            first
+                .iter()
+                .chain(&second)
+                .map(|v| v.id)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            3
+        );
+        let user = first.iter().chain(&second).find(|v| v.id == a).unwrap();
+        assert_eq!(user.origin, JobOrigin::User);
+        assert_eq!(user.target.asset_id, Some(asset));
+        let claim = db.claim_job(0, 10).unwrap().unwrap();
+        assert_eq!(claim.id, a);
+        assert_eq!(
+            db.cancel_jobs_of_kind(JobKind::AiAnalysis, Some(&[asset]))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.cancel_jobs_of_kind(JobKind::AiAnalysis, None).unwrap(),
+            2
+        );
+        assert_eq!(db.job_state(a).unwrap(), Some(JobState::Running));
+        assert_eq!(db.job_state(b).unwrap(), Some(JobState::Cancelled));
+        assert_eq!(db.job_state(c).unwrap(), Some(JobState::Cancelled));
     }
 }

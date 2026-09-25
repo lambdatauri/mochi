@@ -11,7 +11,7 @@ pub struct SearchAssetPage {
     pub next: Option<i64>,
 }
 
-fn literal_query(query: &str) -> String {
+pub(crate) fn literal_query(query: &str) -> String {
     query
         .split_whitespace()
         .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))

@@ -15,12 +15,21 @@ const JOB_ERRORS_MIGRATION: &str = include_str!("../migrations/0005_job_errors.s
 const BROWSE_INDEX_MIGRATION: &str = include_str!("../migrations/0006_browse_index.sql");
 const PREVIEWS_MIGRATION: &str = include_str!("../migrations/0007_previews.sql");
 const ANNOTATIONS_MIGRATION: &str = include_str!("../migrations/0008_annotations.sql");
-const SCHEMA_VERSION: i64 = 8;
+const GROUPS_SETTINGS_MIGRATION: &str = include_str!("../migrations/0009_groups_settings.sql");
+const SCHEMA_VERSION: i64 = 9;
 
 mod annotations;
+mod settings;
+pub use settings::{BackendPreference, Settings, SettingsPatch, Theme};
+mod groups;
+pub use groups::{GroupDetail, GroupSummary, InheritedTag};
+mod filter;
+pub use filter::{ApertureBucket, FocalBucket, IsoBucket, LibraryFilter};
+mod facets;
 pub use annotations::{NewAnalysis, TagEdits};
+pub use facets::{FacetValue, LibraryFacets};
 mod jobs;
-pub use jobs::MAX_JOB_ATTEMPTS;
+pub use jobs::{JobCursor, JobOrigin, JobRow, JobTarget, MAX_JOB_ATTEMPTS};
 mod projection_queue;
 pub use projection_queue::{ProjectionJob, projection_job_from_payload};
 mod probes;
@@ -94,6 +103,12 @@ pub enum DbError {
     BulkEditPending,
     #[error("there is no bulk edit to undo")]
     NothingToUndo,
+    #[error("group name is already used")]
+    GroupNameTaken,
+    #[error("group does not exist")]
+    UnknownGroup,
+    #[error("group name must have 1 to 120 characters")]
+    InvalidGroupName,
 }
 
 /// A single owner serializes writes through one connection.
@@ -148,6 +163,7 @@ impl Database {
             (6, BROWSE_INDEX_MIGRATION),
             (7, PREVIEWS_MIGRATION),
             (8, ANNOTATIONS_MIGRATION),
+            (9, GROUPS_SETTINGS_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -481,7 +497,12 @@ mod tests {
             .connection
             .execute_batch(
                 // Recreate a version-5 database: undo every later migration.
-                "DROP TABLE bulk_edit_prior_rows; DROP TABLE bulk_edit_assets; \
+                "DROP INDEX jobs_updated_id; DROP TABLE asset_group_tags; DROP TABLE asset_group_members; \
+                 DROP TABLE asset_groups; DROP TABLE installed_runtimes; \
+                 DROP TABLE model_profiles; DROP TABLE settings; \
+                 ALTER TABLE jobs DROP COLUMN origin; \
+                 ALTER TABLE library_sources DROP COLUMN analysis_mode; \
+                 DROP TABLE bulk_edit_prior_rows; DROP TABLE bulk_edit_assets; \
                  DROP TABLE bulk_edit_batches; DROP TABLE projection_dirty; \
                  DROP TABLE asset_categories; DROP TABLE asset_keywords; \
                  DROP TABLE vocabulary_rules; DROP TABLE asset_category_edits; \
@@ -513,6 +534,54 @@ mod tests {
             })
             .unwrap();
         assert_eq!(version, super::SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn migration_nine_upgrades_version_eight() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY)")
+            .unwrap();
+        for (version, sql) in [
+            (1, super::INITIAL_MIGRATION),
+            (2, super::JOBS_MIGRATION),
+            (3, super::SEARCH_MIGRATION),
+            (4, super::RECONCILIATION_MIGRATION),
+            (5, super::JOB_ERRORS_MIGRATION),
+            (6, super::BROWSE_INDEX_MIGRATION),
+            (7, super::PREVIEWS_MIGRATION),
+            (8, super::ANNOTATIONS_MIGRATION),
+        ] {
+            connection.execute_batch(sql).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO schema_migrations(version) VALUES (?1)",
+                    [version],
+                )
+                .unwrap();
+        }
+        let upgraded = Database::from_connection(connection).unwrap();
+        let version: i64 = upgraded
+            .connection
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(version, 9);
+        let source = upgraded.connection.execute(
+            "INSERT INTO library_sources(id,path_key,display_path) VALUES ('s',x'01','s')",
+            [],
+        );
+        assert!(source.is_ok());
+        let mode: String = upgraded
+            .connection
+            .query_row(
+                "SELECT analysis_mode FROM library_sources WHERE id='s'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(mode, "manual");
     }
 
     #[test]
