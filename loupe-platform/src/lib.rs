@@ -10,6 +10,7 @@
 
 mod capabilities;
 mod classify;
+mod containment;
 mod cpu;
 mod file_identity;
 mod manifest;
@@ -23,6 +24,7 @@ pub use capabilities::{
     detect,
 };
 pub use classify::NativeEntryClassifier;
+pub use containment::ChildContainment;
 pub use cpu::{CpuFeature, CpuFeatures, FeatureState};
 pub use file_identity::{NativeFileIdentityProvider, filesystem_is_trusted, volume_key};
 pub use manifest::{

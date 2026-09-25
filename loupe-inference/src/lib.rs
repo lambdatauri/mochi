@@ -8,7 +8,10 @@
 pub mod analysis;
 pub mod artifacts;
 pub mod server;
+pub mod service;
+pub mod setup;
 
 pub use analysis::{Analysis, PROMPT_VERSION};
 pub use artifacts::{ArtifactError, ArtifactKind, Backend, CATALOG, InstalledFile, PinnedArtifact};
 pub use server::{InferenceError, LaunchConfig, LlamaServer};
+pub use service::{InferenceService, InferenceSetup, InstalledRuntime, RuntimeStatus};

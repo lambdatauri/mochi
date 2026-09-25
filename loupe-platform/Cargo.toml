@@ -14,6 +14,7 @@ thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = "0.1.11"
+win32job = "2.0.3"
 
 [dev-dependencies]
 minisign = "0.7"
