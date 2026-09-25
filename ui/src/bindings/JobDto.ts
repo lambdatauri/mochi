@@ -17,4 +17,8 @@ origin: string, assetId: string | null,
 /**
  * A file name or folder shown for the job's target.
  */
-target: string | null, };
+target: string | null, 
+/**
+ * The library folder the target belongs to.
+ */
+folder: string | null, };

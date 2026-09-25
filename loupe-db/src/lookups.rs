@@ -53,6 +53,23 @@ fn asset_label(connection: &Connection, asset_id: Uuid) -> Result<Option<String>
         .optional()?)
 }
 
+/// The folder and relative path of one copy of an asset, preferring one that
+/// is not missing: `(source folder, relative path)`.
+fn asset_location(
+    connection: &Connection,
+    asset_id: Uuid,
+) -> Result<Option<(String, String)>, DbError> {
+    Ok(connection
+        .query_row(
+            "SELECT s.display_path, l.relative_display_path FROM file_locations l \
+             JOIN library_sources s ON s.id = l.source_id WHERE l.asset_id = ?1 \
+             ORDER BY l.availability = 'missing', l.relative_display_path LIMIT 1",
+            [asset_id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
 fn source_label(connection: &Connection, source_id: Uuid) -> Result<Option<String>, DbError> {
     Ok(connection
         .query_row(
@@ -74,6 +91,10 @@ impl PooledReader {
 
     pub fn source_label(&self, source_id: Uuid) -> Result<Option<String>, DbError> {
         source_label(self, source_id)
+    }
+
+    pub fn asset_location(&self, asset_id: Uuid) -> Result<Option<(String, String)>, DbError> {
+        asset_location(self, asset_id)
     }
 }
 
@@ -111,6 +132,22 @@ mod tests {
             keywords_with_prefix(&db.connection, "%", 10)
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn asset_location_names_the_folder_and_file() {
+        use crate::test_support::{key, register};
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let asset = register(&mut db, source, "2026/a.cr3", 1, 0);
+        assert_eq!(
+            asset_location(&db.connection, asset).unwrap(),
+            Some(("/photos".to_owned(), "2026/a.cr3".to_owned()))
+        );
+        assert_eq!(
+            asset_location(&db.connection, Uuid::new_v4()).unwrap(),
+            None
         );
     }
 }

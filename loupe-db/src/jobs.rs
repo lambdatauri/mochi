@@ -31,6 +31,8 @@ impl JobOrigin {
 pub struct JobTarget {
     pub asset_id: Option<Uuid>,
     pub source_id: Option<Uuid>,
+    /// The file a hashing job reads, relative to its source.
+    pub display_path: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -74,6 +76,11 @@ fn parse_target(payload: &str) -> JobTarget {
     JobTarget {
         asset_id: id("asset_id"),
         source_id: id("source_id"),
+        display_path: parsed
+            .as_ref()
+            .and_then(|value| value.get("display_path"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
     }
 }
 
@@ -767,5 +774,15 @@ mod tests {
         assert_eq!(db.job_state(a).unwrap(), Some(JobState::Running));
         assert_eq!(db.job_state(b).unwrap(), Some(JobState::Cancelled));
         assert_eq!(db.job_state(c).unwrap(), Some(JobState::Cancelled));
+    }
+
+    #[test]
+    fn job_targets_carry_the_hashed_file() {
+        let target = super::parse_target(
+            r#"{"source_id":"6f1c2c2e-4c1f-4a8e-9e0b-7f9d1d1b1a11","display_path":"2026/a.cr3"}"#,
+        );
+        assert!(target.source_id.is_some());
+        assert_eq!(target.display_path.as_deref(), Some("2026/a.cr3"));
+        assert_eq!(super::parse_target("not json").display_path, None);
     }
 }

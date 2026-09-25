@@ -347,10 +347,19 @@ pub async fn list_jobs(
             });
         let mut jobs = Vec::with_capacity(rows.len());
         for row in rows {
-            let target = match (row.target.asset_id, row.target.source_id) {
-                (Some(asset), _) => reader.asset_label(asset)?,
-                (None, Some(source)) => reader.source_label(source)?,
-                (None, None) => None,
+            let source = row
+                .target
+                .source_id
+                .map(|source| reader.source_label(source))
+                .transpose()?
+                .flatten();
+            let (folder, target) = match (row.target.asset_id, &row.target.display_path) {
+                (Some(asset), _) => match reader.asset_location(asset)? {
+                    Some((folder, path)) => (Some(folder), Some(path)),
+                    None => (source, None),
+                },
+                (None, Some(path)) => (source, Some(path.clone())),
+                (None, None) => (source.clone(), source),
             };
             jobs.push(JobDto {
                 id: row.id.to_string(),
@@ -369,6 +378,7 @@ pub async fn list_jobs(
                 .to_owned(),
                 asset_id: row.target.asset_id.map(|id| id.to_string()),
                 target,
+                folder,
             });
         }
         Ok(JobPageDto { jobs, next })

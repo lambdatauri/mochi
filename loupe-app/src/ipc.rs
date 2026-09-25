@@ -515,6 +515,8 @@ dto! {
         pub asset_id: Option<String>,
         /// A file name or folder shown for the job's target.
         pub target: Option<String>,
+        /// The library folder the target belongs to.
+        pub folder: Option<String>,
     }
 }
 
