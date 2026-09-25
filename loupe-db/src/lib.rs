@@ -21,6 +21,8 @@ mod annotations;
 pub use annotations::{NewAnalysis, TagEdits};
 mod jobs;
 pub use jobs::MAX_JOB_ATTEMPTS;
+mod projection_queue;
+pub use projection_queue::{ProjectionJob, projection_job_from_payload};
 mod probes;
 pub use probes::{CapabilityProbe, ProbeKey, ProbeOutcome};
 mod reconcile;
