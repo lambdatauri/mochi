@@ -1,26 +1,45 @@
 import { useState } from "react";
 
 import { formatCount } from "./format";
+import { ToastProvider } from "./components/Toast";
 import { isBusy, useDashboard } from "./useDashboard";
 import { ActivityView } from "./views/ActivityView";
+import { GroupsView } from "./views/GroupsView";
 import { LibraryView } from "./views/LibraryView";
+import { SettingsView } from "./views/SettingsView";
 import { SourcesView } from "./views/SourcesView";
 
-type Section = "library" | "sources" | "activity";
+type Section = "library" | "groups" | "sources" | "activity" | "settings";
 
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "library", label: "Library" },
+  { id: "groups", label: "Groups" },
   { id: "sources", label: "Folders" },
   { id: "activity", label: "Activity" },
 ];
+
+function NavIcon({ section }: { section: Section }) {
+  const paths: Record<Section, React.ReactNode> = {
+    library: <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8" cy="8" r="1" /><path d="m3 17 5-5 4 4 3-3 6 6" /></>,
+    groups: <><rect x="3" y="4" width="8" height="7" rx="1" /><rect x="13" y="4" width="8" height="7" rx="1" /><rect x="3" y="13" width="8" height="7" rx="1" /><rect x="13" y="13" width="8" height="7" rx="1" /></>,
+    sources: <path d="M3 7h7l2 2h9v10H3z M3 7V5h8l2 2" />,
+    activity: <><path d="M3 12h4l2-5 4 10 2-5h6" /></>,
+    settings: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9 7 7 M17 17l2.1 2.1 M19.1 4.9 17 7 M7 17l-2.1 2.1" /></>,
+  };
+  return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {paths[section]}
+  </svg>;
+}
 
 export function App() {
   const dashboard = useDashboard();
   const [section, setSection] = useState<Section>("library");
   const empty = dashboard !== null && dashboard.sources === 0;
-  const active = empty ? "sources" : section;
+  const active = empty && section === "library" ? "sources" : section;
 
   return (
+    <ToastProvider>
     <div className="shell">
       <nav className="sidebar" aria-label="Sections">
         <div className="brand">Loupe</div>
@@ -32,7 +51,7 @@ export function App() {
             aria-current={id === active ? "page" : undefined}
             onClick={() => setSection(id)}
           >
-            {label}
+            <NavIcon section={id} />{label}
           </button>
         ))}
         <div className="sidebar-footer">
@@ -43,12 +62,20 @@ export function App() {
             </>
           )}
         </div>
+        <button type="button" className={active === "settings" ? "nav-item active" : "nav-item"}
+          aria-current={active === "settings" ? "page" : undefined}
+          onClick={() => setSection("settings")}>
+          <NavIcon section="settings" />Settings
+        </button>
       </nav>
       <main className="content">
         {active === "library" && <LibraryView dashboard={dashboard} />}
+        {active === "groups" && <GroupsView />}
         {active === "sources" && <SourcesView dashboard={dashboard} />}
         {active === "activity" && <ActivityView dashboard={dashboard} />}
+        {active === "settings" && <SettingsView />}
       </main>
     </div>
+    </ToastProvider>
   );
 }

@@ -10,6 +10,7 @@ import type { CursorDto } from "./bindings/CursorDto";
 import type { DashboardDto } from "./bindings/DashboardDto";
 import type { SearchAssetPageDto } from "./bindings/SearchAssetPageDto";
 import type { SourceDto } from "./bindings/SourceDto";
+import type { SettingsDto } from "./types/settings";
 
 export const PAGE_SIZE = 200;
 
@@ -23,6 +24,8 @@ export const api = {
   search: (query: string, after: number | null) =>
     invoke<SearchAssetPageDto>("search_assets", { query, after, limit: PAGE_SIZE }),
   asset: (id: string) => invoke<AssetDetailDto | null>("get_asset", { id }),
+  getSettings: () => invoke<SettingsDto>("get_settings"),
+  updateSettings: (settings: SettingsDto) => invoke<SettingsDto>("update_settings", { settings }),
 };
 
 /** Cached images are served by the `loupe-preview` protocol, never by path. */
