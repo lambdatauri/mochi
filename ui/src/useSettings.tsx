@@ -38,7 +38,13 @@ type SettingsContextValue = {
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettings] = useState<SettingsDto>(() => ({ ...defaults, theme: cachedTheme() }));
+  const [settings, setSettingsState] = useState<SettingsDto>(() => ({ ...defaults, theme: cachedTheme() }));
+  // The newest settings, so a save never sends values from an older render.
+  const latest = useRef(settings);
+  const setSettings = (next: SettingsDto) => {
+    latest.current = next;
+    setSettingsState(next);
+  };
   const load = useRef<Promise<SettingsDto> | null>(null);
   const revision = useRef(0);
 
@@ -47,7 +53,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const startedAt = revision.current;
     load.current = api.getSettings();
     void load.current.then((remote) => {
-      if (!active || revision.current !== startedAt) return;
+      if (!active) return;
+      if (revision.current !== startedAt) {
+        // A change made while loading wins over the stored value it replaces.
+        setSettings({ ...remote, theme: latest.current.theme, backend: latest.current.backend });
+        return;
+      }
       setSettings(remote);
       applyTheme(remote.theme);
     }, () => { /* Older backends do not expose settings yet. */ });
@@ -56,15 +67,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setTheme = (theme: Theme) => {
     const changedAt = ++revision.current;
-    const next = { ...settings, theme };
-    setSettings(next);
+    setSettings({ ...latest.current, theme });
     applyTheme(theme);
     void (async () => {
-      let current = next;
+      // Let the initial load land first so its values are not overwritten.
       try {
-        if (load.current !== null) current = { ...await load.current, theme };
+        if (load.current !== null) await load.current;
       } catch { /* Older backends do not expose settings yet. */ }
       if (revision.current !== changedAt) return;
+      const current = { ...latest.current, theme };
       try {
         const saved = await api.updateSettings(current);
         if (revision.current === changedAt) {
@@ -77,7 +88,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setBackend = async (backend: SettingsDto["backend"]) => {
     const changedAt = ++revision.current;
-    const saved = await api.updateSettings({ ...settings, backend });
+    const saved = await api.updateSettings({ ...latest.current, backend });
     if (revision.current === changedAt) setSettings(saved);
     return saved;
   };

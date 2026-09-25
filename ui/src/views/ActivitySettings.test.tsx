@@ -198,3 +198,22 @@ it("analyzes selected images from the Library selection bar", async () => {
   await user.click(screen.getByRole("button", { name: "View activity" }));
   expect(onOpenActivity).toHaveBeenCalled();
 });
+
+it("keeps a saved backend when the theme changes afterwards", async () => {
+  respond({
+    get_settings: () => settings,
+    update_settings: (args) => (args as { settings: unknown }).settings,
+    get_system_capabilities: () => capabilities,
+    list_model_profiles: () => [],
+  });
+  render(<ThemeProvider><ToastProvider><SettingsView /></ToastProvider></ThemeProvider>);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("radio", { name: /Processor/ }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_settings", {
+    settings: { ...settings, backend: "cpu" },
+  }));
+  await user.click(screen.getByRole("radio", { name: "Light" }));
+  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("update_settings", {
+    settings: { ...settings, backend: "cpu", theme: "light" },
+  }));
+});
