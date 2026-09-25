@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The library window: read and filter the library, manage groups, list jobs, add and rescan sources, and receive refresh events. No filesystem, shell, or network access.",
+  "description": "The library window: read and filter the library, manage groups, list jobs, change settings, set up and control local AI analysis, add and rescan sources, and receive refresh events. No filesystem, shell, or network access.",
   "windows": [
     "main"
   ],
@@ -26,6 +26,16 @@
     "allow-add-to-group",
     "allow-remove-from-group",
     "allow-set-group-tags",
-    "allow-list-jobs"
+    "allow-list-jobs",
+    "allow-get-settings",
+    "allow-update-settings",
+    "allow-get-system-capabilities",
+    "allow-list-model-profiles",
+    "allow-activate-model",
+    "allow-locate-ai-files",
+    "allow-analyze-assets",
+    "allow-pause-analysis",
+    "allow-resume-analysis",
+    "allow-cancel-analysis"
   ]
 }

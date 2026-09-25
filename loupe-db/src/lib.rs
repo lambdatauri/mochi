@@ -18,6 +18,11 @@ const ANNOTATIONS_MIGRATION: &str = include_str!("../migrations/0008_annotations
 const GROUPS_SETTINGS_MIGRATION: &str = include_str!("../migrations/0009_groups_settings.sql");
 const SCHEMA_VERSION: i64 = 9;
 
+mod ai;
+pub use ai::{
+    AnalysisProgress, AnalysisRequest, ModelProfileRecord, RunningAnalysis, RuntimeRecord,
+    analysis_asset_from_payload,
+};
 mod annotations;
 mod settings;
 pub use settings::{BackendPreference, Settings, SettingsPatch, Theme};

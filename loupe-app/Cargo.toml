@@ -13,6 +13,7 @@ loupe-cache = { path = "../loupe-cache" }
 loupe-core = { path = "../loupe-core" }
 loupe-db = { path = "../loupe-db" }
 loupe-indexer = { path = "../loupe-indexer" }
+loupe-inference = { path = "../loupe-inference" }
 loupe-jobs = { path = "../loupe-jobs" }
 loupe-platform = { path = "../loupe-platform" }
 serde.workspace = true

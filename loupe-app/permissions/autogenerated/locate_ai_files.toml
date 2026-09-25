@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-locate-ai-files"
+description = "Enables the locate_ai_files command without any pre-configured scope."
+commands.allow = ["locate_ai_files"]
+
+[[permission]]
+identifier = "deny-locate-ai-files"
+description = "Denies the locate_ai_files command without any pre-configured scope."
+commands.deny = ["locate_ai_files"]

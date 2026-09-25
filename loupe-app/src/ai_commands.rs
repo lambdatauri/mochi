@@ -1,0 +1,666 @@
+//! Settings, hardware capabilities, model setup, and analysis control
+//! commands (plan §6.3, §7.4, ADR 0008).
+
+use std::sync::atomic::AtomicBool;
+
+use loupe_core::JobKind;
+use loupe_db::{
+    AnalysisProgress, BackendPreference, DbError, JobOrigin, LibraryFilter, ModelProfileRecord,
+    PooledReader, RuntimeRecord, SettingsPatch, Theme,
+};
+use loupe_inference::artifacts::{ArtifactKind, BONSAI_MODEL_IDENTITY};
+use loupe_inference::{Backend, CATALOG, PROMPT_VERSION, RuntimeStatus, setup};
+use loupe_platform::{NvidiaProbe, OsFamily, PlatformCapabilities, path_key};
+use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::analysis::{BONSAI_PROFILE_ID, RuntimeMonitor, active_model_identity, files_json};
+use crate::ipc::{
+    AiSetupProgressDto, AiSetupResultDto, AnalysisRequestDto, AnalysisScopeDto, AnalysisStatusDto,
+    BackendDto, BackendOptionDto, GpuDto, ModelProfileDto, ModelStateDto, RuntimeStateDto,
+    SettingsDto, SystemCapabilitiesDto, ThemeDto,
+};
+use crate::shell::{AppState, CommandResult, parse_id, read};
+
+/// Largest scope one analysis request may freeze.
+const MAX_ANALYSIS_SCOPE: u32 = 100_000;
+/// Memory the pinned model and projector need on a GPU, with headroom.
+const MIN_CUDA_VRAM_BYTES: u64 = 6 * 1024 * 1024 * 1024;
+/// Sustained rates from the Windows feasibility runs (ADR 0004).
+const REFERENCE_CUDA_IMAGES_PER_HOUR: f64 = 699.47;
+const REFERENCE_CPU_IMAGES_PER_HOUR: f64 = 20.54;
+
+const UPDATE_FAILED: &str = "The library could not be updated.";
+
+fn theme_dto(theme: Theme) -> ThemeDto {
+    match theme {
+        Theme::System => ThemeDto::System,
+        Theme::Light => ThemeDto::Light,
+        Theme::Dark => ThemeDto::Dark,
+    }
+}
+
+fn backend_dto(backend: Backend) -> BackendDto {
+    match backend {
+        Backend::Cpu => BackendDto::Cpu,
+        Backend::Cuda => BackendDto::Cuda,
+    }
+}
+
+fn settings_dto(settings: loupe_db::Settings) -> SettingsDto {
+    SettingsDto {
+        theme: theme_dto(settings.theme),
+        backend: match settings.backend {
+            BackendPreference::Cpu => BackendDto::Cpu,
+            BackendPreference::Cuda => BackendDto::Cuda,
+        },
+        active_model_profile: settings.active_model_profile,
+        analysis_paused: settings.analysis_paused,
+    }
+}
+
+/// Decide which backends can run here and which one to recommend. Rust
+/// owns this rule (ADR 0008): CUDA is recommended only on Windows with an
+/// NVIDIA GPU that has enough memory and with both the CUDA runtime and the
+/// CPU fallback installed; otherwise CPU.
+pub(crate) fn backend_options(
+    capabilities: &PlatformCapabilities,
+    installed: &[Backend],
+) -> Vec<BackendOptionDto> {
+    let cpu_installed = installed.contains(&Backend::Cpu);
+    let cuda_installed = installed.contains(&Backend::Cuda);
+    let best_vram = match &capabilities.nvidia {
+        NvidiaProbe::Detected { gpus } => gpus.iter().filter_map(|gpu| gpu.total_vram_bytes).max(),
+        _ => None,
+    };
+    let has_nvidia =
+        matches!(&capabilities.nvidia, NvidiaProbe::Detected { gpus } if !gpus.is_empty());
+    let cuda_reason = if capabilities.os.family != OsFamily::Windows {
+        Some("The CUDA runtime is only available for Windows so far.")
+    } else if !has_nvidia {
+        Some("No NVIDIA GPU was detected.")
+    } else if best_vram.is_some_and(|bytes| bytes < MIN_CUDA_VRAM_BYTES) {
+        Some("The GPU needs at least 6 GB of memory for this model.")
+    } else if !cuda_installed {
+        Some("Install the CUDA runtime files first.")
+    } else if !cpu_installed {
+        Some("Install the CPU runtime first; it is the fallback if the GPU fails.")
+    } else {
+        None
+    };
+    let cpu_reason = (!cpu_installed).then_some("Install the CPU runtime files first.");
+    let cuda_available = cuda_reason.is_none();
+    vec![
+        BackendOptionDto {
+            backend: BackendDto::Cuda,
+            label: "NVIDIA GPU (CUDA)".to_owned(),
+            available: cuda_available,
+            reason: cuda_reason.map(str::to_owned),
+            runtime_installed: cuda_installed,
+            verified: false,
+            images_per_hour: REFERENCE_CUDA_IMAGES_PER_HOUR,
+            rate_source: "reference".to_owned(),
+            quality_note: Some(
+                "Validated on one test machine; not yet certified for this GPU.".to_owned(),
+            ),
+            recommended: cuda_available,
+        },
+        BackendOptionDto {
+            backend: BackendDto::Cpu,
+            label: "Processor (CPU)".to_owned(),
+            available: cpu_reason.is_none(),
+            reason: cpu_reason.map(str::to_owned),
+            runtime_installed: cpu_installed,
+            verified: false,
+            images_per_hour: REFERENCE_CPU_IMAGES_PER_HOUR,
+            rate_source: "reference".to_owned(),
+            quality_note: Some(
+                "Works everywhere, but about 34 times slower than a GPU; quality on CPU is not yet verified."
+                    .to_owned(),
+            ),
+            recommended: !cuda_available,
+        },
+    ]
+}
+
+fn installed_backends(runtimes: &[RuntimeRecord]) -> Vec<Backend> {
+    runtimes
+        .iter()
+        .filter_map(|runtime| Backend::parse(&runtime.backend))
+        .collect()
+}
+
+fn gpu_probe_name(probe: &NvidiaProbe) -> &'static str {
+    match probe {
+        NvidiaProbe::NotProbed => "notProbed",
+        NvidiaProbe::Unavailable { .. } => "unavailable",
+        NvidiaProbe::Detected { .. } => "detected",
+    }
+}
+
+/// The analysis part of the dashboard: queue, current image, runtime state,
+/// and a rate and ETA from recent analyses.
+pub(crate) fn analysis_status(
+    reader: &PooledReader,
+    monitor: &RuntimeMonitor,
+) -> Result<AnalysisStatusDto, DbError> {
+    let AnalysisProgress {
+        queued,
+        running,
+        failed,
+        cancelled,
+        completed,
+        current,
+        recent_mean_ms,
+    } = reader.analysis_progress()?;
+    let paused = reader.settings()?.analysis_paused;
+    let current_file = current
+        .as_ref()
+        .map(|current| reader.asset_label(current.asset_id))
+        .transpose()?
+        .flatten()
+        .map(|path| crate::ipc::file_name(&path));
+    let (runtime, backend, runtime_reason) = match monitor.get() {
+        RuntimeStatus::Stopped => (RuntimeStateDto::Stopped, None, None),
+        RuntimeStatus::Starting(backend) => {
+            (RuntimeStateDto::Starting, Some(backend_dto(backend)), None)
+        }
+        RuntimeStatus::Ready(backend) => (RuntimeStateDto::Ready, Some(backend_dto(backend)), None),
+        RuntimeStatus::FellBack { reason } => (
+            RuntimeStateDto::FellBack,
+            Some(BackendDto::Cpu),
+            Some(reason),
+        ),
+        RuntimeStatus::Failed { reason } => (RuntimeStateDto::Failed, None, Some(reason)),
+    };
+    let mean_ms = recent_mean_ms.filter(|mean| *mean > 0);
+    #[allow(clippy::cast_precision_loss)]
+    let images_per_hour = mean_ms.map(|mean| 3_600_000.0 / mean as f64);
+    let eta_seconds = mean_ms
+        .filter(|_| queued + running > 0)
+        .map(|mean| (queued + running).saturating_mul(mean) / 1000);
+    Ok(AnalysisStatusDto {
+        queued,
+        running,
+        failed,
+        cancelled,
+        completed,
+        paused,
+        current_asset_id: current.as_ref().map(|current| current.asset_id.to_string()),
+        current_file,
+        current_started_at: current.map(|current| current.started_at),
+        runtime,
+        backend,
+        runtime_reason,
+        images_per_hour,
+        eta_seconds,
+    })
+}
+
+async fn write<T, F>(state: &State<'_, AppState>, command: F) -> CommandResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut loupe_db::Database) -> Result<T, DbError> + Send + 'static,
+{
+    match state.writer.call(command).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(DbError::UnknownAsset)) => {
+            Err("Some images are no longer in the library.".to_owned())
+        }
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "settings or analysis update failed");
+            Err(UPDATE_FAILED.to_owned())
+        }
+        Err(_) => Err(UPDATE_FAILED.to_owned()),
+    }
+}
+
+/// Stop the runtime off the async threads; it may be finishing an image.
+async fn restart_runtime(state: &State<'_, AppState>) {
+    let inference = state.inference.clone();
+    let monitor = state.monitor.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        inference.stop();
+        monitor.set(RuntimeStatus::Stopped);
+    })
+    .await;
+}
+
+#[tauri::command]
+pub async fn get_settings(state: State<'_, AppState>) -> CommandResult<SettingsDto> {
+    read(&state, |reader| reader.settings().map(settings_dto)).await
+}
+
+/// Save the theme and the preferred backend. Pause state and the active
+/// model have their own commands. Changing the backend never re-queues work.
+#[tauri::command]
+pub async fn update_settings(
+    state: State<'_, AppState>,
+    settings: SettingsDto,
+) -> CommandResult<SettingsDto> {
+    let backend = match settings.backend {
+        BackendDto::Cpu => BackendPreference::Cpu,
+        BackendDto::Cuda => BackendPreference::Cuda,
+    };
+    let theme = match settings.theme {
+        ThemeDto::System => Theme::System,
+        ThemeDto::Light => Theme::Light,
+        ThemeDto::Dark => Theme::Dark,
+    };
+    let (previous, saved) = write(&state, move |db| {
+        let previous = db.settings()?.backend;
+        let saved = db.update_settings(SettingsPatch {
+            theme: Some(theme),
+            backend: Some(backend),
+            ..SettingsPatch::default()
+        })?;
+        Ok((previous, saved))
+    })
+    .await?;
+    if previous != saved.backend {
+        restart_runtime(&state).await;
+    }
+    Ok(settings_dto(saved))
+}
+
+/// Detect the hardware (once per launch; `nvidia-smi` can take seconds) and
+/// evaluate each backend against what is installed.
+#[tauri::command]
+pub async fn get_system_capabilities(
+    state: State<'_, AppState>,
+) -> CommandResult<SystemCapabilitiesDto> {
+    let capabilities = state.capabilities.clone();
+    let capabilities = tauri::async_runtime::spawn_blocking(move || {
+        capabilities
+            .get_or_init(|| loupe_platform::detect(&loupe_platform::DetectOptions::default()))
+            .clone()
+    })
+    .await
+    .map_err(|_| "the hardware could not be detected".to_owned())?;
+    let runtimes = read(&state, |reader| reader.installed_runtimes()).await?;
+    let gpus = match &capabilities.nvidia {
+        NvidiaProbe::Detected { gpus } => gpus
+            .iter()
+            .map(|gpu| GpuDto {
+                name: gpu.name.clone(),
+                memory_bytes: gpu.total_vram_bytes,
+                driver_version: gpu.driver_version.as_ref().map(ToString::to_string),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok(SystemCapabilitiesDto {
+        os: capabilities
+            .os
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("{:?}", capabilities.os.family)),
+        architecture: format!("{:?}", capabilities.architecture),
+        logical_cpus: capabilities.logical_cpus,
+        cpu_features: capabilities
+            .cpu_features
+            .present()
+            .map(|feature| format!("{feature:?}"))
+            .collect(),
+        memory_bytes: capabilities.memory.total_bytes,
+        gpu_probe: gpu_probe_name(&capabilities.nvidia).to_owned(),
+        gpus,
+        backends: backend_options(&capabilities, &installed_backends(&runtimes)),
+    })
+}
+
+fn model_profiles_dto(
+    profiles: &[ModelProfileRecord],
+    active: Option<&str>,
+) -> Vec<ModelProfileDto> {
+    let size = |kind| {
+        CATALOG
+            .iter()
+            .filter(|artifact| artifact.kind == kind)
+            .map(|artifact| artifact.byte_length)
+            .sum::<u64>()
+    };
+    let installed = profiles
+        .iter()
+        .find(|profile| profile.id == BONSAI_PROFILE_ID);
+    let state = match installed {
+        None => ModelStateDto::NotInstalled,
+        Some(_) if active.unwrap_or(BONSAI_PROFILE_ID) == BONSAI_PROFILE_ID => {
+            ModelStateDto::Active
+        }
+        Some(_) => ModelStateDto::Installed,
+    };
+    vec![ModelProfileDto {
+        id: BONSAI_PROFILE_ID.to_owned(),
+        name: "Bonsai 27B".to_owned(),
+        description:
+            "Default photo model: descriptions, 5–12 tags, and up to 3 categories per image."
+                .to_owned(),
+        size_bytes: size(ArtifactKind::Model) + size(ArtifactKind::Projector),
+        state,
+        verified: true,
+        verified_at: installed.map(|profile| profile.verified_at.clone()),
+    }]
+}
+
+#[tauri::command]
+pub async fn list_model_profiles(
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<ModelProfileDto>> {
+    read(&state, |reader| {
+        let active = reader.settings()?.active_model_profile;
+        Ok(model_profiles_dto(
+            &reader.model_profiles()?,
+            active.as_deref(),
+        ))
+    })
+    .await
+}
+
+/// Make a verified profile the one new analyses use. Existing analyses are
+/// kept and nothing is re-queued (plan §6.3).
+#[tauri::command]
+pub async fn activate_model(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    write(&state, move |db| {
+        if !db.model_profiles()?.iter().any(|profile| profile.id == id) {
+            return Err(DbError::InvalidStoredValue("model profile"));
+        }
+        db.update_settings(SettingsPatch {
+            active_model_profile: Some(Some(id)),
+            ..SettingsPatch::default()
+        })
+        .map(|_| ())
+    })
+    .await
+    .map_err(|_| "Set up this model before activating it.".to_owned())?;
+    restart_runtime(&state).await;
+    Ok(())
+}
+
+/// Ask for the folder that holds the downloaded model and runtime files,
+/// verify every pinned file found there by SHA-256, keep the model where it
+/// is, and install runtimes under the cache. Nothing unverified is recorded.
+#[tauri::command]
+pub async fn locate_ai_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<Option<AiSetupResultDto>> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Choose the folder with the AI model files")
+        .pick_folder(move |folder| {
+            let _ = sender.send(folder);
+        });
+    let Some(folder) = receiver.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let folder = folder
+        .into_path()
+        .map_err(|_| "the chosen folder is not a local path".to_owned())?;
+    let already: Vec<String> = read(&state, |reader| {
+        Ok(reader
+            .installed_runtimes()?
+            .into_iter()
+            .map(|runtime| runtime.artifact_id)
+            .collect())
+    })
+    .await?;
+    let cache_root = state.ai_paths.cache_root.clone();
+    let events = app.clone();
+    let verified = tauri::async_runtime::spawn_blocking(move || {
+        let found = setup::discover(&folder);
+        let missing: Vec<String> = CATALOG
+            .iter()
+            .filter(|artifact| !found.iter().any(|item| item.artifact.id == artifact.id))
+            .map(|artifact| artifact.description.to_owned())
+            .collect();
+        let cancel = AtomicBool::new(false);
+        let mut progress = |description: &str, done: u64, total: u64| {
+            let _ = events.emit(
+                "ai-setup-progress",
+                AiSetupProgressDto {
+                    description: description.to_owned(),
+                    done,
+                    total,
+                },
+            );
+        };
+        let model = setup::verify_model(&found, &cancel, &mut progress)?;
+        let already: Vec<&str> = already.iter().map(String::as_str).collect();
+        let runtimes =
+            setup::install_runtimes(&found, &cache_root, &already, &cancel, &mut progress)?;
+        Ok::<_, loupe_inference::ArtifactError>((model, runtimes, missing))
+    })
+    .await
+    .map_err(|_| "the files could not be checked".to_owned())?;
+    let (model, runtimes, missing) = verified.map_err(|error| {
+        tracing::warn!(%error, "AI setup failed");
+        match error {
+            loupe_inference::ArtifactError::Mismatch => {
+                "A file does not match the expected download. Download it again.".to_owned()
+            }
+            _ => "The AI files could not be set up.".to_owned(),
+        }
+    })?;
+    let model_ready = model.is_some();
+    let installed_runtimes = runtimes
+        .iter()
+        .map(|(_, runtime)| backend_dto(runtime.backend))
+        .collect();
+    let cache_root = state.ai_paths.cache_root.clone();
+    write(&state, move |db| {
+        if let Some(model) = model {
+            db.record_model_profile(&ModelProfileRecord {
+                id: BONSAI_PROFILE_ID.to_owned(),
+                kind: "bonsai".to_owned(),
+                model_identity: BONSAI_MODEL_IDENTITY.to_owned(),
+                model_path_key: path_key(&model.model).as_bytes().to_vec(),
+                projector_path_key: path_key(&model.projector).as_bytes().to_vec(),
+                verified_at: String::new(),
+            })?;
+        }
+        for (artifact, runtime) in &runtimes {
+            let relative = runtime
+                .directory
+                .strip_prefix(&cache_root)
+                .map_err(|_| DbError::InvalidStoredValue("runtime directory"))?
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            db.record_runtime(&RuntimeRecord {
+                backend: runtime.backend.as_str().to_owned(),
+                artifact_id: artifact.id.to_owned(),
+                rel_dir: relative,
+                files_json: files_json(&runtime.files),
+                verified_at: String::new(),
+            })?;
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(Some(AiSetupResultDto {
+        model_ready,
+        installed_runtimes,
+        missing,
+    }))
+}
+
+async fn scope_assets(
+    state: &State<'_, AppState>,
+    scope: AnalysisScopeDto,
+) -> CommandResult<Vec<uuid::Uuid>> {
+    let filter = match scope {
+        AnalysisScopeDto::Assets { asset_ids } => {
+            if asset_ids.len() > MAX_ANALYSIS_SCOPE as usize {
+                return Err("Too many images for one request.".to_owned());
+            }
+            return asset_ids.iter().map(|id| parse_id(id)).collect();
+        }
+        AnalysisScopeDto::Group { group_id } => LibraryFilter {
+            group_id: Some(parse_id(&group_id)?),
+            ..LibraryFilter::default()
+        },
+        AnalysisScopeDto::Filter { filter } => LibraryFilter::try_from(*filter)?,
+    };
+    // Frozen now: images added later are not part of this request.
+    read(state, move |reader| {
+        reader.matching_asset_ids(&filter, MAX_ANALYSIS_SCOPE)
+    })
+    .await
+}
+
+/// Queue analysis for a scope (plan §7.4). Idempotent per logical asset.
+#[tauri::command]
+pub async fn analyze_assets(
+    state: State<'_, AppState>,
+    scope: AnalysisScopeDto,
+) -> CommandResult<AnalysisRequestDto> {
+    let ids = scope_assets(&state, scope).await?;
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs()),
+    )
+    .unwrap_or(i64::MAX);
+    let request = write(&state, move |db| {
+        let Some(identity) = active_model_identity(db)? else {
+            return Ok(None);
+        };
+        db.request_analysis(&ids, &identity, PROMPT_VERSION, JobOrigin::User, now)
+            .map(Some)
+    })
+    .await?
+    .ok_or_else(|| "Set up the AI model in Settings before analyzing images.".to_owned())?;
+    state.waker.wake();
+    Ok(AnalysisRequestDto {
+        queued: request.queued,
+        already_analyzed: request.already_analyzed,
+        already_queued: request.already_queued,
+    })
+}
+
+async fn set_paused(state: &State<'_, AppState>, paused: bool) -> CommandResult<()> {
+    write(state, move |db| {
+        db.update_settings(SettingsPatch {
+            analysis_paused: Some(paused),
+            ..SettingsPatch::default()
+        })
+        .map(|_| ())
+    })
+    .await?;
+    state.control.set_kind_paused(JobKind::AiAnalysis, paused);
+    Ok(())
+}
+
+/// Pause analysis only; the image in progress finishes, and scanning,
+/// hashing, and previews continue. Survives restart.
+#[tauri::command]
+pub async fn pause_analysis(state: State<'_, AppState>) -> CommandResult<()> {
+    set_paused(&state, true).await
+}
+
+#[tauri::command]
+pub async fn resume_analysis(state: State<'_, AppState>) -> CommandResult<()> {
+    set_paused(&state, false).await
+}
+
+/// Cancel every queued analysis. The image in progress finishes and its
+/// result is kept, as are all completed analyses. Returns how many were
+/// cancelled.
+#[tauri::command]
+pub async fn cancel_analysis(state: State<'_, AppState>) -> CommandResult<u64> {
+    let cancelled = write(&state, |db| {
+        db.cancel_jobs_of_kind(JobKind::AiAnalysis, None)
+    })
+    .await?;
+    Ok(u64::try_from(cancelled).unwrap_or(u64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loupe_platform::{Architecture, CpuFeatures, MemoryInfo, NvidiaGpu, OsInfo};
+
+    fn host(family: OsFamily, nvidia: NvidiaProbe) -> PlatformCapabilities {
+        PlatformCapabilities {
+            os: OsInfo::new(family, None, None, None),
+            architecture: Architecture::current(),
+            logical_cpus: Some(16),
+            cpu_features: CpuFeatures::new([], []),
+            memory: MemoryInfo {
+                total_bytes: Some(64 << 30),
+                available_bytes: None,
+            },
+            nvidia,
+        }
+    }
+
+    fn gpu(vram_gib: u64) -> NvidiaProbe {
+        NvidiaProbe::Detected {
+            gpus: vec![NvidiaGpu {
+                index: 0,
+                name: Some("GPU".into()),
+                pci_id: None,
+                driver_version: None,
+                compute_capability: None,
+                total_vram_bytes: Some(vram_gib << 30),
+                free_vram_bytes: None,
+            }],
+        }
+    }
+
+    fn pick(options: &[BackendOptionDto], backend: BackendDto) -> &BackendOptionDto {
+        options
+            .iter()
+            .find(|option| option.backend == backend)
+            .unwrap()
+    }
+
+    #[test]
+    fn cuda_is_recommended_only_with_a_capable_gpu_and_both_runtimes() {
+        let both = [Backend::Cpu, Backend::Cuda];
+        let ready = backend_options(&host(OsFamily::Windows, gpu(16)), &both);
+        assert!(pick(&ready, BackendDto::Cuda).recommended);
+        assert!(!pick(&ready, BackendDto::Cpu).recommended);
+
+        for (capabilities, installed, reason) in [
+            (
+                host(OsFamily::Linux, gpu(16)),
+                &both[..],
+                "only available for Windows",
+            ),
+            (
+                host(OsFamily::Windows, NvidiaProbe::NotProbed),
+                &both[..],
+                "No NVIDIA GPU",
+            ),
+            (host(OsFamily::Windows, gpu(4)), &both[..], "at least 6 GB"),
+            (
+                host(OsFamily::Windows, gpu(16)),
+                &[Backend::Cpu][..],
+                "CUDA runtime",
+            ),
+            (
+                host(OsFamily::Windows, gpu(16)),
+                &[Backend::Cuda][..],
+                "fallback",
+            ),
+        ] {
+            let options = backend_options(&capabilities, installed);
+            let cuda = pick(&options, BackendDto::Cuda);
+            assert!(!cuda.available && !cuda.recommended);
+            assert!(cuda.reason.as_deref().unwrap().contains(reason), "{reason}");
+            assert!(pick(&options, BackendDto::Cpu).recommended);
+        }
+    }
+
+    #[test]
+    fn cpu_needs_its_runtime() {
+        let options = backend_options(&host(OsFamily::Windows, NvidiaProbe::NotProbed), &[]);
+        let cpu = pick(&options, BackendDto::Cpu);
+        assert!(!cpu.available);
+        assert!(cpu.reason.is_some());
+    }
+}

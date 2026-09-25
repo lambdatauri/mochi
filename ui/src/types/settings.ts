@@ -1,8 +1,4 @@
-export type Theme = "system" | "light" | "dark";
+import type { ThemeDto } from "../bindings/ThemeDto";
 
-export type SettingsDto = {
-  theme: Theme;
-  backend: "cpu" | "cuda";
-  activeModelProfile: string | null;
-  analysisPaused: boolean;
-};
+export type { SettingsDto } from "../bindings/SettingsDto";
+export type Theme = ThemeDto;

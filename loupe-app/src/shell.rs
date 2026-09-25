@@ -3,23 +3,27 @@
 //! interface to re-read.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use loupe_cache::PreviewCache;
-use loupe_core::PlatformPaths;
+use loupe_core::{JobKind, PlatformPaths};
 use loupe_db::{Database, DatabaseWriter, PreviewRecord, ReadPool, ReadPoolOptions};
-use loupe_jobs::{RunnerConfig, ShutdownTrigger, SystemClock, shutdown_channel};
-use loupe_platform::NativePlatformPaths;
+use loupe_inference::InferenceService;
+use loupe_jobs::{
+    JobWaker, RunnerConfig, RunnerControl, ShutdownTrigger, SystemClock, shutdown_channel,
+};
+use loupe_platform::{ChildContainment, NativePlatformPaths, PlatformCapabilities};
 use tauri::http::{Response, StatusCode, header};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
+use crate::analysis::{AiPaths, AnalysisJobHandler, RuntimeMonitor};
 use crate::ipc::{AddedSourceDto, AssetDetailDto, DashboardDto, SearchAssetPageDto, SourceDto};
 use crate::{
     AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, SourceService, WorkerCommand,
-    commands, indexing_runner, register_previews,
+    ai_commands, commands, indexing_runner, register_previews,
 };
 
 /// Per-file limit for the preview worker, including a half-size demosaic.
@@ -27,10 +31,18 @@ const PREVIEW_TIMEOUT: Duration = Duration::from_secs(120);
 /// How often the interface is told to refresh while work is in progress.
 const REFRESH_INTERVAL: Duration = Duration::from_millis(750);
 const PREVIEW_SCHEME: &str = "loupe-preview";
+/// The AI runtime holds several GB of memory; stop it after this long idle.
+const RUNTIME_IDLE: Duration = Duration::from_secs(10 * 60);
 
 pub struct AppState {
     pub(crate) reads: ReadPool,
     pub(crate) writer: DatabaseWriter,
+    pub(crate) inference: Arc<InferenceService>,
+    pub(crate) monitor: Arc<RuntimeMonitor>,
+    pub(crate) control: RunnerControl,
+    pub(crate) waker: JobWaker,
+    pub(crate) ai_paths: AiPaths,
+    pub(crate) capabilities: Arc<OnceLock<PlatformCapabilities>>,
     sources: SourceService,
     cache: PreviewCache,
     shutdown: ShutdownTrigger,
@@ -60,9 +72,20 @@ pub(crate) fn parse_id(id: &str) -> CommandResult<Uuid> {
     Uuid::parse_str(id).map_err(|_| "invalid identifier".to_owned())
 }
 
+fn dashboard(
+    reader: &loupe_db::PooledReader,
+    monitor: &RuntimeMonitor,
+) -> Result<DashboardDto, loupe_db::DbError> {
+    Ok(DashboardDto::new(
+        reader.dashboard()?,
+        ai_commands::analysis_status(reader, monitor)?,
+    ))
+}
+
 #[tauri::command]
 async fn get_dashboard(state: State<'_, AppState>) -> CommandResult<DashboardDto> {
-    read(&state, |reader| reader.dashboard().map(Into::into)).await
+    let monitor = state.monitor.clone();
+    read(&state, move |reader| dashboard(reader, &monitor)).await
 }
 
 #[tauri::command]
@@ -200,8 +223,9 @@ async fn refresh_loop(app: AppHandle) {
             continue;
         };
         let reads = state.reads.clone();
+        let monitor = state.monitor.clone();
         let dashboard = tauri::async_runtime::spawn_blocking(move || {
-            reads.get().ok()?.dashboard().ok().map(DashboardDto::from)
+            dashboard(&reads.get().ok()?, &monitor).ok()
         })
         .await
         .ok()
@@ -213,6 +237,24 @@ async fn refresh_loop(app: AppHandle) {
             let _ = app.emit("library-changed", &dashboard);
             last = Some(dashboard);
         }
+    }
+}
+
+/// Stop the idle AI runtime from its own thread: the check waits while an
+/// image is being analyzed, which must not hold up async work.
+fn spawn_idle_stop(inference: Arc<InferenceService>, monitor: Arc<RuntimeMonitor>) {
+    let spawned = std::thread::Builder::new()
+        .name("ai-idle-stop".to_owned())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(60));
+                if inference.stop_if_idle(RUNTIME_IDLE) {
+                    monitor.set(loupe_inference::RuntimeStatus::Stopped);
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "could not start the idle AI runtime check");
     }
 }
 
@@ -257,6 +299,10 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     let (writer, _thread) = DatabaseWriter::spawn(Database::open(&database_path)?)?;
     let reads = ReadPool::open(&database_path, ReadPoolOptions::default())?;
     let cache = PreviewCache::new(paths.cache_dir().to_path_buf());
+    let ai_paths = AiPaths {
+        cache_root: paths.cache_dir().to_path_buf(),
+        logs_dir: paths.logs_dir().to_path_buf(),
+    };
 
     let (mut runner, sources) = indexing_runner(
         writer.clone(),
@@ -274,12 +320,61 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         crate::PREVIEW_WORKERS,
     ));
     register_previews(&mut runner, writer.clone(), cache.clone(), generator)?;
+
+    // `llama-server` children die with the application (plan §2.3).
+    let containment = ChildContainment::new()?;
+    let inference = Arc::new(InferenceService::new(Arc::new(move |child| {
+        if let Err(error) = containment.contain(child) {
+            tracing::warn!(%error, "could not contain the AI runtime");
+        }
+    })));
+    let monitor = Arc::new(RuntimeMonitor::default());
+    runner.register(
+        JobKind::AiAnalysis,
+        // One image at a time on the single inference worker (plan §7.4).
+        1,
+        Arc::new(AnalysisJobHandler::new(
+            writer.clone(),
+            cache.clone(),
+            ai_paths.clone(),
+            inference.clone(),
+            monitor.clone(),
+        )),
+    )?;
+    let cancel_writer = writer.clone();
+    runner.set_cancel_callback(move |claim, now| {
+        let writer = cancel_writer.clone();
+        async move {
+            matches!(
+                writer
+                    .call(move |db| db.cancel_claimed_job(&claim, now))
+                    .await,
+                Ok(Ok(true))
+            )
+        }
+    });
+    let control = runner.control();
+    let waker = runner.waker();
+    let paused = writer
+        .call_blocking(|db| db.settings())
+        .ok()
+        .and_then(Result::ok)
+        .is_some_and(|settings| settings.analysis_paused);
+    control.set_kind_paused(JobKind::AiAnalysis, paused);
+
     let (shutdown, signal) = shutdown_channel();
     tauri::async_runtime::spawn(runner.run(signal));
     tauri::async_runtime::spawn(refresh_loop(app.clone()));
+    spawn_idle_stop(inference.clone(), monitor.clone());
     Ok(AppState {
         reads,
         writer,
+        inference,
+        monitor,
+        control,
+        waker,
+        ai_paths,
+        capabilities: Arc::new(OnceLock::new()),
         sources,
         cache,
         shutdown,
@@ -322,7 +417,17 @@ pub fn run() {
             commands::add_to_group,
             commands::remove_from_group,
             commands::set_group_tags,
-            commands::list_jobs
+            commands::list_jobs,
+            ai_commands::get_settings,
+            ai_commands::update_settings,
+            ai_commands::get_system_capabilities,
+            ai_commands::list_model_profiles,
+            ai_commands::activate_model,
+            ai_commands::locate_ai_files,
+            ai_commands::analyze_assets,
+            ai_commands::pause_analysis,
+            ai_commands::resume_analysis,
+            ai_commands::cancel_analysis
         ])
         .build(tauri::generate_context!())
         .expect("the Loupe application could not start");

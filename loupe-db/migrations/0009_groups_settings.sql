@@ -3,20 +3,24 @@ CREATE TABLE settings (
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+-- A verified model stays where the user keeps it, so its location is a
+-- native path key rather than a cache-relative path.
 CREATE TABLE model_profiles (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('bonsai', 'custom_gguf')),
-    artifact_id TEXT,
-    model_rel_path TEXT,
-    projector_rel_path TEXT,
-    verified_at TEXT,
-    state TEXT NOT NULL
+    model_identity TEXT NOT NULL CHECK (length(model_identity) > 0),
+    model_path_key BLOB NOT NULL CHECK (length(model_path_key) > 0),
+    projector_path_key BLOB NOT NULL CHECK (length(projector_path_key) > 0),
+    verified_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+-- Runtimes are installed under the cache; files_json lists each installed
+-- file and its SHA-256 so it is verified again before every launch.
 CREATE TABLE installed_runtimes (
     backend TEXT PRIMARY KEY CHECK (backend IN ('cpu', 'cuda')),
     artifact_id TEXT NOT NULL,
-    rel_dir TEXT NOT NULL,
-    verified_at TEXT NOT NULL
+    rel_dir TEXT NOT NULL CHECK (length(rel_dir) > 0),
+    files_json TEXT NOT NULL,
+    verified_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE TABLE asset_groups (
     id TEXT PRIMARY KEY,

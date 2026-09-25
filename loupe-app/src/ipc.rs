@@ -53,6 +53,7 @@ dto! {
         pub scans: QueueDto,
         pub hashing: QueueDto,
         pub previews: QueueDto,
+        pub analysis: AnalysisStatusDto,
     }
 }
 
@@ -190,8 +191,9 @@ impl From<QueueDepth> for QueueDto {
     }
 }
 
-impl From<Dashboard> for DashboardDto {
-    fn from(dashboard: Dashboard) -> Self {
+impl DashboardDto {
+    #[must_use]
+    pub fn new(dashboard: Dashboard, analysis: AnalysisStatusDto) -> Self {
         Self {
             unique_images: dashboard.counts.unique_images,
             file_copies: dashboard.counts.file_copies,
@@ -203,6 +205,7 @@ impl From<Dashboard> for DashboardDto {
             scans: dashboard.scans.into(),
             hashing: dashboard.hashing.into(),
             previews: dashboard.previews.into(),
+            analysis,
         }
     }
 }
@@ -219,7 +222,7 @@ impl From<SourceSummary> for SourceDto {
     }
 }
 
-fn file_name(display_path: &str) -> String {
+pub(crate) fn file_name(display_path: &str) -> String {
     display_path
         .rsplit(['/', '\\'])
         .next()
@@ -492,6 +495,173 @@ dto! {
     pub struct JobPageDto {
         pub jobs: Vec<JobDto>,
         pub next: Option<JobCursorDto>,
+    }
+}
+
+dto! {
+    pub enum ThemeDto {
+        System,
+        Light,
+        Dark,
+    }
+}
+
+dto! {
+    pub enum BackendDto {
+        Cpu,
+        Cuda,
+    }
+}
+
+dto! {
+    pub struct SettingsDto {
+        pub theme: ThemeDto,
+        pub backend: BackendDto,
+        pub active_model_profile: Option<String>,
+        pub analysis_paused: bool,
+    }
+}
+
+dto! {
+    pub struct GpuDto {
+        pub name: Option<String>,
+        #[ts(type = "number | null")]
+        pub memory_bytes: Option<u64>,
+        pub driver_version: Option<String>,
+    }
+}
+
+dto! {
+    /// One processing backend as the Settings screen offers it. Rust decides
+    /// availability and the recommendation; the interface only displays them.
+    pub struct BackendOptionDto {
+        pub backend: BackendDto,
+        pub label: String,
+        pub available: bool,
+        /// Why the backend cannot be used, when it is unavailable.
+        pub reason: Option<String>,
+        pub runtime_installed: bool,
+        /// Certified for this device by the support matrix.
+        pub verified: bool,
+        pub images_per_hour: f64,
+        /// `measured` on this machine or `reference` from the feasibility runs.
+        pub rate_source: String,
+        pub quality_note: Option<String>,
+        pub recommended: bool,
+    }
+}
+
+dto! {
+    pub struct SystemCapabilitiesDto {
+        pub os: String,
+        pub architecture: String,
+        pub logical_cpus: Option<u32>,
+        pub cpu_features: Vec<String>,
+        #[ts(type = "number | null")]
+        pub memory_bytes: Option<u64>,
+        /// `detected`, `unavailable`, or `notProbed`.
+        pub gpu_probe: String,
+        pub gpus: Vec<GpuDto>,
+        pub backends: Vec<BackendOptionDto>,
+    }
+}
+
+dto! {
+    pub enum ModelStateDto {
+        NotInstalled,
+        Installed,
+        Active,
+    }
+}
+
+dto! {
+    pub struct ModelProfileDto {
+        pub id: String,
+        pub name: String,
+        pub description: String,
+        #[ts(type = "number")]
+        pub size_bytes: u64,
+        pub state: ModelStateDto,
+        /// Pinned by version and SHA-256 and verified before use.
+        pub verified: bool,
+        pub verified_at: Option<String>,
+    }
+}
+
+dto! {
+    pub struct AiSetupResultDto {
+        pub model_ready: bool,
+        pub installed_runtimes: Vec<BackendDto>,
+        /// Descriptions of pinned files that were not found in the folder.
+        pub missing: Vec<String>,
+    }
+}
+
+dto! {
+    pub struct AiSetupProgressDto {
+        pub description: String,
+        #[ts(type = "number")]
+        pub done: u64,
+        #[ts(type = "number")]
+        pub total: u64,
+    }
+}
+
+dto! {
+    #[serde(tag = "kind")]
+    pub enum AnalysisScopeDto {
+        #[serde(rename_all = "camelCase")]
+        Assets { asset_ids: Vec<String> },
+        #[serde(rename_all = "camelCase")]
+        Group { group_id: String },
+        Filter { filter: Box<LibraryFilterDto> },
+    }
+}
+
+dto! {
+    pub struct AnalysisRequestDto {
+        #[ts(type = "number")]
+        pub queued: u64,
+        #[ts(type = "number")]
+        pub already_analyzed: u64,
+        #[ts(type = "number")]
+        pub already_queued: u64,
+    }
+}
+
+dto! {
+    pub enum RuntimeStateDto {
+        Stopped,
+        Starting,
+        Ready,
+        FellBack,
+        Failed,
+    }
+}
+
+dto! {
+    pub struct AnalysisStatusDto {
+        #[ts(type = "number")]
+        pub queued: u64,
+        #[ts(type = "number")]
+        pub running: u64,
+        #[ts(type = "number")]
+        pub failed: u64,
+        #[ts(type = "number")]
+        pub cancelled: u64,
+        #[ts(type = "number")]
+        pub completed: u64,
+        pub paused: bool,
+        pub current_asset_id: Option<String>,
+        pub current_file: Option<String>,
+        pub current_started_at: Option<String>,
+        pub runtime: RuntimeStateDto,
+        pub backend: Option<BackendDto>,
+        /// Why the runtime fell back to CPU or failed.
+        pub runtime_reason: Option<String>,
+        pub images_per_hour: Option<f64>,
+        #[ts(type = "number | null")]
+        pub eta_seconds: Option<u64>,
     }
 }
 

@@ -21,6 +21,16 @@ const COMMANDS: &[&str] = &[
     "remove_from_group",
     "set_group_tags",
     "list_jobs",
+    "get_settings",
+    "update_settings",
+    "get_system_capabilities",
+    "list_model_profiles",
+    "activate_model",
+    "locate_ai_files",
+    "analyze_assets",
+    "pause_analysis",
+    "resume_analysis",
+    "cancel_analysis",
 ];
 
 fn main() {
