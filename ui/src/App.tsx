@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { formatCount } from "./format";
+import type { DashboardDto } from "./bindings/DashboardDto";
 import { ToastProvider } from "./components/Toast";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import { emptyFilter } from "./filters";
@@ -34,6 +35,15 @@ function NavIcon({ section }: { section: Section }) {
   </svg>;
 }
 
+/** A one-line categorization status for the sidebar. */
+function AnalysisFooter({ analysis }: { analysis: DashboardDto["analysis"] }) {
+  const remaining = analysis.queued + analysis.running;
+  if (remaining === 0) return null;
+  return <div className={analysis.paused ? "muted" : "working"}>
+    {analysis.paused ? "Categorization paused" : `Categorizing · ${formatCount(remaining)} left`}
+  </div>;
+}
+
 export function App() {
   const dashboard = useDashboard();
   const [section, setSection] = useState<Section>("library");
@@ -64,6 +74,7 @@ export function App() {
             <>
               <div>{formatCount(dashboard.uniqueImages)} images</div>
               {isBusy(dashboard) && <div className="working">Indexing…</div>}
+              <AnalysisFooter analysis={dashboard.analysis} />
             </>
           )}
         </div>
@@ -76,13 +87,16 @@ export function App() {
       <main className="content">
         {active === "library" && <LibraryView key={JSON.stringify(libraryFilter)} dashboard={dashboard}
           initialFilter={libraryFilter} groupName={groupName}
-          onOpenGroup={(id) => { setGroupId(id); setSection("groups"); }} />}
+          onOpenGroup={(id) => { setGroupId(id); setSection("groups"); }}
+          onOpenActivity={() => setSection("activity")} />}
         {active === "groups" && <GroupsView groupId={groupId} onOpenGroup={setGroupId}
+          onOpenActivity={() => setSection("activity")}
           onShowInLibrary={(id, name) => {
             setLibraryFilter({ ...emptyFilter(), groupId: id }); setGroupName(name); setSection("library");
           }} />}
         {active === "sources" && <SourcesView dashboard={dashboard} />}
-        {active === "activity" && <ActivityView dashboard={dashboard} />}
+        {active === "activity" && <ActivityView dashboard={dashboard}
+          onOpenLibrary={() => setSection("library")} />}
         {active === "settings" && <SettingsView />}
       </main>
     </div>

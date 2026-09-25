@@ -10,6 +10,7 @@ import { AssetGrid } from "../components/AssetGrid";
 import { Dialog } from "../components/Dialog";
 import { TagInput } from "../components/TagInput";
 import { useToast } from "../components/Toast";
+import { useAnalyze } from "../useAnalyze";
 import { emptyFilter, filterChips, isFilterEmpty, toggleFilterValue, type FilterField } from "../filters";
 import { plural } from "../format";
 import { useLibrary } from "../useLibrary";
@@ -82,11 +83,12 @@ function FilterPanel({ filter, facets, error, onToggle }: {
   </details>;
 }
 
-export function LibraryView({ dashboard, initialFilter, groupName, onOpenGroup, analyzeSelectionAction }: {
+export function LibraryView({ dashboard, initialFilter, groupName, onOpenGroup, onOpenActivity }: {
   dashboard: DashboardDto | null; initialFilter: LibraryFilterDto;
-  groupName?: string | undefined; onOpenGroup: (id: string) => void; analyzeSelectionAction?: ReactNode;
+  groupName?: string | undefined; onOpenGroup: (id: string) => void; onOpenActivity: () => void;
 }) {
   const { showToast } = useToast();
+  const { analyze, pending: analyzing } = useAnalyze(onOpenActivity);
   const [filter, setFilter] = useState(initialFilter);
   const [searchText, setSearchText] = useState(initialFilter.query ?? "");
   const [facets, setFacets] = useState<LibraryFacetsDto | null>(null);
@@ -197,12 +199,16 @@ export function LibraryView({ dashboard, initialFilter, groupName, onOpenGroup, 
           else setFilter((current) => toggleFilterValue(current, chip.field as FilterField, chip.value));
         }}>{chip.label} ×</button>)}<button type="button" onClick={() => {
           setFilter(emptyFilter()); setSearchText("");
-        }}>Clear all</button></div>}
+        }}>Clear all</button>
+        <button type="button" disabled={analyzing} onClick={() => void analyze({ kind: "filter", filter })}>
+          Analyze matching</button></div>}
       {selectedIds.size > 0 && <div className="selection-bar" aria-label="Selection actions">
         <strong>{selectedIds.size} selected</strong>
         <button type="button" onClick={() => { setDialog("create"); setFormError(null); }}>Create group</button>
         <button type="button" onClick={() => void openAdd()}>Add to group</button>
-        {analyzeSelectionAction}
+        <button type="button" disabled={analyzing} onClick={() => void analyze({
+          kind: "assets", assetIds: [...selectedIds],
+        }).then((queued) => { if (queued) clearSelection(); })}>Analyze</button>
         <button type="button" onClick={clearSelection}>Clear</button>
       </div>}
       {assets.length > 0 && <button className="select-loaded" type="button" onClick={() =>

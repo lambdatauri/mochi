@@ -4,6 +4,10 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type { AddedSourceDto } from "./bindings/AddedSourceDto";
+import type { AiSetupProgressDto } from "./bindings/AiSetupProgressDto";
+import type { AiSetupResultDto } from "./bindings/AiSetupResultDto";
+import type { AnalysisRequestDto } from "./bindings/AnalysisRequestDto";
+import type { AnalysisScopeDto } from "./bindings/AnalysisScopeDto";
 import type { AssetDetailDto } from "./bindings/AssetDetailDto";
 import type { AssetPageDto } from "./bindings/AssetPageDto";
 import type { CursorDto } from "./bindings/CursorDto";
@@ -11,9 +15,14 @@ import type { DashboardDto } from "./bindings/DashboardDto";
 import type { GroupCursorDto } from "./bindings/GroupCursorDto";
 import type { GroupDetailDto } from "./bindings/GroupDetailDto";
 import type { GroupPageDto } from "./bindings/GroupPageDto";
+import type { JobCursorDto } from "./bindings/JobCursorDto";
+import type { JobPageDto } from "./bindings/JobPageDto";
+import type { JobStateDto } from "./bindings/JobStateDto";
 import type { LibraryFacetsDto } from "./bindings/LibraryFacetsDto";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
+import type { ModelProfileDto } from "./bindings/ModelProfileDto";
 import type { SourceDto } from "./bindings/SourceDto";
+import type { SystemCapabilitiesDto } from "./bindings/SystemCapabilitiesDto";
 import type { SettingsDto } from "./types/settings";
 
 export const PAGE_SIZE = 200;
@@ -42,7 +51,22 @@ export const api = {
   setGroupTags: (id: string, tags: string[]) => invoke<null>("set_group_tags", { id, tags }),
   getSettings: () => invoke<SettingsDto>("get_settings"),
   updateSettings: (settings: SettingsDto) => invoke<SettingsDto>("update_settings", { settings }),
+  capabilities: () => invoke<SystemCapabilitiesDto>("get_system_capabilities"),
+  modelProfiles: () => invoke<ModelProfileDto[]>("list_model_profiles"),
+  activateModel: (id: string) => invoke<null>("activate_model", { id }),
+  locateAiFiles: () => invoke<AiSetupResultDto | null>("locate_ai_files"),
+  analyze: (scope: AnalysisScopeDto) => invoke<AnalysisRequestDto>("analyze_assets", { scope }),
+  pauseAnalysis: () => invoke<null>("pause_analysis"),
+  resumeAnalysis: () => invoke<null>("resume_analysis"),
+  cancelAnalysis: () => invoke<number>("cancel_analysis"),
+  jobs: (states: JobStateDto[], after: JobCursorDto | null = null, limit = 50) =>
+    invoke<JobPageDto>("list_jobs", { states, after, limit }),
 };
+
+export const onAiSetupProgress = (
+  callback: (progress: AiSetupProgressDto) => void,
+): Promise<UnlistenFn> =>
+  listen<AiSetupProgressDto>("ai-setup-progress", (event) => callback(event.payload));
 
 /** Cached images are served by the `loupe-preview` protocol, never by path. */
 export const imageUrl = (kind: "thumb" | "preview", assetId: string): string =>

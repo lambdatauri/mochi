@@ -10,14 +10,16 @@ import { AssetGrid } from "../components/AssetGrid";
 import { Dialog } from "../components/Dialog";
 import { TagInput } from "../components/TagInput";
 import { useToast } from "../components/Toast";
+import { useAnalyze } from "../useAnalyze";
 import { plural } from "../format";
 import { AssetPanel } from "./AssetPanel";
 
-export function GroupsView({ groupId, onOpenGroup, onShowInLibrary }: {
+export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivity }: {
   groupId: string | null; onOpenGroup: (id: string | null) => void;
-  onShowInLibrary: (id: string, name: string) => void;
+  onShowInLibrary: (id: string, name: string) => void; onOpenActivity: () => void;
 }) {
   const { showToast } = useToast();
+  const { analyze, pending: analyzing } = useAnalyze(onOpenActivity);
   const [groups, setGroups] = useState<GroupSummaryDto[]>([]);
   const [nextGroup, setNextGroup] = useState<GroupCursorDto | null>(null);
   const [group, setGroup] = useState<GroupDetailDto | null>(null);
@@ -163,7 +165,10 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary }: {
         </div> : <div className="rename-field"><h1>{group.name}</h1>
           <button type="button" onClick={() => setEditing(true)}>Rename</button></div>}
           <span className="muted">{plural(group.memberCount, "image")}</span></div>
-          <div className="group-actions"><button type="button" onClick={() => onShowInLibrary(group.id, group.name)}>Show in Library</button>
+          <div className="group-actions">
+            <button type="button" className="primary" disabled={analyzing || group.memberCount === 0}
+              onClick={() => void analyze({ kind: "group", groupId: group.id })}>Analyze group</button>
+            <button type="button" onClick={() => onShowInLibrary(group.id, group.name)}>Show in Library</button>
             <button type="button" onClick={() => setConfirmDelete(true)}>Delete group</button></div>
         </header>
         <section className="group-tag-section"><h2>Manual tags</h2>

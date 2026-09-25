@@ -197,4 +197,52 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .group-actions, .rename-field { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .group-tag-section { margin-bottom: 12px; }
 .inherited-tag { display: inline-block; padding: 2px 7px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; }
+.small { font-size: 12px; }
+.link-button { padding: 0; border: 0; background: transparent; color: var(--accent); text-decoration: underline; }
+.link-button:hover:not(:disabled) { background: transparent; }
+.status-pill { display: inline-block; padding: 1px 8px; font-size: 12px; font-weight: 600; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.status-pill.busy { color: var(--accent); border-color: var(--accent); }
+.status-pill.paused { color: var(--warn); border-color: var(--warn); }
+.status-pill.ok { color: var(--success); border-color: var(--success); }
+.warn-notice { border-left-color: var(--warn); }
+.activity-page { max-width: 1100px; }
+.analysis-card { margin-top: 16px; padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); display: grid; gap: 12px; }
+.analysis-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.analysis-header h2 { margin: 0 0 6px; }
+.analysis-actions { display: flex; gap: 8px; }
+.analysis-current { display: flex; align-items: center; gap: 12px; }
+.analysis-current img { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; background: var(--image-bg); }
+.analysis-file { font-weight: 600; word-break: break-all; }
+.analysis-numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px 16px; margin: 0; }
+.analysis-numbers dt { color: var(--muted); font-size: 12px; }
+.analysis-numbers dd { margin: 0; font-size: 18px; font-weight: 600; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.tab { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); padding: 8px 12px; }
+.tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.jobs { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+.jobs th, .jobs td { text-align: left; vertical-align: top; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); }
+.jobs th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.jobs .badge { margin-left: 6px; }
+.job-target { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-state.running { color: var(--accent); }
+.job-state.failed { color: var(--danger); }
+.job-state.completed { color: var(--success); }
+.job-state.cancelled, .job-state.queued { color: var(--muted); }
+.job-error { margin: 6px 0 0; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+.jobs summary { cursor: pointer; color: var(--muted); }
+.option-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin: 12px 0; }
+.option-card { display: grid; gap: 4px; align-content: start; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+label.option-card { cursor: pointer; }
+.option-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.option-card.unavailable { cursor: default; }
+.option-card.unavailable strong { color: var(--muted); }
+.option-card p { margin: 0; }
+.option-card-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.option-card-header input { accent-color: var(--accent); margin: 0; }
+.option-card:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.settings-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+.settings-actions .muted { flex: 1; min-width: 240px; }
+.setup-progress { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.setup-progress progress { flex: 1; max-width: 320px; accent-color: var(--accent); }
+.hardware-facts { margin: 8px 0 12px; }
 @media (max-width: 850px) { .filter-panel { width: 180px; } .group-header { flex-direction: column; } }

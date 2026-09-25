@@ -29,6 +29,10 @@ function applyTheme(theme: Theme) {
 type SettingsContextValue = {
   settings: SettingsDto;
   setTheme: (theme: Theme) => void;
+  /** Save the preferred backend; resolves with the saved settings. */
+  setBackend: (backend: SettingsDto["backend"]) => Promise<SettingsDto>;
+  /** Re-read settings after another command changed them. */
+  reload: () => Promise<void>;
 };
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -71,7 +75,25 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     })();
   };
 
-  return <SettingsContext.Provider value={{ settings, setTheme }}>{children}</SettingsContext.Provider>;
+  const setBackend = async (backend: SettingsDto["backend"]) => {
+    const changedAt = ++revision.current;
+    const saved = await api.updateSettings({ ...settings, backend });
+    if (revision.current === changedAt) setSettings(saved);
+    return saved;
+  };
+
+  const reload = async () => {
+    const changedAt = revision.current;
+    const remote = await api.getSettings();
+    if (revision.current === changedAt) {
+      setSettings(remote);
+      applyTheme(remote.theme);
+    }
+  };
+
+  return <SettingsContext.Provider value={{ settings, setTheme, setBackend, reload }}>
+    {children}
+  </SettingsContext.Provider>;
 }
 
 export function useSettings(): SettingsContextValue {
