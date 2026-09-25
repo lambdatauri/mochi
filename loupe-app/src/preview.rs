@@ -17,7 +17,8 @@ use loupe_core::preview::{
     PreviewGenerator, PreviewRequest, PreviewResponse, PreviewResult,
 };
 use loupe_db::{
-    DatabaseWriter, MAX_JOB_ATTEMPTS, PreviewRecord, StoredPreviewImage, preview_asset_from_payload,
+    DatabaseWriter, DbError, MAX_JOB_ATTEMPTS, PreviewRecord, StoredPreviewImage,
+    preview_asset_from_payload,
 };
 use loupe_jobs::{JobContext, JobHandler, JobOutcome};
 use loupe_platform::{NativePathCodec, path_from_key, path_key};
@@ -223,6 +224,7 @@ impl PreviewJobHandler {
             .call_blocking(move |db| db.record_preview_failure(asset_id, &failure))
         {
             Ok(Ok(())) => JobOutcome::Completed,
+            Ok(Err(DbError::UnknownAsset)) => JobOutcome::Completed,
             _ => JobOutcome::Retry("could not record the preview failure".to_owned()),
         }
     }
@@ -382,6 +384,11 @@ impl PreviewJobHandler {
         });
         Attempt::Done(match recorded {
             Ok(Ok(())) => JobOutcome::Completed,
+            Ok(Err(DbError::UnknownAsset)) => {
+                let _ = std::fs::remove_file(self.cache.resolve(&paths.preview));
+                let _ = std::fs::remove_file(self.cache.resolve(&paths.thumbnail));
+                JobOutcome::Completed
+            }
             _ => JobOutcome::Retry("could not record the preview".to_owned()),
         })
     }

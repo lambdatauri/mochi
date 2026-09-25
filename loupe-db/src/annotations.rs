@@ -396,9 +396,19 @@ fn location_text(connection: &Connection, asset: &str) -> Result<(String, String
         "SELECT relative_display_path FROM file_locations \
          WHERE asset_id = ?1 AND availability != 'missing' ORDER BY relative_display_path",
     )?;
-    let paths = statement
+    let mut paths = statement
         .query_map([asset], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
+    if paths.is_empty() {
+        let orphan: Option<String> = connection.query_row(
+            "SELECT orphan_display_path FROM content_assets WHERE id = ?1",
+            [asset],
+            |row| row.get(0),
+        )?;
+        if let Some(path) = orphan {
+            paths.push(path);
+        }
+    }
     let mut names = Vec::with_capacity(paths.len());
     let mut folders = Vec::with_capacity(paths.len());
     for path in &paths {

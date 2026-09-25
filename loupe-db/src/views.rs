@@ -21,6 +21,7 @@ pub struct QueueDepth {
 pub struct Dashboard {
     pub counts: LibraryCounts,
     pub sources: u64,
+    pub orphaned_images: u64,
     pub previews_ready: u64,
     pub previews_failed: u64,
     pub hashing: QueueDepth,
@@ -62,11 +63,16 @@ pub struct AssetDetail {
     pub byte_length: u64,
     pub discovered_at: String,
     pub locations: Vec<LocationView>,
+    pub orphaned: bool,
+    pub orphan_display_path: Option<String>,
     pub preview: Option<PreviewRecord>,
     pub metadata: Option<RawMetadata>,
 }
 
 impl PooledReader {
+    pub fn source_removal_impact(&self, id: Uuid) -> Result<crate::SourceRemovalImpact, DbError> {
+        crate::sources::removal_impact(self, id)
+    }
     pub fn dashboard(&self) -> Result<Dashboard, DbError> {
         dashboard(self)
     }
@@ -125,9 +131,10 @@ fn queue(connection: &Connection, kind: JobKind) -> Result<QueueDepth, DbError> 
     })
 }
 
-fn dashboard(connection: &Connection) -> Result<Dashboard, DbError> {
-    let (sources, ready, failed): (i64, i64, i64) = connection.query_row(
+pub(crate) fn dashboard(connection: &Connection) -> Result<Dashboard, DbError> {
+    let (sources, orphaned, ready, failed): (i64, i64, i64, i64) = connection.query_row(
         "SELECT (SELECT COUNT(*) FROM library_sources), \
+         (SELECT COUNT(*) FROM content_assets WHERE orphaned_at IS NOT NULL), \
          (SELECT COUNT(*) FROM previews p WHERE p.generator_version = ?1 \
           AND p.status = 'ready' AND EXISTS (SELECT 1 FROM file_locations l \
           WHERE l.asset_id = p.asset_id AND l.availability != 'missing')), \
@@ -135,11 +142,12 @@ fn dashboard(connection: &Connection) -> Result<Dashboard, DbError> {
           AND p.status = 'failed' AND EXISTS (SELECT 1 FROM file_locations l \
           WHERE l.asset_id = p.asset_id AND l.availability != 'missing'))",
         [PREVIEW_GENERATOR_VERSION],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     Ok(Dashboard {
         counts: library_counts(connection)?,
         sources: count(sources, "library_sources")?,
+        orphaned_images: count(orphaned, "content_assets")?,
         previews_ready: count(ready, "previews")?,
         previews_failed: count(failed, "previews")?,
         hashing: queue(connection, JobKind::FullFileHashing)?,
@@ -179,14 +187,15 @@ fn sources(connection: &Connection) -> Result<Vec<SourceSummary>, DbError> {
 
 fn asset_detail(connection: &Connection, asset_id: Uuid) -> Result<Option<AssetDetail>, DbError> {
     let asset = asset_id.to_string();
-    let header: Option<(Vec<u8>, i64, String)> = connection
+    type AssetHeader = (Vec<u8>, i64, String, bool, Option<String>);
+    let header: Option<AssetHeader> = connection
         .query_row(
-            "SELECT content_hash, byte_length, discovered_at FROM content_assets WHERE id = ?1",
+            "SELECT content_hash, byte_length, discovered_at, orphaned_at IS NOT NULL, orphan_display_path FROM content_assets WHERE id = ?1",
             [&asset],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .optional()?;
-    let Some((digest, byte_length, discovered_at)) = header else {
+    let Some((digest, byte_length, discovered_at, orphaned, orphan_display_path)) = header else {
         return Ok(None);
     };
     let digest: [u8; 32] = digest
@@ -231,6 +240,8 @@ fn asset_detail(connection: &Connection, asset_id: Uuid) -> Result<Option<AssetD
         byte_length,
         discovered_at,
         locations,
+        orphaned,
+        orphan_display_path,
         preview: read_preview(connection, asset_id)?,
         metadata: read_raw_metadata(connection, asset_id)?,
     }))

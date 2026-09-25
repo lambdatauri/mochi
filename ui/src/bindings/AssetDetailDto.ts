@@ -3,4 +3,4 @@ import type { LocationDto } from "./LocationDto";
 import type { MetadataDto } from "./MetadataDto";
 import type { PreviewDto } from "./PreviewDto";
 
-export type AssetDetailDto = { id: string, contentHash: string, byteLength: number, discoveredAt: string, locations: Array<LocationDto>, preview: PreviewDto | null, metadata: MetadataDto | null, };
+export type AssetDetailDto = { id: string, contentHash: string, byteLength: number, discoveredAt: string, locations: Array<LocationDto>, orphaned: boolean, displayPath: string, preview: PreviewDto | null, metadata: MetadataDto | null, };

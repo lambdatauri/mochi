@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use loupe_app::{AddSourceError, IndexingConcurrency, SourceService, indexing_runner};
 use loupe_core::{JobKind, JobState};
-use loupe_db::{Database, DatabaseWriter, LibraryCounts, WriterThread};
+use loupe_db::{Database, DatabaseWriter, LibraryCounts, SourceRemovalMode, WriterThread};
 use loupe_jobs::{RunnerConfig, ShutdownTrigger, SystemClock, shutdown_channel};
 use loupe_platform::NativeFileIdentityProvider;
 use tokio::task::JoinHandle;
@@ -134,6 +134,32 @@ fn counts(unique: u64, copies: u64, offline: u64) -> LibraryCounts {
         duplicate_copies: copies - unique,
         offline_images: offline,
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removed_source_stays_removed_after_scan() {
+    let app = App::start();
+    app.write("a.cr3", b"raw bytes");
+    let added = app.sources.add_source(&app.root()).await.unwrap();
+    app.wait_until_done(added.scan_job).await;
+    app.wait_for(counts(1, 1, 0)).await;
+    let removed = app
+        .sources
+        .remove_source(added.id, SourceRemovalMode::KeepOrphans)
+        .await
+        .unwrap();
+    assert_eq!((removed.removed_locations, removed.orphaned_images), (1, 1));
+    assert!(
+        app.writer
+            .call(move |db| db.source(added.id))
+            .await
+            .unwrap()
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(app.counts().await, counts(0, 0, 0));
+    assert!(app.sources.rescan(added.id).await.is_err());
+    app.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

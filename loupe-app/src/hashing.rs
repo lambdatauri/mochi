@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use loupe_core::PathCodec;
-use loupe_db::{DatabaseWriter, SourceRecord, hash_request_from_payload};
+use loupe_db::{DatabaseWriter, DbError, SourceRecord, WriterError, hash_request_from_payload};
 use loupe_indexer::{
     HashJobError, HashLimiter, HashOutcome, StreamingContentHasher, hash_location,
 };
@@ -106,8 +106,15 @@ impl JobHandler for HashJobHandler {
             }
             Err(HashJobError::Io(_)) => JobOutcome::Retry("could not read the file".to_owned()),
             Err(HashJobError::Hash(_)) => JobOutcome::Retry("hashing failed".to_owned()),
-            Err(HashJobError::Repository(_)) => {
-                JobOutcome::Retry("could not record the hash".to_owned())
+            Err(HashJobError::Repository(error)) => {
+                if matches!(
+                    error.downcast_ref::<WriterError>(),
+                    Some(WriterError::Database(DbError::UnknownSource))
+                ) {
+                    JobOutcome::Completed
+                } else {
+                    JobOutcome::Retry("could not record the hash".to_owned())
+                }
             }
         }
     }

@@ -4,7 +4,7 @@
  * Every active library filter; values OR within a field and AND across
  * fields (ADR 0008). Missing fields mean "no restriction".
  */
-export type LibraryFilterDto = { query: string | null, years: Array<number>, 
+export type LibraryFilterDto = { includeOrphaned: boolean, query: string | null, years: Array<number>, 
 /**
  * `YYYY-MM`, as returned by the month facet.
  */

@@ -131,6 +131,14 @@ impl Database {
     ) -> Result<(), DbError> {
         let asset = asset_id.to_string();
         let transaction = self.connection.transaction()?;
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM content_assets WHERE id = ?1)",
+            [&asset],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(DbError::UnknownAsset);
+        }
         transaction.execute(
             "INSERT INTO previews(asset_id, generator_version, status, origin, \
              preview_path, preview_sha256, preview_width, preview_height, preview_bytes, \
@@ -201,6 +209,14 @@ impl Database {
         asset_id: Uuid,
         failure: &PreviewFailure,
     ) -> Result<(), DbError> {
+        let exists: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM content_assets WHERE id = ?1)",
+            [asset_id.to_string()],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(DbError::UnknownAsset);
+        }
         self.connection.execute(
             "INSERT INTO previews(asset_id, generator_version, status, error_kind, error_message) \
              VALUES (?1, ?2, 'failed', ?3, ?4) \
@@ -540,5 +556,34 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn removed_asset_cannot_record_a_late_preview() {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let asset = register(&mut db, source, "a.cr3", 3, 0);
+        db.remove_source(source, crate::SourceRemovalMode::DeleteIndex)
+            .unwrap();
+        assert!(matches!(
+            db.record_preview(
+                asset,
+                PreviewOrigin::Embedded,
+                &stored("previews/a.jpg"),
+                &stored("previews/a.thumb.jpg"),
+                &RawMetadata::default()
+            ),
+            Err(crate::DbError::UnknownAsset)
+        ));
+        assert!(matches!(
+            db.record_preview_failure(
+                asset,
+                &PreviewFailure {
+                    kind: PreviewErrorKind::Unsupported,
+                    message: "gone".into()
+                }
+            ),
+            Err(crate::DbError::UnknownAsset)
+        ));
     }
 }

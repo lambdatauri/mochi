@@ -7,8 +7,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use loupe_cache::PreviewCache;
-use loupe_core::{JobKind, PlatformPaths};
-use loupe_db::{Database, DatabaseWriter, PreviewRecord, ReadPool, ReadPoolOptions};
+use loupe_core::{CacheRelativePath, JobKind, PlatformPaths};
+use loupe_db::{
+    Database, DatabaseWriter, DbError, PreviewRecord, ReadPool, ReadPoolOptions, SourceRemovalMode,
+    WriterError,
+};
 use loupe_inference::InferenceService;
 use loupe_jobs::{
     JobWaker, RunnerConfig, RunnerControl, ShutdownTrigger, SystemClock, shutdown_channel,
@@ -20,7 +23,10 @@ use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
 use crate::analysis::{AiPaths, AnalysisJobHandler, RuntimeMonitor};
-use crate::ipc::{AddedSourceDto, AssetDetailDto, DashboardDto, SourceDto};
+use crate::ipc::{
+    AddedSourceDto, AssetDetailDto, DashboardDto, RemovedSourceDto, SourceDto,
+    SourceRemovalImpactDto,
+};
 use crate::storage::{Folder, StorageFolders};
 use crate::{
     AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, SourceService, WorkerCommand,
@@ -146,6 +152,89 @@ async fn rescan_source(state: State<'_, AppState>, id: String) -> CommandResult<
         .await
         .map(|_| ())
         .map_err(|_| "could not schedule the scan".to_owned())
+}
+
+#[tauri::command]
+async fn get_source_removal_impact(
+    state: State<'_, AppState>,
+    id: String,
+) -> CommandResult<SourceRemovalImpactDto> {
+    let id = parse_id(&id)?;
+    let reads = state.reads.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let reader = reads.get().map_err(|_| "The library is busy.".to_owned())?;
+        match reader.source_removal_impact(id) {
+            Ok(impact) => Ok(SourceRemovalImpactDto {
+                file_copies: impact.file_copies,
+                images_only_here: impact.images_only_here,
+                images_also_elsewhere: impact.images_also_elsewhere,
+                analyzed_only_here: impact.analyzed_only_here,
+                in_groups_only_here: impact.in_groups_only_here,
+                edited_only_here: impact.edited_only_here,
+            }),
+            Err(DbError::UnknownSource) => {
+                Err("This folder is no longer in the library.".to_owned())
+            }
+            Err(_) => Err("Could not read the library.".to_owned()),
+        }
+    })
+    .await
+    .map_err(|_| "The library read was interrupted.".to_owned())?
+}
+
+#[tauri::command]
+async fn remove_source(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    mode: String,
+) -> CommandResult<RemovedSourceDto> {
+    let id = parse_id(&id)?;
+    let mode = match mode.as_str() {
+        "deleteIndex" => SourceRemovalMode::DeleteIndex,
+        "keepOrphans" => SourceRemovalMode::KeepOrphans,
+        _ => return Err("Invalid folder removal mode.".to_owned()),
+    };
+    let removed = match state.sources.remove_source(id, mode).await {
+        Ok(removed) => removed,
+        Err(WriterError::Database(DbError::UnknownSource)) => {
+            return Err("This folder is no longer in the library.".to_owned());
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not remove source");
+            return Err("The library could not be updated.".to_owned());
+        }
+    };
+    let cache = state.cache.clone();
+    let paths = removed.cache_paths;
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let root = cache.root().canonicalize().ok();
+        for path in paths {
+            if let Ok(path) = CacheRelativePath::parse(&path) {
+                let resolved = cache.resolve(&path);
+                if let (Some(root), Ok(target)) = (&root, resolved.canonicalize()) {
+                    let expected = path
+                        .segments()
+                        .fold(root.clone(), |path, segment| path.join(segment));
+                    if target == expected && target.is_file() {
+                        let _ = std::fs::remove_file(target);
+                    }
+                }
+            }
+        }
+    })
+    .await;
+    let result = RemovedSourceDto {
+        removed_locations: removed.removed_locations,
+        orphaned_images: removed.orphaned_images,
+        deleted_images: removed.deleted_images,
+    };
+    if let Ok(reader) = state.reads.get() {
+        if let Ok(dashboard) = dashboard(&reader, &state.monitor) {
+            let _ = app.emit("library-changed", dashboard);
+        }
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -430,6 +519,8 @@ pub fn run() {
             list_sources,
             add_source,
             rescan_source,
+            get_source_removal_impact,
+            remove_source,
             get_asset,
             commands::list_assets,
             commands::get_library_facets,

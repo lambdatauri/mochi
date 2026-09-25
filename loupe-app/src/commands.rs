@@ -75,6 +75,7 @@ impl TryFrom<LibraryFilterDto> for LibraryFilter {
             return Err(INVALID_FILTER.to_owned());
         }
         Ok(Self {
+            include_orphaned: filter.include_orphaned,
             query,
             years: bounded(filter.years)?,
             months: bounded(filter.months)?
