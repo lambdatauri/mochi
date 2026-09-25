@@ -1,0 +1,112 @@
+import { useEffect, useState } from "react";
+
+import { api, errorMessage, imageUrl } from "../api";
+import type { AssetDetailDto } from "../bindings/AssetDetailDto";
+import {
+  formatAperture,
+  formatBytes,
+  formatCaptureTime,
+  formatFocalLength,
+  formatShutter,
+} from "../format";
+
+function Row({ label, value }: { label: string; value: string | null | undefined }) {
+  if (value === null || value === undefined || value === "") return null;
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </>
+  );
+}
+
+const PREVIEW_ERRORS: Record<string, string> = {
+  unsupported: "This file format is not supported yet.",
+  corrupt: "The file appears to be damaged.",
+  io: "The file could not be read.",
+  tooLarge: "The file is too large to preview.",
+};
+
+export function AssetPanel({
+  assetId,
+  version,
+  onClose,
+}: {
+  assetId: string;
+  version: unknown;
+  onClose: () => void;
+}) {
+  const [asset, setAsset] = useState<AssetDetailDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api.asset(assetId).then(
+      (value) => active && setAsset(value),
+      (reason: unknown) => active && setError(errorMessage(reason)),
+    );
+    return () => {
+      active = false;
+    };
+  }, [assetId, version]);
+
+  const metadata = asset?.metadata ?? null;
+  const camera = [metadata?.make, metadata?.model].filter(Boolean).join(" ");
+  const preview = asset?.preview ?? null;
+
+  return (
+    <aside className="panel" aria-label="Image details">
+      <div className="panel-header">
+        <h2>Details</h2>
+        <button type="button" onClick={onClose} aria-label="Close details">
+          ×
+        </button>
+      </div>
+      {error !== null && <p className="notice">{error}</p>}
+      {asset !== null && (
+        <>
+          <div className="panel-image">
+            {preview?.ready === true ? (
+              <img src={imageUrl("preview", asset.id)} alt="Preview" />
+            ) : (
+              <span className="muted">
+                {preview === null
+                  ? "Preview pending…"
+                  : (PREVIEW_ERRORS[preview.errorKind ?? ""] ?? "Preview unavailable.")}
+              </span>
+            )}
+          </div>
+          <dl className="facts">
+            <Row label="Camera" value={camera} />
+            <Row label="Lens" value={metadata?.lens} />
+            <Row label="Captured" value={formatCaptureTime(metadata?.capturedAt ?? null)} />
+            <Row label="Exposure" value={formatShutter(metadata?.shutterSeconds ?? null)} />
+            <Row label="Aperture" value={formatAperture(metadata?.aperture ?? null)} />
+            <Row label="Focal length" value={formatFocalLength(metadata?.focalLengthMm ?? null)} />
+            <Row label="ISO" value={metadata?.iso ? String(Math.round(metadata.iso)) : null} />
+            <Row
+              label="Sensor"
+              value={metadata ? `${metadata.rawWidth} × ${metadata.rawHeight}` : null}
+            />
+            <Row label="Size" value={formatBytes(asset.byteLength)} />
+          </dl>
+          <h3>{asset.locations.length === 1 ? "Location" : `${asset.locations.length} locations`}</h3>
+          <ul className="locations">
+            {asset.locations.map((location) => (
+              <li key={`${location.sourcePath}/${location.relativePath}`}>
+                <div className="location-path">{location.relativePath}</div>
+                <div className="muted">
+                  {location.sourcePath}
+                  {location.availability !== "online" && ` · ${location.availability}`}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p className="hash" title="BLAKE3 of the complete original file">
+            {asset.contentHash}
+          </p>
+        </>
+      )}
+    </aside>
+  );
+}

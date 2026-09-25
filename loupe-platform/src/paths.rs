@@ -100,6 +100,21 @@ impl PathCodec for NativePathCodec {
     }
 }
 
+/// A path for people to read. Windows verbatim prefixes from
+/// `canonicalize` (`\\?\C:\…`, `\\?\UNC\server\…`) are dropped; the
+/// persisted key keeps the canonical form.
+#[must_use]
+pub fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}");
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+        _ => text.into_owned(),
+    }
+}
+
 /// How path components compare when deciding whether roots overlap.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CaseSensitivity {
@@ -263,6 +278,24 @@ fn absolute_variable(
         Ok(path)
     } else {
         Err(PlatformPathsError::RelativeVariable(name))
+    }
+}
+
+#[cfg(test)]
+mod display_tests {
+    use std::path::Path;
+
+    use super::display_path;
+
+    #[test]
+    fn verbatim_prefixes_are_hidden_from_people() {
+        assert_eq!(display_path(Path::new(r"\\?\C:\Photos")), r"C:\Photos");
+        assert_eq!(display_path(Path::new(r"\\?\UNC\nas\raw")), r"\\nas\raw");
+        assert_eq!(
+            display_path(Path::new(r"\\?\Volume{x}\a")),
+            r"\\?\Volume{x}\a"
+        );
+        assert_eq!(display_path(Path::new("/mnt/e/raw")), "/mnt/e/raw");
     }
 }
 

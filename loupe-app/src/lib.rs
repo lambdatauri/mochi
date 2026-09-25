@@ -5,8 +5,10 @@
 //! here once the inference feasibility gate passes.
 
 mod hashing;
+pub mod ipc;
 mod preview;
 mod scanning;
+pub mod shell;
 mod sources;
 
 pub use hashing::HashJobHandler;

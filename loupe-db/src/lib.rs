@@ -23,7 +23,9 @@ pub use probes::{CapabilityProbe, ProbeKey, ProbeOutcome};
 mod reconcile;
 pub use reconcile::hash_request_from_payload;
 mod browse;
-pub use browse::{AssetAvailability, AssetCursor, AssetPage, LibraryAsset, MAX_BROWSE_PAGE};
+pub use browse::{
+    AssetAvailability, AssetCursor, AssetPage, LibraryAsset, MAX_BROWSE_PAGE, PreviewState,
+};
 mod read_pool;
 pub use read_pool::{MAX_READ_CONNECTIONS, PooledReader, ReadPool, ReadPoolOptions};
 mod previews;
@@ -32,9 +34,13 @@ pub use previews::{
 };
 mod search;
 mod sources;
+mod views;
 mod writer;
 pub use search::{SearchDocument, SearchHit};
 pub use sources::{SourceAddition, SourceRecord, scan_source_from_payload};
+pub use views::{
+    AssetDetail, Dashboard, LocationAvailability, LocationView, QueueDepth, SourceSummary,
+};
 pub use writer::{DatabaseWriter, WriterError, WriterThread};
 
 #[derive(Debug, Error)]
@@ -80,7 +86,7 @@ pub struct Database {
     connection: Connection,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibraryCounts {
     pub unique_images: u64,
     pub file_copies: u64,
@@ -258,24 +264,7 @@ impl Database {
 
     /// Statistics over retained locations; a location marked missing is no longer a copy.
     pub fn counts(&self) -> Result<LibraryCounts, DbError> {
-        let (unique_images, file_copies, offline_images): (i64, i64, i64) =
-            self.connection.query_row(
-                "SELECT \
-                 (SELECT COUNT(DISTINCT asset_id) FROM file_locations \
-                  WHERE availability != 'missing'), \
-                 (SELECT COUNT(*) FROM file_locations WHERE availability != 'missing'), \
-                 (SELECT COUNT(*) FROM (SELECT asset_id FROM file_locations \
-                  WHERE availability != 'missing' GROUP BY asset_id \
-                  HAVING SUM(availability = 'online') = 0))",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
-        Ok(LibraryCounts {
-            unique_images: unique_images as u64,
-            file_copies: file_copies as u64,
-            duplicate_copies: (file_copies - unique_images) as u64,
-            offline_images: offline_images as u64,
-        })
+        views::library_counts(&self.connection)
     }
 }
 

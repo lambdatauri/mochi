@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use loupe_db::{DatabaseWriter, DbError, SourceAddition, WriterError};
 use loupe_jobs::{Clock, JobWaker};
-use loupe_platform::{CaseSensitivity, path_from_key, path_key, roots_overlap};
+use loupe_platform::{CaseSensitivity, display_path, path_from_key, path_key, roots_overlap};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -61,7 +61,7 @@ impl SourceService {
     pub async fn add_source(&self, root: &Path) -> Result<AddedSource, AddSourceError> {
         let canonical = canonical_root(root).await?;
         let key = path_key(&canonical);
-        let display = canonical.to_string_lossy().into_owned();
+        let display = display_path(&canonical);
         let case = CaseSensitivity::assumed_for_host();
         let addition = self
             .writer

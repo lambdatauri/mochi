@@ -6,7 +6,8 @@
 //! browsable throughout. Only logical images with at least one retained
 //! location are listed, matching the "unique images" statistic.
 
-use rusqlite::{Connection, params};
+use loupe_core::preview::PREVIEW_GENERATOR_VERSION;
+use rusqlite::{Connection, named_params};
 use uuid::Uuid;
 
 use crate::DbError;
@@ -38,6 +39,17 @@ pub struct LibraryAsset {
     /// Retained locations, including hard links and offline copies.
     pub file_copies: u64,
     pub availability: AssetAvailability,
+    /// Relative path of one retained copy, preferring an online one.
+    pub display_path: String,
+    pub preview: PreviewState,
+}
+
+/// Whether the current generator has produced this asset's preview.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreviewState {
+    Pending,
+    Ready,
+    Failed,
 }
 
 impl LibraryAsset {
@@ -63,7 +75,12 @@ macro_rules! browse_sql {
              (SELECT COUNT(*) FROM file_locations l \
               WHERE l.asset_id = a.id AND l.availability != 'missing'), \
              EXISTS (SELECT 1 FROM file_locations l \
-              WHERE l.asset_id = a.id AND l.availability = 'online') \
+              WHERE l.asset_id = a.id AND l.availability = 'online'), \
+             (SELECT l.relative_display_path FROM file_locations l \
+              WHERE l.asset_id = a.id AND l.availability != 'missing' \
+              ORDER BY l.availability = 'online' DESC, l.rowid LIMIT 1), \
+             (SELECT p.status FROM previews p \
+              WHERE p.asset_id = a.id AND p.generator_version = :generator) \
              FROM content_assets a \
              WHERE EXISTS (SELECT 1 FROM file_locations l \
               WHERE l.asset_id = a.id AND l.availability != 'missing')",
@@ -74,10 +91,13 @@ macro_rules! browse_sql {
     };
 }
 
-const FIRST_PAGE: &str = browse_sql!("", "?1");
-const NEXT_PAGE: &str = browse_sql!(" AND (a.discovered_at, a.id) > (?1, ?2)", "?3");
+const FIRST_PAGE: &str = browse_sql!("", ":fetch");
+const NEXT_PAGE: &str = browse_sql!(
+    " AND (a.discovered_at, a.id) > (:discovered_at, :asset_id)",
+    ":fetch"
+);
 
-type BrowseRow = (String, String, i64, i64, bool);
+type BrowseRow = (String, String, i64, i64, bool, String, Option<String>);
 
 fn browse_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BrowseRow> {
     Ok((
@@ -86,6 +106,8 @@ fn browse_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BrowseRow> {
         row.get(2)?,
         row.get(3)?,
         row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
     ))
 }
 
@@ -101,12 +123,20 @@ pub(crate) fn browse_assets(
     let rows: Vec<BrowseRow> = match after {
         None => connection
             .prepare_cached(FIRST_PAGE)?
-            .query_map([fetch], browse_row)?
+            .query_map(
+                named_params! {":fetch": fetch, ":generator": PREVIEW_GENERATOR_VERSION},
+                browse_row,
+            )?
             .collect::<Result<_, _>>()?,
         Some(cursor) => connection
             .prepare_cached(NEXT_PAGE)?
             .query_map(
-                params![cursor.discovered_at, cursor.asset_id.to_string(), fetch],
+                named_params! {
+                    ":discovered_at": cursor.discovered_at,
+                    ":asset_id": cursor.asset_id.to_string(),
+                    ":fetch": fetch,
+                    ":generator": PREVIEW_GENERATOR_VERSION,
+                },
                 browse_row,
             )?
             .collect::<Result<_, _>>()?,
@@ -126,7 +156,7 @@ pub(crate) fn browse_assets(
 }
 
 fn library_asset(row: BrowseRow) -> Result<LibraryAsset, DbError> {
-    let (id, discovered_at, byte_length, copies, online) = row;
+    let (id, discovered_at, byte_length, copies, online, display_path, preview) = row;
     Ok(LibraryAsset {
         asset_id: Uuid::parse_str(&id)?,
         discovered_at,
@@ -138,6 +168,13 @@ fn library_asset(row: BrowseRow) -> Result<LibraryAsset, DbError> {
             AssetAvailability::Online
         } else {
             AssetAvailability::Offline
+        },
+        display_path,
+        preview: match preview.as_deref() {
+            None => PreviewState::Pending,
+            Some("ready") => PreviewState::Ready,
+            Some("failed") => PreviewState::Failed,
+            Some(_) => return Err(DbError::InvalidStoredValue("previews.status")),
         },
     })
 }

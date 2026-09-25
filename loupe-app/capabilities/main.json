@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The library window: read the library, add and rescan sources, and receive refresh events. No filesystem, shell, or network access.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-dashboard",
+    "allow-list-sources",
+    "allow-add-source",
+    "allow-rescan-source",
+    "allow-list-assets",
+    "allow-get-asset"
+  ]
+}

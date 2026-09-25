@@ -11,7 +11,7 @@ This file summarizes progress against the delivery order in `docs/implementation
 | 1. Bonsai feasibility gate | **Closed by owner decision** (ADR 0004). CUDA passed the technical run and quality review, with prompt v3 frozen as the default. CPU passed the technical run and is a quality-unverified fallback. Package smoke tests remain before certification. |
 | 2. Core library | **Mostly done.** See below. |
 | 3. Preview and XMP | **In progress.** Read-only XMP import is implemented and tested. The LibRaw preview worker, its process supervisor, the preview cache and the `preview_generation` job are implemented. The full pipeline produced 181 previews for 182 owner RAW/DNG files under WSL, with originals verified unchanged; the one failure is a JPEG XL DNG. Remaining: OS memory limits and Job Object cleanup, cache eviction, and a native Windows build. |
-| 4. Application integration | **Unblocked** by the owner's gate decision (ADR 0004). The Tauri shell and UI are next. |
+| 4. Application integration | **In progress.** The Tauri 2 shell and React UI (Library grid, detail panel, Folders, Activity) run on scan, hash and preview data. A per-user NSIS installer builds natively on Windows. Search, XMP keywords in the UI, AI inference and the analysis-scope controls remain. |
 | 5. Native release gates | Not started. |
 
 The owner closed the feasibility gate on 2026-09-24. CUDA is the default backend. CPU is a labeled, quality-unverified fallback. The UI and inference integration may proceed.
@@ -56,6 +56,12 @@ Relevant ADRs:
 - `location_keywords`, `xmp_states`, `previews`, `analyses` and other tables are added when their milestones need them.
 
 ## Verification
+
+Native Windows on 2026-09-24 (MSVC 14.44, Windows SDK 10.0.26100, Rust 1.98.1):
+
+- `scripts/test-windows.ps1`: clippy with `-D warnings` and 207 workspace tests pass. This includes LibRaw, zlib and SQLite compiled with MSVC and `winapi-util` file identity. Two Windows differences were fixed: directories cannot be opened as files, and `SystemTime` has 100 ns resolution.
+- `scripts/build-windows-installer.sh`: builds `Loupe_0.1.0_x64-setup.exe` (3.6 MB, unsigned, per-user NSIS, bundling `loupe-preview-worker.exe`). Manual install and smoke testing is pending.
+
 
 Last full run under WSL (Linux, ext4 temporary directories) on 2026-09-24, after the native CPU benchmark finished:
 

@@ -5,7 +5,7 @@ use loupe_core::preview::{
     RawMetadata,
 };
 use loupe_core::{CacheRelativePath, ContentHash, JobKind, PathKey};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
 use crate::{Database, DbError};
@@ -220,6 +220,19 @@ impl Database {
 
     /// The current generator's preview record for `asset_id`.
     pub fn preview(&self, asset_id: Uuid) -> Result<Option<PreviewRecord>, DbError> {
+        read_preview(&self.connection, asset_id)
+    }
+
+    pub fn raw_metadata(&self, asset_id: Uuid) -> Result<Option<RawMetadata>, DbError> {
+        read_raw_metadata(&self.connection, asset_id)
+    }
+}
+
+pub(crate) fn read_preview(
+    connection: &Connection,
+    asset_id: Uuid,
+) -> Result<Option<PreviewRecord>, DbError> {
+    {
         type Row = (
             String,
             Option<String>,
@@ -228,8 +241,7 @@ impl Database {
             Option<String>,
             Option<String>,
         );
-        let row: Option<Row> = self
-            .connection
+        let row: Option<Row> = connection
             .query_row(
                 "SELECT status, origin, preview_path, preview_sha256, thumbnail_path, \
                  thumbnail_sha256, preview_width, preview_height, preview_bytes, \
@@ -320,9 +332,14 @@ impl Database {
             )?,
         }))
     }
+}
 
-    pub fn raw_metadata(&self, asset_id: Uuid) -> Result<Option<RawMetadata>, DbError> {
-        self.connection
+pub(crate) fn read_raw_metadata(
+    connection: &Connection,
+    asset_id: Uuid,
+) -> Result<Option<RawMetadata>, DbError> {
+    {
+        connection
             .query_row(
                 "SELECT camera_make, camera_model, lens, captured_at, iso, shutter_seconds, \
                  aperture, focal_length_mm, raw_width, raw_height \

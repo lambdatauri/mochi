@@ -37,7 +37,7 @@ pub use nvidia::{
 };
 pub use paths::{
     CaseSensitivity, NativePathCodec, NativePlatformPaths, PathKeyError, PlatformPathsError,
-    is_within, path_from_key, path_key, roots_overlap,
+    display_path, is_within, path_from_key, path_key, roots_overlap,
 };
 pub use support::{
     GpuRequirement, GpuVendor, Incompatibility, MatchOutcome, Requirement, RowMatch, SupportRow,
