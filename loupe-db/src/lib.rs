@@ -18,7 +18,7 @@ const ANNOTATIONS_MIGRATION: &str = include_str!("../migrations/0008_annotations
 const SCHEMA_VERSION: i64 = 8;
 
 mod annotations;
-pub use annotations::NewAnalysis;
+pub use annotations::{NewAnalysis, TagEdits};
 mod jobs;
 pub use jobs::MAX_JOB_ATTEMPTS;
 mod probes;

@@ -4,7 +4,7 @@
 
 use loupe_core::annotations::{
     AnnotationLayers, EditOp, LightroomKeyword, Projection, RuleKind, Vocabulary, VocabularyRule,
-    check_category, normalize_tags, project,
+    category_edits_for, check_category, check_description, normalize_tags, project,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
@@ -100,6 +100,108 @@ impl Database {
     }
 }
 
+/// One per-image tag change. `restore` deletes the edit row, returning the
+/// tag to what the other layers say.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TagEdits {
+    pub add: Vec<String>,
+    pub remove: Vec<String>,
+    pub restore: Vec<String>,
+}
+
+impl Database {
+    pub fn set_description_override(
+        &mut self,
+        asset_id: Uuid,
+        description: &str,
+    ) -> Result<(), DbError> {
+        let description = check_description(description)?;
+        self.edit(asset_id, move |connection, asset| {
+            connection.execute(
+                "INSERT INTO asset_description_overrides(asset_id, description) VALUES (?1, ?2) \
+                 ON CONFLICT(asset_id) DO UPDATE SET description = excluded.description, \
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                params![asset, description],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn revert_description(&mut self, asset_id: Uuid) -> Result<(), DbError> {
+        self.edit(asset_id, |connection, asset| {
+            connection.execute(
+                "DELETE FROM asset_description_overrides WHERE asset_id = ?1",
+                [asset],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn edit_asset_tags(&mut self, asset_id: Uuid, edits: &TagEdits) -> Result<(), DbError> {
+        let add = normalize_tags(&edits.add)?;
+        let remove = normalize_tags(&edits.remove)?;
+        let restore = normalize_tags(&edits.restore)?;
+        self.edit(asset_id, move |connection, asset| {
+            for tag in &restore {
+                connection.execute(
+                    "DELETE FROM asset_tag_edits WHERE asset_id = ?1 AND keyword_id = \
+                     (SELECT id FROM keywords WHERE normalized = ?2)",
+                    params![asset, tag],
+                )?;
+            }
+            for (tags, op) in [(&add, EditOp::Add), (&remove, EditOp::Remove)] {
+                for tag in tags {
+                    let keyword = keyword_id(connection, tag, tag)?;
+                    set_tag_edit(connection, asset, &keyword, op)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Set the image's categories; they are stored as edits relative to the
+    /// current analysis so re-analysis keeps the user's choice.
+    pub fn edit_asset_categories(
+        &mut self,
+        asset_id: Uuid,
+        categories: &[String],
+    ) -> Result<(), DbError> {
+        let desired = categories.to_vec();
+        self.edit(asset_id, move |connection, asset| {
+            let (layers, _) = load_layers(connection, asset)?;
+            let edits = category_edits_for(&layers.ai_categories, &desired)?;
+            connection.execute(
+                "DELETE FROM asset_category_edits WHERE asset_id = ?1",
+                [asset],
+            )?;
+            for (category, op) in &edits {
+                connection.execute(
+                    "INSERT INTO asset_category_edits(asset_id, category, op) VALUES (?1, ?2, ?3)",
+                    params![asset, category, op.as_str()],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Apply `change` and rebuild the projection in one transaction.
+    fn edit(
+        &mut self,
+        asset_id: Uuid,
+        change: impl FnOnce(&Connection, &str) -> Result<(), DbError>,
+    ) -> Result<(), DbError> {
+        let asset = asset_id.to_string();
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_asset(&transaction, &asset)?;
+        change(&transaction, &asset)?;
+        refresh(&transaction, &asset)?;
+        transaction.commit()?;
+        Ok(())
+    }
+}
+
 pub(crate) fn require_asset(connection: &Connection, asset: &str) -> Result<(), DbError> {
     let exists: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM content_assets WHERE id = ?1)",
@@ -131,8 +233,6 @@ pub(crate) fn keyword_id(
     )?)
 }
 
-// Used by Task 5's tag edit commands.
-#[allow(dead_code)]
 pub(crate) fn set_tag_edit(
     connection: &Connection,
     asset: &str,
@@ -368,8 +468,8 @@ pub(crate) fn refresh(connection: &Connection, asset: &str) -> Result<Projection
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::{analyze, analyze_with, key, register};
-    use crate::{Database, DbError};
+    use crate::test_support::{analyze, analyze_with, key, register, strings};
+    use crate::{Database, DbError, TagEdits};
 
     /// `normalized:origin` for each projected keyword, sorted.
     fn keywords(db: &Database, asset: uuid::Uuid) -> Vec<String> {
@@ -478,5 +578,113 @@ mod tests {
             db.record_analysis(asset, &analysis(&tags, &unknown)),
             Err(DbError::Annotation(_))
         ));
+    }
+
+    fn categories(db: &Database, asset: uuid::Uuid) -> Vec<String> {
+        let mut statement = db
+            .connection
+            .prepare("SELECT category FROM asset_categories WHERE asset_id = ?1 ORDER BY category")
+            .unwrap();
+        statement
+            .query_map([asset.to_string()], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    fn edits(add: &[&str], remove: &[&str], restore: &[&str]) -> TagEdits {
+        TagEdits {
+            add: strings(add),
+            remove: strings(remove),
+            restore: strings(restore),
+        }
+    }
+
+    #[test]
+    fn user_edits_survive_reanalysis_with_the_same_and_a_new_model() {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let asset = register(&mut db, source, "a.cr3", 1, 0);
+        analyze(&mut db, asset, &["dog", "grass"], &["animals"]);
+        db.edit_asset_tags(asset, &edits(&["Rex"], &["grass"], &[]))
+            .unwrap();
+        db.set_description_override(asset, " My dog Rex. ").unwrap();
+        db.edit_asset_categories(asset, &strings(&["animals", "people"]))
+            .unwrap();
+        for model in ["bonsai-27b-q1", "custom-gguf"] {
+            analyze_with(
+                &mut db,
+                asset,
+                model,
+                &["dog", "grass", "ball"],
+                &["animals"],
+            );
+            assert_eq!(
+                keywords(&db, asset),
+                ["ball:loupe_ai", "dog:loupe_ai", "rex:loupe_user"]
+            );
+            assert_eq!(categories(&db, asset), ["animals", "people"]);
+            assert_eq!(db.search_assets("Rex", None, 10).unwrap().len(), 1);
+            assert!(db.search_assets("grass", None, 10).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn restore_and_revert_return_to_the_ai_layer() {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let asset = register(&mut db, source, "a.cr3", 1, 0);
+        analyze(&mut db, asset, &["dog", "grass"], &["animals"]);
+        db.edit_asset_tags(asset, &edits(&[], &["grass"], &[]))
+            .unwrap();
+        db.set_description_override(asset, "Edited.").unwrap();
+        db.edit_asset_tags(asset, &edits(&[], &[], &["grass"]))
+            .unwrap();
+        db.revert_description(asset).unwrap();
+        assert_eq!(keywords(&db, asset).len(), 2);
+        assert_eq!(db.search_assets("grass", None, 10).unwrap().len(), 1);
+        assert!(db.search_assets("Edited", None, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn duplicate_copies_share_edits() {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let first = register(&mut db, source, "a.cr3", 1, 0);
+        let copy = register(&mut db, source, "backup/a.cr3", 1, 0);
+        assert_eq!(first, copy);
+        db.edit_asset_tags(first, &edits(&["rex"], &[], &[]))
+            .unwrap();
+        assert_eq!(keywords(&db, copy), ["rex:loupe_user"]);
+        let document: String = db
+            .connection
+            .query_row(
+                "SELECT folder FROM search_documents WHERE asset_id = ?1",
+                [first.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(document, "backup");
+    }
+
+    #[test]
+    fn invalid_edits_change_nothing() {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let asset = register(&mut db, source, "a.cr3", 1, 0);
+        analyze(&mut db, asset, &["dog"], &["animals"]);
+        assert!(matches!(
+            db.edit_asset_categories(asset, &[]),
+            Err(DbError::Annotation(_))
+        ));
+        assert!(matches!(
+            db.edit_asset_tags(asset, &edits(&["  "], &[], &[])),
+            Err(DbError::Annotation(_))
+        ));
+        assert!(matches!(
+            db.set_description_override(uuid::Uuid::new_v4(), "x"),
+            Err(DbError::UnknownAsset)
+        ));
+        assert_eq!(categories(&db, asset), ["animals"]);
     }
 }
