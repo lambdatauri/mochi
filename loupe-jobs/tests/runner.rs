@@ -255,6 +255,10 @@ async fn cancelling_a_running_job_interrupts_its_handler() {
     let (trigger, signal) = shutdown_channel();
     let running = tokio::spawn(runner.run(signal));
     harness.wait_for(id, JobState::Running).await;
+    // The claim is persisted before the runner registers the running job.
+    while control.running_jobs(JobKind::AiAnalysis).is_empty() {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
     assert_eq!(control.running_jobs(JobKind::AiAnalysis).len(), 1);
     assert!(!control.cancel(Uuid::new_v4()));
     assert!(control.cancel(id));
