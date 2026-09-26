@@ -73,7 +73,7 @@ pub use views::{
     AssetDetail, Dashboard, IndexingProgress, LocationAvailability, LocationView, QueueDepth,
     SourceSummary,
 };
-pub use writer::{DatabaseWriter, WriterError, WriterThread};
+pub use writer::{DatabaseWriter, WriteGeneration, WriterError, WriterThread};
 
 #[derive(Debug, Error)]
 pub enum DbError {

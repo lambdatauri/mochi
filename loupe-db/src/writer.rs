@@ -7,6 +7,8 @@
 
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 
 use loupe_core::{
@@ -31,10 +33,28 @@ pub enum WriterError {
     Database(#[from] DbError),
 }
 
+/// Counts commands the writer has completed, so readers can tell when their
+/// projections of the database may be out of date. It is bumped before the
+/// caller is answered, so a caller that saw its write finish also sees the
+/// new generation. A panicking command rolls back and is not counted.
+#[derive(Clone, Debug, Default)]
+pub struct WriteGeneration(Arc<AtomicU64>);
+
+impl WriteGeneration {
+    pub fn current(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn bump(&self) {
+        self.0.fetch_add(1, Ordering::Release);
+    }
+}
+
 /// Cloneable handle to the writer thread.
 #[derive(Clone, Debug)]
 pub struct DatabaseWriter {
     sender: mpsc::Sender<Command>,
+    generation: WriteGeneration,
 }
 
 /// Joins the writer thread once every handle is dropped.
@@ -52,6 +72,7 @@ impl WriterThread {
 impl DatabaseWriter {
     pub fn spawn(mut database: Database) -> io::Result<(Self, WriterThread)> {
         let (sender, mut receiver) = mpsc::channel::<Command>(COMMAND_CAPACITY);
+        let generation = WriteGeneration::default();
         let thread = thread::Builder::new()
             .name("loupe-db-writer".to_owned())
             .spawn(move || {
@@ -61,7 +82,12 @@ impl DatabaseWriter {
                     let _ = catch_unwind(AssertUnwindSafe(|| command(&mut database)));
                 }
             })?;
-        Ok((Self { sender }, WriterThread(thread)))
+        Ok((Self { sender, generation }, WriterThread(thread)))
+    }
+
+    /// The generation bumped after every command this writer completes.
+    pub fn generation(&self) -> WriteGeneration {
+        self.generation.clone()
     }
 
     /// Run `command` on the writer thread.
@@ -71,9 +97,12 @@ impl DatabaseWriter {
         F: FnOnce(&mut Database) -> R + Send + 'static,
     {
         let (reply, response) = oneshot::channel();
+        let generation = self.generation.clone();
         self.sender
             .send(Box::new(move |database| {
-                let _ = reply.send(command(database));
+                let result = command(database);
+                generation.bump();
+                let _ = reply.send(result);
             }))
             .await
             .map_err(|_| WriterError::Stopped)?;
@@ -91,9 +120,12 @@ impl DatabaseWriter {
         F: FnOnce(&mut Database) -> R + Send + 'static,
     {
         let (reply, response) = oneshot::channel();
+        let generation = self.generation.clone();
         self.sender
             .blocking_send(Box::new(move |database| {
-                let _ = reply.send(command(database));
+                let result = command(database);
+                generation.bump();
+                let _ = reply.send(result);
             }))
             .map_err(|_| WriterError::Stopped)?;
         response.blocking_recv().map_err(|_| WriterError::Stopped)
@@ -239,6 +271,20 @@ mod tests {
 
     fn writer() -> (DatabaseWriter, super::WriterThread) {
         DatabaseWriter::spawn(Database::open_in_memory_for_tests()).unwrap()
+    }
+
+    #[test]
+    fn every_command_bumps_the_write_generation() {
+        let (writer, thread) = writer();
+        let generation = writer.generation();
+        let before = generation.current();
+        writer.call_blocking(|_| ()).unwrap();
+        assert_eq!(generation.current(), before + 1);
+        let panicked = writer.call_blocking(|_| -> () { panic!("boom") });
+        assert!(matches!(panicked, Err(WriterError::Stopped)));
+        assert_eq!(generation.current(), before + 1);
+        drop(writer);
+        thread.join();
     }
 
     #[tokio::test]
