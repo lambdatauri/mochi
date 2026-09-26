@@ -583,7 +583,7 @@ it("hides filter options with no matches unless they are selected", async () => 
   expect(screen.getByText("March")).toBeInTheDocument();
 });
 
-it("dims filter counts while they are stale and refreshes them when the index is ready", async () => {
+it("refreshes stale filter counts when the index is ready without dimming them", async () => {
   let stale = true;
   invoke.mockImplementation((command: string) => {
     if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
@@ -597,15 +597,15 @@ it("dims filter counts while they are stale and refreshes them when the index is
   </ToastProvider></ThemeProvider>);
   await screen.findByText("EOS 5D");
   const panel = screen.getByText("Filters").closest("details");
-  expect(panel).toHaveAttribute("aria-busy", "true");
-  expect(panel).toHaveClass("updating");
+  // Stale counts still apply the current filter; only library changes are pending.
+  await waitFor(() => expect(panel).toHaveAttribute("aria-busy", "false"));
   const calls = invoke.mock.calls.filter(([command]) => command === "get_library_facets").length;
   stale = false;
   await waitFor(() => expect(listeners.has("facets-ready")).toBe(true));
   listeners.get("facets-ready")?.({ payload: null });
   await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === "get_library_facets").length)
     .toBeGreaterThan(calls));
-  await waitFor(() => expect(panel).toHaveAttribute("aria-busy", "false"));
+  await waitFor(() => expect(screen.getByText("EOS 5D")).toBeInTheDocument());
   expect(panel).not.toHaveClass("updating");
 });
 

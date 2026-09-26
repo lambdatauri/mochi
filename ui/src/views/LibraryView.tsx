@@ -54,7 +54,7 @@ function Facet({ title, values, field, filter, onToggle, children }: {
 
 function FilterPanel({ filter, facets, error, busy, onToggle }: {
   filter: LibraryFilterDto; facets: LibraryFacetsDto | null; error: string | null;
-  /** Counts shown are being recalculated. */
+  /** Counts for a new selection are on their way. */
   busy: boolean;
   onToggle: (field: FilterField, value: string | number) => void;
 }) {
@@ -219,7 +219,7 @@ export function LibraryView({
   };
 
   return <div className="library">
-    <FilterPanel filter={filter} facets={facets} error={facetError} busy={facetsPending || (facets?.stale ?? false)}
+    <FilterPanel filter={filter} facets={facets} error={facetError} busy={facetsPending}
       onToggle={(field, value) => setFilter((current) => toggleFilterValue(current, field, value))} />
     <div className="library-main">
       <header className="page-header"><h1>Library</h1>{dashboard && <span className="muted">
