@@ -30,6 +30,14 @@ impl IsoBucket {
             Self::VeryHigh => "m.iso > 3200",
         }
     }
+    pub(crate) fn matches(self, iso: f64) -> bool {
+        match self {
+            Self::Low => iso <= 200.0,
+            Self::Medium => iso > 200.0 && iso <= 800.0,
+            Self::High => iso > 800.0 && iso <= 3200.0,
+            Self::VeryHigh => iso > 3200.0,
+        }
+    }
     /// Human-readable name shown in the filter panel.
     pub const fn label(self) -> &'static str {
         match self {
@@ -49,6 +57,14 @@ pub enum ApertureBucket {
     Narrow,
 }
 impl ApertureBucket {
+    pub(crate) fn matches(self, f: f64) -> bool {
+        match self {
+            Self::Fast => f <= 2.0,
+            Self::Wide => f > 2.0 && f <= 4.0,
+            Self::Standard => f > 4.0 && f <= 8.0,
+            Self::Narrow => f > 8.0,
+        }
+    }
     pub const fn id(self) -> &'static str {
         match self {
             Self::Fast => "aperture-0-2",
@@ -84,6 +100,14 @@ pub enum FocalBucket {
     SuperTelephoto,
 }
 impl FocalBucket {
+    pub(crate) fn matches(self, mm: f64) -> bool {
+        match self {
+            Self::UltraWide => mm <= 24.0,
+            Self::Normal => mm > 24.0 && mm <= 70.0,
+            Self::Telephoto => mm > 70.0 && mm <= 200.0,
+            Self::SuperTelephoto => mm > 200.0,
+        }
+    }
     pub const fn id(self) -> &'static str {
         match self {
             Self::UltraWide => "focal-0-24",

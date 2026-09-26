@@ -173,7 +173,7 @@ pub async fn get_library_facets(
 ) -> CommandResult<LibraryFacetsDto> {
     let filter = LibraryFilter::try_from(filter.unwrap_or_default())?;
     read(&state, move |reader| {
-        reader.library_facets(&filter).map(Into::into)
+        reader.facet_counts_uncached(&filter).map(Into::into)
     })
     .await
 }
