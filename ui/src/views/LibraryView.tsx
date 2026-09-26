@@ -12,7 +12,7 @@ import { TagInput } from "../components/TagInput";
 import { useToast } from "../components/Toast";
 import { useAnalyze } from "../useAnalyze";
 import { emptyFilter, filterChips, isFilterEmpty, toggleFilterValue, type FilterField } from "../filters";
-import { plural } from "../format";
+import { formatCount, plural } from "../format";
 import { useLibrary } from "../useLibrary";
 import { AssetPanel } from "./AssetPanel";
 
@@ -83,11 +83,13 @@ function FilterPanel({ filter, facets, error, onToggle }: {
   </details>;
 }
 
-export function LibraryView({ dashboard, initialFilter, groupName, onFilterChange, onOpenGroup, onOpenActivity }: {
+export function LibraryView({
+  dashboard, initialFilter, groupName, onFilterChange, onOpenGroup, onOpenActivity, onOpenFolders,
+}: {
   dashboard: DashboardDto | null; initialFilter: LibraryFilterDto; groupName?: string | undefined;
   /** Reports every applied filter, including a cleared one, to the owner of the filter state. */
   onFilterChange: (filter: LibraryFilterDto) => void;
-  onOpenGroup: (id: string) => void; onOpenActivity: () => void;
+  onOpenGroup: (id: string) => void; onOpenActivity: () => void; onOpenFolders: () => void;
 }) {
   const { showToast } = useToast();
   const { analyze, pending: analyzing } = useAnalyze(onOpenActivity);
@@ -229,8 +231,18 @@ export function LibraryView({ dashboard, initialFilter, groupName, onFilterChang
       {error && <p className="notice" role="alert">{error}</p>}
       <AssetGrid assets={assets} hasMore={hasMore} loadMore={loadMore} activeId={activeId}
         onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle} resetKey={filter}
-        empty={<p className="muted">{loading ? "Loading…" : error ? "Images could not be loaded."
-          : !isFilterEmpty(filter) ? "No images match your filters." : "No images yet. Add a folder to start indexing."}</p>} />
+        empty={loading || error || !isFilterEmpty(filter) ? <p className="muted">{loading ? "Loading…"
+          : error ? "Images could not be loaded." : "No images match your filters."}</p>
+          : <div className="empty">
+            <h2>Your library is empty</h2>
+            <p>Add a photo folder and Loupe will index its images here.</p>
+            <div className="empty-actions">
+              <button type="button" onClick={onOpenFolders}>Add folder</button>
+              {dashboard && dashboard.orphanedImages > 0 && <button type="button"
+                onClick={() => setFilter((current) => ({ ...current, includeOrphaned: true }))}>
+                View orphaned files ({formatCount(dashboard.orphanedImages)})</button>}
+            </div>
+          </div>} />
     </div>
     {activeId && <AssetPanel assetId={activeId} version={dashboard} onClose={() => setActiveId(null)} />}
     {dialog && <Dialog title={dialog === "create" ? "Create group" : "Add to group"} onClose={() => { if (!pending) setDialog(null); }}>

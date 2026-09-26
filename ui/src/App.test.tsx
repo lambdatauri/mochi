@@ -78,6 +78,46 @@ it("opens on folder onboarding when the library has no sources", async () => {
   expect(screen.getByRole("button", { name: "Add folder…" })).toBeEnabled();
 });
 
+it("opens an explicit empty Library when there are no folders", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({}));
+    if (command === "list_sources") return Promise.resolve([]);
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    return Promise.reject(new Error(command));
+  });
+  const user = userEvent.setup();
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await screen.findByText("Add your photo folders");
+  await user.click(screen.getByRole("button", { name: "Library" }));
+  expect(await screen.findByText("Your library is empty")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Library" })).toHaveAttribute("aria-current", "page");
+  expect(screen.queryByRole("button", { name: /View orphaned files/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Add folder" }));
+  expect(await screen.findByText("Add your photo folders")).toBeInTheDocument();
+});
+
+it("offers orphaned files from the empty Library", async () => {
+  invoke.mockImplementation((command: string, args?: { filter?: { includeOrphaned: boolean } | null }) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ orphanedImages: 3 }));
+    if (command === "list_sources") return Promise.resolve([]);
+    if (command === "list_assets") {
+      return Promise.resolve(args?.filter?.includeOrphaned
+        ? { assets: [{ id: "o1", name: "LOST.NEF", displayPath: "old/LOST.NEF", fileCopies: 1, online: false,
+          orphaned: true, preview: "ready" }], next: null }
+        : { assets: [], next: null });
+    }
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    return Promise.reject(new Error(command));
+  });
+  const user = userEvent.setup();
+  render(<ThemeProvider><App /></ThemeProvider>);
+  // Orphans exist, so the first launch opens the Library rather than onboarding.
+  expect(await screen.findByText("Your library is empty")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "View orphaned files (3)" }));
+  expect(await screen.findByText("LOST.NEF")).toBeInTheDocument();
+});
+
 it("shows images and their details without exposing file paths to image URLs", async () => {
   const page: AssetPageDto = {
     assets: [

@@ -126,7 +126,8 @@ it("hides orphaned files until the user asks to see them", async () => {
   });
   render(<ThemeProvider><ToastProvider>
     <LibraryView dashboard={{ ...dashboard(analysis({})), orphanedImages: 1 }} initialFilter={emptyFilter()}
-      onFilterChange={() => undefined} onOpenGroup={() => undefined} onOpenActivity={() => undefined} />
+      onFilterChange={() => undefined} onOpenGroup={() => undefined} onOpenActivity={() => undefined}
+      onOpenFolders={() => undefined} />
   </ToastProvider></ThemeProvider>);
   const toggle = await screen.findByRole("checkbox", { name: /Show orphaned files/ });
   expect(toggle).not.toBeChecked();

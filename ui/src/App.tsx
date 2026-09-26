@@ -53,8 +53,13 @@ export function App() {
   // view replaces the filter, such as Show in Library.
   const [library, setLibrary] = useState<{ filter: LibraryFilterDto; groupName?: string; opened: number }>(
     () => ({ filter: emptyFilter(), opened: 0 }));
-  const empty = dashboard !== null && dashboard.sources === 0;
-  const active = empty && section === "library" ? "sources" : section;
+  // A first launch with nothing indexed opens on folder onboarding. This runs
+  // once, so the Library stays reachable afterwards and shows its empty state.
+  const [landed, setLanded] = useState(false);
+  if (!landed && dashboard !== null) {
+    setLanded(true);
+    if (dashboard.sources === 0 && dashboard.orphanedImages === 0) setSection("sources");
+  }
 
   return (
     <ToastProvider>
@@ -65,8 +70,8 @@ export function App() {
           <button
             key={id}
             type="button"
-            className={id === active ? "nav-item active" : "nav-item"}
-            aria-current={id === active ? "page" : undefined}
+            className={id === section ? "nav-item active" : "nav-item"}
+            aria-current={id === section ? "page" : undefined}
             onClick={() => setSection(id)}
           >
             <NavIcon section={id} />{label}
@@ -81,34 +86,35 @@ export function App() {
             </>
           )}
         </div>
-        <button type="button" className={active === "settings" ? "nav-item active" : "nav-item"}
-          aria-current={active === "settings" ? "page" : undefined}
+        <button type="button" className={section === "settings" ? "nav-item active" : "nav-item"}
+          aria-current={section === "settings" ? "page" : undefined}
           onClick={() => setSection("settings")}>
           <NavIcon section="settings" />Settings
         </button>
       </nav>
       <main className="content">
-        {active === "library" && <LibraryView key={library.opened} dashboard={dashboard}
+        {section === "library" && <LibraryView key={library.opened} dashboard={dashboard}
           initialFilter={library.filter} groupName={library.groupName}
           onFilterChange={(filter) => setLibrary((current) => current.filter === filter ? current
             : { ...current, filter })}
           onOpenGroup={(id) => { setGroupId(id); setSection("groups"); }}
-          onOpenActivity={() => setSection("activity")} />}
-        {active === "groups" && <GroupsView groupId={groupId} onOpenGroup={setGroupId}
+          onOpenActivity={() => setSection("activity")}
+          onOpenFolders={() => setSection("sources")} />}
+        {section === "groups" && <GroupsView groupId={groupId} onOpenGroup={setGroupId}
           onOpenActivity={() => setSection("activity")}
           onShowInLibrary={(id, name) => {
             setLibrary((current) => ({ filter: { ...emptyFilter(), groupId: id }, groupName: name,
               opened: current.opened + 1 }));
             setSection("library");
           }} />}
-        {active === "sources" && <SourcesView dashboard={dashboard} onShowOrphans={() => {
+        {section === "sources" && <SourcesView dashboard={dashboard} onShowOrphans={() => {
           setLibrary((current) => ({ filter: { ...emptyFilter(), includeOrphaned: true },
             opened: current.opened + 1 }));
           setSection("library");
         }} />}
-        {active === "activity" && <ActivityView dashboard={dashboard}
+        {section === "activity" && <ActivityView dashboard={dashboard}
           onOpenLibrary={() => setSection("library")} />}
-        {active === "settings" && <SettingsView />}
+        {section === "settings" && <SettingsView />}
       </main>
     </div>
     </ToastProvider>
