@@ -618,7 +618,7 @@ Library:
 - Virtualized thumbnail grid.
 - Full-text search across description, tags, categories, filename, and folder.
 - Source, folder, status, category, and tag filters.
-- Dynamic facets built from the indexed data, grouped as Date (capture year and month, camera clock), Camera (model, lens), Exposure (ISO, aperture, focal-length buckets), Tags, and Categories. Values are OR-ed within a facet and AND-ed across facets; each count reflects the other active facets. Active filters show as removable chips (ADR 0008).
+- Dynamic facets built from the indexed data, grouped as Date (capture year and month, camera clock), Camera (model, lens), Exposure (ISO, aperture, focal-length buckets), Tags, and Categories. Values are OR-ed within a facet and AND-ed across facets; each count reflects the other active facets. Active filters show as removable chips (ADR 0008). Counts are served from a disposable in-memory projection rebuilt from SQLite, and the panel dims while counts for a new selection are pending (ADR 0013).
 - A checkbox on each tile for multi-selection, with **Create group** and **Add to group** in the selection bar.
 - Multi-selection with an **Analyze** action and a folder tree with **Analyze folder**.
 - **Select all matching** extends a selection to the current search and filters without loading every ID into the UI.

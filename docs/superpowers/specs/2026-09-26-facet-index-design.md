@@ -1,6 +1,6 @@
 # In-memory facet index
 
-Date: 2026-09-26. Status: approved design, awaiting implementation plan.
+Date: 2026-09-26. Status: implemented; see ADR 0013 for the as-built decisions and the notes below.
 
 ## Problem
 
@@ -123,3 +123,11 @@ UI: the panel is busy and dimmed while stale; `facets-ready` triggers a re-fetch
 ## Documentation
 
 With the implementation: ADR 0013 records the measurements and the choice, and `docs/implementation-plan.md` §Library facets notes that counts are served from the in-memory projection.
+
+## As-built notes
+
+- Group membership and the text query both resolve through SQLite at request time into a row mask; the snapshot holds no group spans.
+- The writer bumps the generation after each completed command and before answering the caller; panicking commands roll back and are not counted.
+- A rebuild builds once. A snapshot that is stale again is rebuilt on the next request, not in a loop.
+- The panel dims only while counts for a new selection are pending. Stale counts still apply the current filter and refresh on `facets-ready`, because during indexing every snapshot is stale again almost immediately.
+- The WAL is truncated when the writer's queue drains and 30 s have passed, instead of after a 5 s idle timer, which avoids a runtime inside the writer thread.
