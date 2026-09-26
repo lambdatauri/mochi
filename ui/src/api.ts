@@ -104,6 +104,10 @@ export const onLibraryChanged = (
 ): Promise<UnlistenFn> =>
   listen<DashboardDto>("library-changed", (event) => callback(event.payload));
 
+/** Fresh filter counts are ready; re-request them for the current filter. */
+export const onFacetsReady = (callback: () => void): Promise<UnlistenFn> =>
+  listen("facets-ready", () => callback());
+
 export const errorMessage = (error: unknown): string =>
   typeof error === "string" ? error : "Something went wrong.";
 

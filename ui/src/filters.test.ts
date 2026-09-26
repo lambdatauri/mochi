@@ -16,7 +16,7 @@ it("uses facet labels for chips and falls back to ids for absent values", () => 
   const filter = { ...emptyFilter(), keywordIds: ["tag-1", "tag-2"], groupId: "group-1", query: "oak" };
   const chips = filterChips(filter, {
     years: [], months: [], cameraModels: [], lenses: [], iso: [], apertures: [],
-    focalLengths: [], tags: [{ id: "tag-1", label: "forest", count: 0 }], categories: [],
+    focalLengths: [], tags: [{ id: "tag-1", label: "forest", count: 0 }], categories: [], stale: false,
   }, "Favorites");
   expect(chips.map((chip) => chip.label)).toEqual(["Search: oak", "Group: Favorites", "forest", "tag-2"]);
 });

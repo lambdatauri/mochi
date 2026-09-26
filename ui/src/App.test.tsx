@@ -27,13 +27,19 @@ vi.mock("@tanstack/react-virtual", () => ({
       Array.from({ length: count }, (_, index) => ({ key: index, index, start: index * 230 })),
   }),
 }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => undefined) }));
+const listeners = new Map<string, (event: { payload: unknown }) => void>();
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (name: string, callback: (event: { payload: unknown }) => void) => {
+    listeners.set(name, callback);
+    return Promise.resolve(() => { listeners.delete(name); });
+  },
+}));
 
 const idle = { queued: 0, running: 0, failed: 0 };
 const facets: LibraryFacetsDto = {
   years: [{ id: "2026", label: "2026", count: 2 }], months: [],
   cameraModels: [{ id: "EOS 5D", label: "EOS 5D", count: 2 }], lenses: [],
-  iso: [], apertures: [], focalLengths: [], tags: [], categories: [],
+  iso: [], apertures: [], focalLengths: [], tags: [], categories: [], stale: false,
 };
 const dashboard = (overrides: Partial<DashboardDto>): DashboardDto => ({
   uniqueImages: 0,
@@ -65,6 +71,7 @@ globalThis.ResizeObserver = class {
 
 beforeEach(() => {
   invoke.mockReset();
+  listeners.clear();
   localStorage.clear();
   document.documentElement.dataset.theme = "system";
 });
@@ -574,4 +581,56 @@ it("hides filter options with no matches unless they are selected", async () => 
   expect(screen.queryByRole("heading", { name: "Aperture" })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Expand 2026" }));
   expect(screen.getByText("March")).toBeInTheDocument();
+});
+
+it("dims filter counts while they are stale and refreshes them when the index is ready", async () => {
+  let stale = true;
+  invoke.mockImplementation((command: string) => {
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve({ ...facets, stale });
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><ToastProvider>
+    <LibraryView dashboard={dashboard({ sources: 1, uniqueImages: 2 })}
+      initialFilter={emptyFilter()} onFilterChange={() => undefined}
+      onOpenGroup={() => undefined} onOpenActivity={() => undefined} onOpenFolders={() => undefined} />
+  </ToastProvider></ThemeProvider>);
+  await screen.findByText("EOS 5D");
+  const panel = screen.getByText("Filters").closest("details");
+  expect(panel).toHaveAttribute("aria-busy", "true");
+  expect(panel).toHaveClass("updating");
+  const calls = invoke.mock.calls.filter(([command]) => command === "get_library_facets").length;
+  stale = false;
+  await waitFor(() => expect(listeners.has("facets-ready")).toBe(true));
+  listeners.get("facets-ready")?.({ payload: null });
+  await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === "get_library_facets").length)
+    .toBeGreaterThan(calls));
+  await waitFor(() => expect(panel).toHaveAttribute("aria-busy", "false"));
+  expect(panel).not.toHaveClass("updating");
+});
+
+it("marks filter counts as updating until the counts for a new selection arrive", async () => {
+  let release: (value: LibraryFacetsDto) => void = () => undefined;
+  invoke.mockImplementation((command: string, args?: { filter?: { cameraModels: string[] } }) => {
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") {
+      if ((args?.filter?.cameraModels.length ?? 0) === 0) return Promise.resolve(facets);
+      return new Promise<LibraryFacetsDto>((resolve) => { release = resolve; });
+    }
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><ToastProvider>
+    <LibraryView dashboard={dashboard({ sources: 1, uniqueImages: 2 })}
+      initialFilter={emptyFilter()} onFilterChange={() => undefined}
+      onOpenGroup={() => undefined} onOpenActivity={() => undefined} onOpenFolders={() => undefined} />
+  </ToastProvider></ThemeProvider>);
+  await screen.findByText("EOS 5D");
+  const panel = screen.getByText("Filters").closest("details");
+  await waitFor(() => expect(panel).toHaveAttribute("aria-busy", "false"));
+  await userEvent.click(screen.getByRole("checkbox", { name: /EOS 5D/ }));
+  expect(panel).toHaveAttribute("aria-busy", "true");
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_library_facets",
+    { filter: expect.objectContaining({ cameraModels: ["EOS 5D"] }) }));
+  release({ ...facets, cameraModels: [{ id: "EOS 5D", label: "EOS 5D", count: 1 }] });
+  await waitFor(() => expect(panel).toHaveAttribute("aria-busy", "false"));
 });

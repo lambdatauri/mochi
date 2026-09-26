@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { api, errorMessage } from "../api";
+import { api, errorMessage, onFacetsReady } from "../api";
 import type { DashboardDto } from "../bindings/DashboardDto";
 import type { FacetValueDto } from "../bindings/FacetValueDto";
 import type { GroupSummaryDto } from "../bindings/GroupSummaryDto";
@@ -52,8 +52,10 @@ function Facet({ title, values, field, filter, onToggle, children }: {
   })}</section>;
 }
 
-function FilterPanel({ filter, facets, error, onToggle }: {
+function FilterPanel({ filter, facets, error, busy, onToggle }: {
   filter: LibraryFilterDto; facets: LibraryFacetsDto | null; error: string | null;
+  /** Counts shown are being recalculated. */
+  busy: boolean;
   onToggle: (field: FilterField, value: string | number) => void;
 }) {
   const [expandedYears, setExpandedYears] = useState<number[]>([]);
@@ -63,7 +65,7 @@ function FilterPanel({ filter, facets, error, onToggle }: {
   const years = [...(facets?.years ?? []).filter((year) => year.count > 0 || filter.years.includes(Number(year.id))),
     ...filter.years.filter((year) => !(facets?.years ?? []).some((item) => item.id === String(year)))
       .map((year) => ({ id: String(year), label: String(year), count: 0 }))];
-  return <details className="filter-panel" open>
+  return <details className={busy ? "filter-panel updating" : "filter-panel"} aria-busy={busy} open>
     <summary>Filters</summary>
     {error && <p role="alert" className="notice">{error}</p>}
     {!facets && !error && <p className="muted">Loading filters…</p>}
@@ -122,6 +124,9 @@ export function LibraryView({
   const facetGeneration = useRef(0);
   const lastFacetRead = useRef(0);
   const previousFacetFilter = useRef(filter);
+  const [facetsPending, setFacetsPending] = useState(false);
+  const [facetsReady, setFacetsReady] = useState(0);
+  const previousFacetsReady = useRef(facetsReady);
   const { assets, hasMore, loadMore, loading, error } = useLibrary(dashboard, filter);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selection, setSelection] = useState<SelectionState>(emptySelection);
@@ -146,15 +151,27 @@ export function LibraryView({
     const request = ++facetGeneration.current;
     const filterChanged = previousFacetFilter.current !== filter;
     previousFacetFilter.current = filter;
-    const wait = filterChanged ? 250 : Math.max(0, lastFacetRead.current + REREAD_INTERVAL_MS - Date.now());
+    if (filterChanged) setFacetsPending(true);
+    // Fresh counts were just announced; fetch them without waiting.
+    const ready = previousFacetsReady.current !== facetsReady;
+    previousFacetsReady.current = facetsReady;
+    const wait = filterChanged ? 250 : ready ? 0
+      : Math.max(0, lastFacetRead.current + REREAD_INTERVAL_MS - Date.now());
     const timer = setTimeout(() => {
       lastFacetRead.current = Date.now();
       void api.facets(filter).then((result) => {
-        if (request === facetGeneration.current) { setFacets(result); setFacetError(null); }
-      }, (reason: unknown) => { if (request === facetGeneration.current) setFacetError(errorMessage(reason)); });
+        if (request === facetGeneration.current) { setFacets(result); setFacetError(null); setFacetsPending(false); }
+      }, (reason: unknown) => {
+        if (request === facetGeneration.current) { setFacetError(errorMessage(reason)); setFacetsPending(false); }
+      });
     }, wait);
     return () => clearTimeout(timer);
-  }, [filter, dashboard]);
+  }, [filter, dashboard, facetsReady]);
+
+  useEffect(() => {
+    const unlisten = onFacetsReady(() => setFacetsReady((tick) => tick + 1));
+    return () => { void unlisten.then((stop) => stop()); };
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -202,7 +219,7 @@ export function LibraryView({
   };
 
   return <div className="library">
-    <FilterPanel filter={filter} facets={facets} error={facetError}
+    <FilterPanel filter={filter} facets={facets} error={facetError} busy={facetsPending || (facets?.stale ?? false)}
       onToggle={(field, value) => setFilter((current) => toggleFilterValue(current, field, value))} />
     <div className="library-main">
       <header className="page-header"><h1>Library</h1>{dashboard && <span className="muted">

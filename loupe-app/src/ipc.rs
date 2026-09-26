@@ -472,6 +472,9 @@ dto! {
         pub focal_lengths: Vec<FacetValueDto>,
         pub tags: Vec<FacetValueDto>,
         pub categories: Vec<FacetValueDto>,
+        /// The library changed since these counts were computed; fresh
+        /// counts follow a `facets-ready` event.
+        pub stale: bool,
     }
 }
 
@@ -831,6 +834,7 @@ impl From<LibraryFacets> for LibraryFacetsDto {
             focal_lengths: facet_values(facets.focal_lengths),
             tags: facet_values(facets.tags),
             categories: facet_values(facets.categories),
+            stale: false,
         }
     }
 }

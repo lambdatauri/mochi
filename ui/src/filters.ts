@@ -30,7 +30,7 @@ export function filterChips(filter: LibraryFilterDto, facets: LibraryFacetsDto |
   if (filter.includeOrphaned) chips.push({ key: "includeOrphaned", label: "Including orphaned files",
     field: "includeOrphaned", value: "true" });
   if (filter.groupId) chips.push({ key: "groupId", label: `Group: ${groupName ?? filter.groupId}`, field: "groupId", value: filter.groupId });
-  const facetKeys: Record<FilterField, keyof LibraryFacetsDto> = {
+  const facetKeys: Record<FilterField, Exclude<keyof LibraryFacetsDto, "stale">> = {
     years: "years", months: "months", cameraModels: "cameraModels", lenses: "lenses",
     iso: "iso", apertures: "apertures", focalLengths: "focalLengths",
     keywordIds: "tags", categories: "categories",
