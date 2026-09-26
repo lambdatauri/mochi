@@ -30,6 +30,15 @@ impl IsoBucket {
             Self::VeryHigh => "m.iso > 3200",
         }
     }
+    /// Human-readable name shown in the filter panel.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Low => "ISO 200 or lower",
+            Self::Medium => "ISO 201–800",
+            Self::High => "ISO 801–3200",
+            Self::VeryHigh => "Above ISO 3200",
+        }
+    }
     pub const ALL: [Self; 4] = [Self::Low, Self::Medium, Self::High, Self::VeryHigh];
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,6 +65,15 @@ impl ApertureBucket {
             Self::Narrow => "m.aperture > 8",
         }
     }
+    /// Human-readable name shown in the filter panel.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Fast => "f/2 or faster",
+            Self::Wide => "f/2–f/4",
+            Self::Standard => "f/4–f/8",
+            Self::Narrow => "Slower than f/8",
+        }
+    }
     pub const ALL: [Self; 4] = [Self::Fast, Self::Wide, Self::Standard, Self::Narrow];
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,6 +98,15 @@ impl FocalBucket {
             Self::Normal => "m.focal_length_mm > 24 AND m.focal_length_mm <= 70",
             Self::Telephoto => "m.focal_length_mm > 70 AND m.focal_length_mm <= 200",
             Self::SuperTelephoto => "m.focal_length_mm > 200",
+        }
+    }
+    /// Human-readable name shown in the filter panel.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::UltraWide => "24 mm or wider",
+            Self::Normal => "25–70 mm",
+            Self::Telephoto => "71–200 mm",
+            Self::SuperTelephoto => "Longer than 200 mm",
         }
     }
     pub const ALL: [Self; 4] = [

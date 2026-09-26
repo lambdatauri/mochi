@@ -19,18 +19,32 @@ import { AssetPanel } from "./AssetPanel";
 
 const REREAD_INTERVAL_MS = 1500;
 
+const monthNames = new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" });
+
+/** "2026-03" as the month name, shown under its year. */
+const monthLabel = (id: string) => {
+  const [year, month] = id.split("-").map(Number);
+  return year && month ? monthNames.format(Date.UTC(year, month - 1, 1)) : id;
+};
+
+/** Whether a facet has anything to show: a matching option or a selection. */
+const offers = (values: FacetValueDto[] | undefined, selected: readonly unknown[]) =>
+  selected.length > 0 || (values ?? []).some((item) => item.count > 0);
+
 function Facet({ title, values, field, filter, onToggle, children }: {
   title: string; values: FacetValueDto[]; field: FilterField; filter: LibraryFilterDto;
   onToggle: (field: FilterField, value: string | number) => void; children?: ReactNode;
 }) {
-  const shown = [...values];
-  for (const value of filter[field]) {
-    if (!shown.some((item) => item.id === String(value)))
-      shown.push({ id: String(value), label: String(value), count: 0 });
+  const selected = (filter[field] as (string | number)[]).map(String);
+  // Options that match nothing under the current filter are hidden unless selected.
+  const shown = values.filter((item) => item.count > 0 || selected.includes(item.id));
+  for (const value of selected) {
+    if (!shown.some((item) => item.id === value)) shown.push({ id: value, label: value, count: 0 });
   }
+  if (shown.length === 0 && !children) return null;
   return <section className="facet"><h3>{title}</h3>{children}{shown.map((item) => {
     const value = field === "years" ? Number(item.id) : item.id;
-    const checked = (filter[field] as (string | number)[]).includes(value);
+    const checked = selected.includes(item.id);
     return <label className={item.count === 0 ? "facet-value zero" : "facet-value"} key={item.id}>
       <input type="checkbox" checked={checked} onChange={() => onToggle(field, value)} />
       <span>{item.label}</span><span className="muted">{item.count}</span>
@@ -46,13 +60,14 @@ function FilterPanel({ filter, facets, error, onToggle }: {
   const [tagSearch, setTagSearch] = useState("");
   const [showMore, setShowMore] = useState(false);
   const tags = facets?.tags.filter((tag) => tag.label.toLocaleLowerCase().includes(tagSearch.toLocaleLowerCase())) ?? [];
+  const years = [...(facets?.years ?? []).filter((year) => year.count > 0 || filter.years.includes(Number(year.id))),
+    ...filter.years.filter((year) => !(facets?.years ?? []).some((item) => item.id === String(year)))
+      .map((year) => ({ id: String(year), label: String(year), count: 0 }))];
   return <details className="filter-panel" open>
     <summary>Filters</summary>
     {error && <p role="alert" className="notice">{error}</p>}
     {!facets && !error && <p className="muted">Loading filters…</p>}
-    <section className="facet"><h3>Date</h3>{[...(facets?.years ?? []), ...filter.years.filter((year) =>
-      !(facets?.years ?? []).some((item) => item.id === String(year))).map((year) =>
-      ({ id: String(year), label: String(year), count: 0 }))].map((year) => {
+    {years.length > 0 && <section className="facet"><h3>Date</h3>{years.map((year) => {
       const number = Number(year.id);
       const checked = filter.years.includes(number);
       const expanded = expandedYears.includes(number) || filter.months.some((month) => month.startsWith(`${year.id}-`));
@@ -63,23 +78,29 @@ function FilterPanel({ filter, facets, error, onToggle }: {
         </label><button type="button" aria-label={`${expanded ? "Collapse" : "Expand"} ${year.label}`}
           aria-expanded={expanded} onClick={() => setExpandedYears((current) => expanded
             ? current.filter((item) => item !== number) : [...current, number])}>{expanded ? "−" : "+"}</button></div>
-        {expanded && <div className="facet-months"><Facet title="Months" values={(facets?.months ?? []).filter((month) => month.id.startsWith(`${year.id}-`))}
+        {expanded && <div className="facet-months"><Facet title="Months" values={(facets?.months ?? [])
+          .filter((month) => month.id.startsWith(`${year.id}-`))
+          .map((month) => ({ ...month, label: monthLabel(month.id) }))}
           field="months" filter={filter} onToggle={onToggle} /></div>}
       </div>;
-    })}</section>
-    <h3 className="filter-section-title">Camera</h3>
+    })}</section>}
+    {offers(facets?.cameraModels, filter.cameraModels) || offers(facets?.lenses, filter.lenses)
+      ? <h3 className="filter-section-title">Camera</h3> : null}
     <Facet title="Models" values={facets?.cameraModels ?? []} field="cameraModels" filter={filter} onToggle={onToggle} />
     <Facet title="Lenses" values={facets?.lenses ?? []} field="lenses" filter={filter} onToggle={onToggle} />
-    <h3 className="filter-section-title">Exposure</h3>
+    {offers(facets?.iso, filter.iso) || offers(facets?.apertures, filter.apertures)
+      || offers(facets?.focalLengths, filter.focalLengths)
+      ? <h3 className="filter-section-title">Exposure</h3> : null}
     <Facet title="ISO" values={facets?.iso ?? []} field="iso" filter={filter} onToggle={onToggle} />
     <Facet title="Aperture" values={facets?.apertures ?? []} field="apertures" filter={filter} onToggle={onToggle} />
     <Facet title="Focal length" values={facets?.focalLengths ?? []} field="focalLengths" filter={filter} onToggle={onToggle} />
+    {((facets?.tags.length ?? 0) > 0 || filter.keywordIds.length > 0) &&
     <Facet title="Tags" values={showMore || tagSearch ? tags : tags.slice(0, 10)} field="keywordIds" filter={filter} onToggle={onToggle}>
       <input type="search" aria-label="Filter tags" placeholder="Find tags" value={tagSearch}
         onChange={(event) => setTagSearch(event.target.value)} />
       {!tagSearch && tags.length > 10 && <button type="button" onClick={() => setShowMore(!showMore)}>
         {showMore ? "Show less" : "Show more"}</button>}
-    </Facet>
+    </Facet>}
     <Facet title="Categories" values={facets?.categories ?? []} field="categories" filter={filter} onToggle={onToggle} />
   </details>;
 }

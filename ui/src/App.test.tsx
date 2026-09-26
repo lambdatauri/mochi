@@ -10,7 +10,9 @@ import { AssetGrid } from "./components/AssetGrid";
 import { Dialog } from "./components/Dialog";
 import { TagInput } from "./components/TagInput";
 import { ToastProvider, useToast } from "./components/Toast";
+import { emptyFilter } from "./filters";
 import { ThemeProvider } from "./useSettings";
+import { LibraryView } from "./views/LibraryView";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -518,4 +520,32 @@ it("adds a selection to an existing group and opens the group filter", async () 
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("list_assets", {
     filter: expect.objectContaining({ groupId: "g1" }), after: null, limit: 200,
   }));
+});
+
+it("hides filter options with no matches unless they are selected", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve({
+      ...facets,
+      years: [{ id: "2026", label: "2026", count: 2 }],
+      months: [{ id: "2026-03", label: "2026-03", count: 2 }],
+      lenses: [{ id: "FE 85", label: "FE 85", count: 2 }, { id: "RF 50", label: "RF 50", count: 0 },
+        { id: "EF 35", label: "EF 35", count: 0 }],
+      iso: [{ id: "iso-0-200", label: "ISO 200 or lower", count: 2 }],
+    } satisfies LibraryFacetsDto);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><ToastProvider>
+    <LibraryView dashboard={dashboard({ sources: 1, uniqueImages: 2 })}
+      initialFilter={{ ...emptyFilter(), lenses: ["RF 50"] }} onFilterChange={() => undefined}
+      onOpenGroup={() => undefined} onOpenActivity={() => undefined} onOpenFolders={() => undefined} />
+  </ToastProvider></ThemeProvider>);
+  expect(await screen.findByText("FE 85")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: /RF 50/ })).toBeChecked();
+  expect(screen.queryByText("EF 35")).not.toBeInTheDocument();
+  expect(screen.getByText("ISO 200 or lower")).toBeInTheDocument();
+  // Sections with nothing to offer disappear.
+  expect(screen.queryByRole("heading", { name: "Aperture" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Expand 2026" }));
+  expect(screen.getByText("March")).toBeInTheDocument();
 });
