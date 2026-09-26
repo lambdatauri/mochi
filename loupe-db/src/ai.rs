@@ -90,7 +90,7 @@ fn matching_asset_ids(
     max: u32,
 ) -> Result<Vec<Uuid>, DbError> {
     let mut values = Vec::new();
-    let predicate = where_clause(filter, None, &mut values);
+    let predicate = where_clause(filter, &mut values);
     values.push(i64::from(max).into());
     let sql = format!(
         "SELECT a.id FROM content_assets a WHERE {predicate} \

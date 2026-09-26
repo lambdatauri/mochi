@@ -634,3 +634,21 @@ it("marks filter counts as updating until the counts for a new selection arrive"
   release({ ...facets, cameraModels: [{ id: "EOS 5D", label: "EOS 5D", count: 1 }] });
   await waitFor(() => expect(panel).toHaveAttribute("aria-busy", "false"));
 });
+
+it("shows only the selected year when the counts contain nothing else", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve({
+      ...facets, years: [{ id: "2024", label: "2024", count: 2 }],
+    } satisfies LibraryFacetsDto);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><ToastProvider>
+    <LibraryView dashboard={dashboard({ sources: 1, uniqueImages: 2 })}
+      initialFilter={{ ...emptyFilter(), years: [2024] }} onFilterChange={() => undefined}
+      onOpenGroup={() => undefined} onOpenActivity={() => undefined} onOpenFolders={() => undefined} />
+  </ToastProvider></ThemeProvider>);
+  expect(await screen.findByRole("checkbox", { name: /2024/ })).toBeChecked();
+  expect(screen.queryByText("2025")).not.toBeInTheDocument();
+  expect(screen.queryByText("2026")).not.toBeInTheDocument();
+});

@@ -185,11 +185,7 @@ fn or_values(
     (!parts.is_empty()).then(|| format!("({})", parts.join(" OR ")))
 }
 
-pub(crate) fn where_clause(
-    filter: &LibraryFilter,
-    exclude: Option<Facet>,
-    parameters: &mut Vec<Value>,
-) -> String {
+pub(crate) fn where_clause(filter: &LibraryFilter, parameters: &mut Vec<Value>) -> String {
     let retained = "EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing')";
     let mut parts = vec![if filter.include_orphaned {
         format!("({retained} OR a.orphaned_at IS NOT NULL)")
@@ -200,18 +196,16 @@ pub(crate) fn where_clause(
         parameters.push(crate::search::literal_query(query).into());
         parts.push(format!("EXISTS (SELECT 1 FROM search_documents d JOIN search_fts f ON f.rowid = d.id WHERE d.asset_id = a.id AND search_fts MATCH ?{})",parameters.len()));
     }
-    if exclude != Some(Facet::Year) {
-        if let Some(terms) = or_values(
-            filter.years.iter().map(|v| format!("{v:04}").into()),
-            "strftime('%Y', m.captured_at, 'unixepoch')",
-            parameters,
-        ) {
-            parts.push(format!(
-                "EXISTS (SELECT 1 FROM asset_raw_metadata m WHERE m.asset_id = a.id AND {terms})"
-            ));
-        }
+    if let Some(terms) = or_values(
+        filter.years.iter().map(|v| format!("{v:04}").into()),
+        "strftime('%Y', m.captured_at, 'unixepoch')",
+        parameters,
+    ) {
+        parts.push(format!(
+            "EXISTS (SELECT 1 FROM asset_raw_metadata m WHERE m.asset_id = a.id AND {terms})"
+        ));
     }
-    if exclude != Some(Facet::Month) && !filter.months.is_empty() {
+    if !filter.months.is_empty() {
         let mut terms = Vec::new();
         for (year, month) in &filter.months {
             parameters.push(format!("{year:04}-{month:02}").into());
@@ -225,64 +219,50 @@ pub(crate) fn where_clause(
             terms.join(" OR ")
         ));
     }
-    for (facet, values, column) in [
-        (Facet::Camera, &filter.camera_models, "m.camera_model"),
-        (Facet::Lens, &filter.lenses, "m.lens"),
+    for (values, column) in [
+        (&filter.camera_models, "m.camera_model"),
+        (&filter.lenses, "m.lens"),
     ] {
-        if exclude != Some(facet) {
-            if let Some(terms) =
-                or_values(values.iter().cloned().map(Value::from), column, parameters)
-            {
-                parts.push(format!("EXISTS (SELECT 1 FROM asset_raw_metadata m WHERE m.asset_id = a.id AND {terms})"));
-            }
+        if let Some(terms) = or_values(values.iter().cloned().map(Value::from), column, parameters)
+        {
+            parts.push(format!(
+                "EXISTS (SELECT 1 FROM asset_raw_metadata m WHERE m.asset_id = a.id AND {terms})"
+            ));
         }
     }
-    for (facet, terms) in [
-        (
-            Facet::Iso,
-            filter
-                .iso
-                .iter()
-                .map(|v| v.condition("m.iso"))
-                .collect::<Vec<_>>(),
-        ),
-        (
-            Facet::Aperture,
-            filter.apertures.iter().map(|v| v.condition()).collect(),
-        ),
-        (
-            Facet::Focal,
-            filter.focal_lengths.iter().map(|v| v.condition()).collect(),
-        ),
+    for terms in [
+        filter
+            .iso
+            .iter()
+            .map(|v| v.condition("m.iso"))
+            .collect::<Vec<_>>(),
+        filter.apertures.iter().map(|v| v.condition()).collect(),
+        filter.focal_lengths.iter().map(|v| v.condition()).collect(),
     ] {
-        if exclude != Some(facet) && !terms.is_empty() {
+        if !terms.is_empty() {
             parts.push(format!(
                 "EXISTS (SELECT 1 FROM asset_raw_metadata m WHERE m.asset_id = a.id AND ({}))",
                 terms.join(" OR ")
             ));
         }
     }
-    if exclude != Some(Facet::Tag) {
-        if let Some(terms) = or_values(
-            filter.keyword_ids.iter().cloned().map(Value::from),
-            "ak.keyword_id",
-            parameters,
-        ) {
-            parts.push(format!(
-                "EXISTS (SELECT 1 FROM asset_keywords ak WHERE ak.asset_id = a.id AND {terms})"
-            ));
-        }
+    if let Some(terms) = or_values(
+        filter.keyword_ids.iter().cloned().map(Value::from),
+        "ak.keyword_id",
+        parameters,
+    ) {
+        parts.push(format!(
+            "EXISTS (SELECT 1 FROM asset_keywords ak WHERE ak.asset_id = a.id AND {terms})"
+        ));
     }
-    if exclude != Some(Facet::Category) {
-        if let Some(terms) = or_values(
-            filter.categories.iter().cloned().map(Value::from),
-            "ac.category",
-            parameters,
-        ) {
-            parts.push(format!(
-                "EXISTS (SELECT 1 FROM asset_categories ac WHERE ac.asset_id = a.id AND {terms})"
-            ));
-        }
+    if let Some(terms) = or_values(
+        filter.categories.iter().cloned().map(Value::from),
+        "ac.category",
+        parameters,
+    ) {
+        parts.push(format!(
+            "EXISTS (SELECT 1 FROM asset_categories ac WHERE ac.asset_id = a.id AND {terms})"
+        ));
     }
     if let Some(id) = filter.group_id {
         parameters.push(id.to_string().into());
@@ -299,7 +279,7 @@ pub(crate) fn filtered_asset_page(
 ) -> Result<AssetPage, DbError> {
     let limit = limit.clamp(1, MAX_BROWSE_PAGE);
     let mut values = Vec::new();
-    let predicate = where_clause(filter, None, &mut values);
+    let predicate = where_clause(filter, &mut values);
     values.push(PREVIEW_GENERATOR_VERSION.to_owned().into());
     let generator = values.len();
     let mut sql = format!(

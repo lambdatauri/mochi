@@ -299,19 +299,10 @@ impl FacetSnapshot {
         }
     }
 
-    fn failures(&self, row: usize, filter: &LibraryFilter, pre: &Prepared) -> (u8, Option<Facet>) {
-        let mut failures = 0;
-        let mut failed = None;
-        for facet in FACETS {
-            if !self.matches(row, facet, filter, pre) {
-                failures += 1;
-                failed = Some(facet);
-                if failures > 1 {
-                    break;
-                }
-            }
-        }
-        (failures, failed)
+    fn matches_all(&self, row: usize, filter: &LibraryFilter, pre: &Prepared) -> bool {
+        FACETS
+            .into_iter()
+            .all(|facet| self.matches(row, facet, filter, pre))
     }
 
     fn eligible(&self, row: usize, filter: &LibraryFilter, resolved: &Resolved) -> bool {
@@ -319,20 +310,16 @@ impl FacetSnapshot {
             && resolved.required.as_ref().is_none_or(|v| v[row])
     }
 
+    /// Counts each facet value among the images matching every active
+    /// filter, so a facet narrows under its own selection too.
     pub(crate) fn count(&self, filter: &LibraryFilter, resolved: &Resolved) -> LibraryFacets {
         let pre = Prepared::new(self, filter);
         let mut tallies = Tallies::new(self);
         for row in 0..self.rowids.len() {
-            if !self.eligible(row, filter, resolved) {
-                continue;
-            }
-            let (failures, failed) = self.failures(row, filter, &pre);
-            if failures == 0 {
+            if self.eligible(row, filter, resolved) && self.matches_all(row, filter, &pre) {
                 for facet in FACETS {
                     tallies.add(self, row, facet);
                 }
-            } else if failures == 1 {
-                tallies.add(self, row, failed.unwrap());
             }
         }
         tallies.finish(self, filter)
@@ -343,7 +330,7 @@ impl FacetSnapshot {
         let pre = Prepared::new(self, filter);
         (0..self.rowids.len())
             .filter(|&row| {
-                self.eligible(row, filter, resolved) && self.failures(row, filter, &pre).0 == 0
+                self.eligible(row, filter, resolved) && self.matches_all(row, filter, &pre)
             })
             .map(|row| self.rowids[row])
             .collect()
@@ -785,7 +772,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_exclude_own_facet_and_keep_selected_zero() {
+    fn every_facet_counts_only_matching_images() {
         let mut db = Database::open_in_memory_for_tests();
         let source = db.add_source(&key("/photos"), "/photos").unwrap();
         for (n, model, iso) in [(1, "Canon", 100), (2, "Nikon", 400), (3, "Canon", 400)] {
@@ -800,46 +787,47 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(
-            f.camera_models
+        let counts = |values: &[crate::FacetValue]| {
+            values
                 .iter()
-                .find(|v| v.id == "Canon")
-                .unwrap()
-                .count,
-            1
-        );
+                .map(|v| (v.id.clone(), v.count))
+                .collect::<Vec<_>>()
+        };
+        // Nikon and ISO 200 or lower match only outside the selection, so they are gone;
+        // the selected but empty "Missing" stays so it can be unchecked.
         assert_eq!(
-            f.camera_models
-                .iter()
-                .find(|v| v.id == "Nikon")
-                .unwrap()
-                .count,
-            1
+            counts(&f.camera_models),
+            [("Canon".to_owned(), 1), ("Missing".to_owned(), 0)]
         );
-        assert_eq!(
-            f.camera_models
-                .iter()
-                .find(|v| v.id == "Missing")
-                .unwrap()
-                .count,
-            0
+        assert_eq!(counts(&f.iso), [(IsoBucket::Medium.id().to_owned(), 1)]);
+    }
+
+    #[test]
+    fn selecting_a_year_hides_the_other_years() {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        // 2024-03-10, 2024-07-01, and 2025-01-05 (UTC).
+        for (n, captured_at) in [
+            (1, 1_710_028_800_i64),
+            (2, 1_719_792_000),
+            (3, 1_736_035_200),
+        ] {
+            let id = register(&mut db, source, &format!("{n}.raw"), n, 0);
+            db.connection.execute("INSERT INTO asset_raw_metadata(asset_id,camera_model,captured_at,raw_width,raw_height) VALUES (?1,'A7III',?2,1,1)",rusqlite::params![id.to_string(),captured_at]).unwrap();
+        }
+        let f = facets(
+            &db,
+            &LibraryFilter {
+                years: vec![2024],
+                ..Default::default()
+            },
         );
-        assert_eq!(
-            f.iso
-                .iter()
-                .find(|v| v.id == IsoBucket::Low.id())
-                .unwrap()
-                .count,
-            1
-        );
-        assert_eq!(
-            f.iso
-                .iter()
-                .find(|v| v.id == IsoBucket::Medium.id())
-                .unwrap()
-                .count,
-            1
-        );
+        assert_eq!(ids(&f.years), ["2024"]);
+        assert_eq!(f.years[0].count, 2);
+        let mut months = ids(&f.months);
+        months.sort_unstable();
+        assert_eq!(months, ["2024-03", "2024-07"]);
+        assert_eq!(f.camera_models[0].count, 2);
     }
 
     #[test]
@@ -868,7 +856,7 @@ mod tests {
         let mut tags: Vec<_> = f.tags.iter().map(|v| v.label.as_str()).collect();
         tags.sort_unstable();
         assert_eq!(tags, ["Beach", "Portrait"]);
-        assert_eq!(f.camera_models.len(), 2);
+        assert_eq!(ids(&f.camera_models), ["A7III"]);
     }
 
     #[test]
@@ -1437,9 +1425,10 @@ mod tests {
                 }
             }
             let resolved = snapshot.resolve(&db.connection, &filter).unwrap();
+            let matching = sql_ids(&db, &filter);
             assert_eq!(
                 snapshot.matching_rowids(&filter, &resolved),
-                sql_ids(&db, &filter),
+                matching,
                 "{filter:?}"
             );
             let counts = snapshot.count(&filter, &resolved);
@@ -1491,13 +1480,29 @@ mod tests {
                             single.categories = vec![value.id.clone()]
                         }
                     }
+                    let narrowed: std::collections::HashSet<_> =
+                        sql_ids(&db, &single).into_iter().collect();
+                    let expected = matching.iter().filter(|id| narrowed.contains(id)).count();
                     assert_eq!(
-                        value.count,
-                        sql_ids(&db, &single).len() as u64,
+                        value.count, expected as u64,
                         "{facet:?} {} {filter:?}",
                         value.id
                     );
                 }
+            }
+            // Every camera with matching images is listed, not only selected ones.
+            for camera in cameras {
+                let mut single = filter.clone();
+                single.camera_models = vec![camera.into()];
+                let narrowed: std::collections::HashSet<_> =
+                    sql_ids(&db, &single).into_iter().collect();
+                let expected = matching.iter().filter(|id| narrowed.contains(id)).count() as u64;
+                let listed = counts
+                    .camera_models
+                    .iter()
+                    .find(|v| v.id == camera)
+                    .map_or(0, |v| v.count);
+                assert_eq!(listed, expected, "{camera} {filter:?}");
             }
         }
     }
