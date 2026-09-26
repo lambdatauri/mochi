@@ -118,6 +118,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .grid-row { position: absolute; top: 0; left: 0; display: flex; }
 .tile { width: 188px; position: relative; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; text-align: left; }
 .tile.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.tile.checked { background: var(--surface-2); border-color: var(--accent); }
 .tile-open { display: block; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; }
 .tile-open:hover:not(:disabled) { background: var(--surface-2); }
 .tile-check { position: absolute; z-index: 1; top: 8px; left: 8px; width: 18px; height: 18px; opacity: 0; accent-color: var(--accent); }

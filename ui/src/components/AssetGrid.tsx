@@ -7,6 +7,9 @@ import type { AssetTileDto } from "../bindings/AssetTileDto";
 const TILE = 188;
 const GAP = 8;
 
+/** `shiftKey` extends a range from the anchor; the checkbox and Ctrl/Cmd toggle one photo. */
+export type SelectModifiers = { shiftKey: boolean };
+
 export type AssetGridProps = {
   assets: AssetTileDto[];
   hasMore: boolean;
@@ -14,7 +17,7 @@ export type AssetGridProps = {
   activeId?: string | null;
   onOpen: (id: string) => void;
   selectedIds?: ReadonlySet<string>;
-  onToggleSelect?: ((id: string, modifiers: { shiftKey: boolean }) => void) | undefined;
+  onToggleSelect?: ((id: string, modifiers: SelectModifiers) => void) | undefined;
   empty?: ReactNode;
   resetKey?: unknown;
 };
@@ -25,11 +28,17 @@ function Tile({ asset, active, selected, showSelection, onOpen, onToggleSelect }
   selected: boolean;
   showSelection: boolean;
   onOpen: (id: string) => void;
-  onToggleSelect?: ((id: string, modifiers: { shiftKey: boolean }) => void) | undefined;
+  onToggleSelect?: ((id: string, modifiers: SelectModifiers) => void) | undefined;
 }) {
+  const className = ["tile", active && "selected", selected && "checked"].filter(Boolean).join(" ");
   return (
-    <div className={active ? "tile selected" : "tile"} title={asset.displayPath}
-      onClick={(event) => { if (!(event.target instanceof HTMLInputElement)) onOpen(asset.id); }}>
+    <div className={className} title={asset.displayPath}
+      onClick={(event) => {
+        if (event.target instanceof HTMLInputElement) return;
+        if (onToggleSelect && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+          onToggleSelect(asset.id, { shiftKey: event.shiftKey });
+        } else onOpen(asset.id);
+      }}>
       {onToggleSelect && (
         <input className={showSelection ? "tile-check visible" : "tile-check"}
           type="checkbox" aria-label={`Select ${asset.name}`} checked={selected}

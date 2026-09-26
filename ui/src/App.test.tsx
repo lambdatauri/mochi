@@ -329,6 +329,34 @@ it("passes shift selection from AssetGrid checkbox without opening tile", async 
 const twoTiles = ["a1", "a2"].map((id) => ({ id, name: `${id}.CR2`, displayPath: `${id}.CR2`,
   fileCopies: 1, online: true, orphaned: false, preview: "pending" as const }));
 
+it("selects photos like a file manager without opening them", async () => {
+  const tiles = ["a1", "a2", "a3", "a4"].map((id) => ({ id, name: `${id}.CR2`, displayPath: `${id}.CR2`,
+    fileCopies: 1, online: true, orphaned: false, preview: "pending" as const }));
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 4 }));
+    if (command === "list_assets") return Promise.resolve({ assets: tiles, next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  const box = (id: string) => screen.getByRole("checkbox", { name: `Select ${id}.CR2` });
+  const tile = (id: string) => screen.getByText(`${id}.CR2`);
+  const checked = () => tiles.filter(({ id }) => (box(id) as HTMLInputElement).checked).map(({ id }) => id);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select a1.CR2" }));
+  fireEvent.click(tile("a2"), { ctrlKey: true });
+  expect(checked()).toEqual(["a1", "a2"]);
+  fireEvent.click(tile("a4"), { shiftKey: true });
+  expect(checked()).toEqual(["a1", "a2", "a3", "a4"]);
+  // Unticking one selected photo keeps the rest of the selection.
+  fireEvent.click(box("a3"));
+  expect(checked()).toEqual(["a1", "a2", "a4"]);
+  expect(screen.getByText("3 selected")).toBeInTheDocument();
+  // The anchor click deselected, so a shift range deselects too.
+  fireEvent.click(box("a1"), { shiftKey: true });
+  expect(checked()).toEqual(["a4"]);
+  expect(invoke).not.toHaveBeenCalledWith("get_asset", expect.anything());
+});
+
 it("creates a group from selected tiles and opens it from the toast", async () => {
   invoke.mockImplementation((command: string) => {
     if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 2 }));

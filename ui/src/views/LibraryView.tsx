@@ -6,7 +6,7 @@ import type { FacetValueDto } from "../bindings/FacetValueDto";
 import type { GroupSummaryDto } from "../bindings/GroupSummaryDto";
 import type { LibraryFacetsDto } from "../bindings/LibraryFacetsDto";
 import type { LibraryFilterDto } from "../bindings/LibraryFilterDto";
-import { AssetGrid } from "../components/AssetGrid";
+import { AssetGrid, type SelectModifiers } from "../components/AssetGrid";
 import { Dialog } from "../components/Dialog";
 import { TagInput } from "../components/TagInput";
 import { useToast } from "../components/Toast";
@@ -14,6 +14,7 @@ import { useAnalyze } from "../useAnalyze";
 import { emptyFilter, filterChips, isFilterEmpty, toggleFilterValue, type FilterField } from "../filters";
 import { formatCount, plural } from "../format";
 import { useLibrary } from "../useLibrary";
+import { applyClick, emptySelection, type SelectionState } from "../selection";
 import { AssetPanel } from "./AssetPanel";
 
 const REREAD_INTERVAL_MS = 1500;
@@ -102,8 +103,8 @@ export function LibraryView({
   const previousFacetFilter = useRef(filter);
   const { assets, hasMore, loadMore, loading, error } = useLibrary(dashboard, filter);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const anchor = useRef<string | null>(null);
+  const [selection, setSelection] = useState<SelectionState>(emptySelection);
+  const selectedIds = selection.selected;
   const [dialog, setDialog] = useState<"create" | "add" | null>(null);
   const [name, setName] = useState("");
   const [tags, setTags] = useState<string[]>([]);
@@ -137,29 +138,19 @@ export function LibraryView({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && dialog === null)
-        setSelectedIds(new Set());
+        setSelection(emptySelection());
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [dialog]);
 
-  const toggle = useCallback((id: string, modifiers: { shiftKey: boolean }) => {
-    setSelectedIds((current) => {
-      const next = new Set(current);
-      const start = assets.findIndex((asset) => asset.id === anchor.current);
-      const end = assets.findIndex((asset) => asset.id === id);
-      if (modifiers.shiftKey && start >= 0 && end >= 0) {
-        for (let index = Math.min(start, end); index <= Math.max(start, end); index++) {
-          const asset = assets[index]; if (asset) next.add(asset.id);
-        }
-      } else { if (next.has(id)) next.delete(id); else next.add(id); }
-      return next;
-    });
-    anchor.current = id;
+  const toggle = useCallback((id: string, modifiers: SelectModifiers) => {
+    setSelection((current) => applyClick(current, assets.map((asset) => asset.id), id,
+      { shift: modifiers.shiftKey }));
   }, [assets]);
 
   const chips = useMemo(() => filterChips(filter, facets, groupName), [filter, facets, groupName]);
-  const clearSelection = () => { setSelectedIds(new Set()); anchor.current = null; };
+  const clearSelection = () => setSelection(emptySelection());
   const openAdd = async () => {
     setDialog("add"); setFormError(null);
     try {
@@ -207,7 +198,7 @@ export function LibraryView({
             ({dashboard.orphanedImages})</span>}
         </label>}
         {assets.length > 0 && <button className="select-loaded" type="button" onClick={() =>
-          setSelectedIds(new Set(assets.map((asset) => asset.id)))}>Select all loaded</button>}</div>
+          setSelection({ ...emptySelection(), selected: new Set(assets.map((asset) => asset.id)) })}>Select all loaded</button>}</div>
       {chips.length > 0 && <div className="filter-chips" aria-label="Active filters">{chips.map((chip) =>
         <button key={chip.key} type="button" aria-label={`Remove ${chip.label}`} onClick={() => {
           if (chip.field === "query") { setSearchText(""); setFilter((current) => ({ ...current, query: null })); }
