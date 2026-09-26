@@ -1,5 +1,7 @@
 // Display formatting only; no library rules live here.
 
+import type { IndexingProgressDto } from "./bindings/IndexingProgressDto";
+
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
 export function formatBytes(bytes: number): string {
@@ -77,4 +79,21 @@ export function formatTimestamp(iso: string): string {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
     `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** Whether scanning or hashing still has work to do. */
+export function indexingActive(progress: IndexingProgressDto): boolean {
+  return progress.scanning || progress.hashed + progress.failed < progress.total;
+}
+
+/** Whole percent of files hashed; 100 only when every file is. */
+export function indexingPercent(progress: IndexingProgressDto): number {
+  return progress.total === 0 ? 0 : Math.floor((progress.hashed * 100) / progress.total);
+}
+
+/** "120 of 400 files indexed (30%)", or "Scanning…" before any file is found. */
+export function formatIndexing(progress: IndexingProgressDto): string {
+  if (progress.total === 0) return "Scanning…";
+  return `${formatCount(progress.hashed)} of ${formatCount(progress.total)} files indexed ` +
+    `(${indexingPercent(progress)}%)`;
 }

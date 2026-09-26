@@ -47,6 +47,7 @@ const dashboard = (overrides: Partial<DashboardDto>): DashboardDto => ({
   scans: idle,
   hashing: idle,
   previews: idle, conversions: idle,
+  indexing: { hashed: 0, total: 0, failed: 0, scanning: false, paused: 0 },
   analysis: {
     queued: 0, running: 0, failed: 0, cancelled: 0, completed: 0, paused: false,
     currentAssetId: null, currentFile: null, currentStartedAt: null, runtime: "stopped",
@@ -78,6 +79,31 @@ it("opens on folder onboarding when the library has no sources", async () => {
   render(<ThemeProvider><App /></ThemeProvider>);
   expect(await screen.findByText("Add your photo folders")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Add folder…" })).toBeEnabled();
+});
+
+it("shows how many files are indexed out of the total in the sidebar", async () => {
+  const indexing = { hashed: 250, total: 1000, failed: 0, scanning: true, paused: 1 };
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 2, indexing }));
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  expect(await screen.findByText("250 of 1,000 files indexed (25%)")).toHaveAttribute("role", "status");
+});
+
+it("says indexing is paused when only paused folders have work left", async () => {
+  const indexing = { hashed: 0, total: 0, failed: 0, scanning: false, paused: 1 };
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, indexing }));
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  expect(await screen.findByText("Indexing paused")).toBeInTheDocument();
+  expect(screen.queryByText("Indexing…")).not.toBeInTheDocument();
 });
 
 it("opens an explicit empty Library when there are no folders", async () => {

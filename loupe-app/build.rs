@@ -6,6 +6,7 @@ const COMMANDS: &[&str] = &[
     "list_sources",
     "add_source",
     "rescan_source",
+    "set_source_indexing_paused",
     "list_assets",
     "get_asset",
     "get_library_facets",

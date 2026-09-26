@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { api, onLibraryChanged } from "./api";
 import type { DashboardDto } from "./bindings/DashboardDto";
+import { indexingActive } from "./format";
 
 /** The latest dashboard, refreshed by `library-changed` events. */
 export function useDashboard(): DashboardDto | null {
@@ -20,6 +21,7 @@ export function useDashboard(): DashboardDto | null {
 
 export function isBusy(dashboard: DashboardDto | null): boolean {
   if (dashboard === null) return false;
-  const { scans, hashing, previews } = dashboard;
-  return [scans, hashing, previews].some((queue) => queue.queued + queue.running > 0);
+  const { indexing, previews } = dashboard;
+  // Queued work of paused folders does not count as busy.
+  return indexingActive(indexing) || previews.queued + previews.running > 0;
 }

@@ -36,6 +36,7 @@ globalThis.ResizeObserver = class {
 };
 
 const idle = { queued: 0, running: 0, failed: 0 };
+const noIndexing = { hashed: 0, total: 0, failed: 0, scanning: false, paused: 0 };
 const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => ({
   queued: 0, running: 0, failed: 0, cancelled: 0, completed: 0, paused: false,
   currentAssetId: null, currentFile: null, currentStartedAt: null, runtime: "stopped",
@@ -45,7 +46,7 @@ const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => (
 const dashboard = (status: AnalysisStatusDto): DashboardDto => ({
   uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1,
   previewsReady: 3, previewsFailed: 0, scans: idle, hashing: idle, previews: idle, conversions: idle,
-  analysis: status,
+  indexing: noIndexing, analysis: status,
 });
 const settings = { theme: "system", backend: "cuda", activeModelProfile: null, analysisPaused: false };
 
@@ -61,7 +62,10 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-const source = { id: "s1", displayPath: "D:\\Photos", online: true, fileCopies: 5, scanned: true };
+const source = {
+  id: "s1", displayPath: "D:\\Photos", online: true, fileCopies: 5, scanned: true,
+  indexingPaused: false, indexing: noIndexing,
+};
 const impact = {
   fileCopies: 5, imagesOnlyHere: 4, imagesAlsoElsewhere: 1, analyzedOnlyHere: 2,
   inGroupsOnlyHere: 1, editedOnlyHere: 0,
@@ -93,6 +97,32 @@ it("explains what removing a folder does and keeps its records by default", asyn
   expect(await screen.findByText("Folder removed. 4 images kept as orphaned files.")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show orphaned files" }));
   expect(onShowOrphans).toHaveBeenCalled();
+});
+
+it("shows each folder's indexing progress and pauses only that folder", async () => {
+  const indexing = { hashed: 120, total: 400, failed: 0, scanning: false, paused: 0 };
+  const other = { ...source, id: "s2", displayPath: "E:\\Archive", fileCopies: 7 };
+  let paused = false;
+  respond({
+    get_settings: () => settings,
+    list_sources: () => [{ ...source, indexing: { ...indexing, paused: paused ? 1 : 0 }, indexingPaused: paused }, other],
+    set_source_indexing_paused: (args) => { paused = (args as { paused: boolean }).paused; return null; },
+  });
+  renderFolders();
+  const user = userEvent.setup();
+  expect(await screen.findByText("120 of 400 files indexed (30%)")).toBeInTheDocument();
+  const bar = screen.getByRole("progressbar", { name: "Indexing progress for D:\\Photos" });
+  expect(bar).toHaveAttribute("value", "120");
+  expect(bar).toHaveAttribute("max", "400");
+  expect(screen.getByText("7 files")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Pause indexing E:\\Archive" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Pause indexing D:\\Photos" }));
+  expect(invoke).toHaveBeenCalledWith("set_source_indexing_paused", { id: "s1", paused: true });
+  expect(await screen.findByText("Paused · 120 of 400 files indexed (30%)")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Resume indexing D:\\Photos" }));
+  expect(invoke).toHaveBeenCalledWith("set_source_indexing_paused", { id: "s1", paused: false });
+  expect(await screen.findByText("120 of 400 files indexed (30%)")).toBeInTheDocument();
 });
 
 it("labels deleting a folder index as permanent before doing it", async () => {

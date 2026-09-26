@@ -43,6 +43,8 @@ export const api = {
   sources: () => invoke<SourceDto[]>("list_sources"),
   addSource: () => invoke<AddedSourceDto | null>("add_source"),
   rescan: (id: string) => invoke<null>("rescan_source", { id }),
+  setSourceIndexingPaused: (id: string, paused: boolean) =>
+    invoke<null>("set_source_indexing_paused", { id, paused }),
   sourceRemovalImpact: (id: string) => invoke<SourceRemovalImpactDto>("get_source_removal_impact", { id }),
   removeSource: (id: string, mode: SourceRemovalMode) =>
     invoke<RemovedSourceDto>("remove_source", { id, mode }),

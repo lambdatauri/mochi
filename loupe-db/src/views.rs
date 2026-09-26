@@ -29,6 +29,38 @@ pub struct Dashboard {
     /// WebP conversions of older JPEG previews (ADR 0011).
     pub conversions: QueueDepth,
     pub scans: QueueDepth,
+    /// Scanning and hashing summed over unpaused sources with work left;
+    /// `paused` counts the paused ones.
+    pub indexing: IndexingProgress,
+}
+
+/// Scan and hash progress of the current scan generation. Files are counted
+/// as they are found, so `total()` keeps growing while `scanning` is true.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct IndexingProgress {
+    /// Files found by this generation's scan with a verified hash.
+    pub hashed: u64,
+    /// Files waiting for, or being, hashed.
+    pub pending: u64,
+    /// Files whose hashing failed permanently.
+    pub failed: u64,
+    /// A scan is queued or running.
+    pub scanning: bool,
+    /// Sources (one, for a source summary) whose indexing is paused while
+    /// work is left.
+    pub paused: u64,
+}
+
+impl IndexingProgress {
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.hashed + self.pending + self.failed
+    }
+
+    #[must_use]
+    pub fn has_work(&self) -> bool {
+        self.scanning || self.pending > 0
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -39,6 +71,8 @@ pub struct SourceSummary {
     /// Retained locations in this source.
     pub file_copies: u64,
     pub scan_generation: u64,
+    pub indexing_paused: bool,
+    pub indexing: IndexingProgress,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -160,33 +194,90 @@ pub(crate) fn dashboard(connection: &Connection) -> Result<Dashboard, DbError> {
         previews: queue(connection, JobKind::PreviewGeneration)?,
         conversions: queue(connection, JobKind::PreviewConversion)?,
         scans: queue(connection, JobKind::SourceReconciliation)?,
+        indexing: self::sources(connection)?
+            .iter()
+            .map(|source| source.indexing)
+            .filter(IndexingProgress::has_work)
+            .fold(IndexingProgress::default(), |sum, source| {
+                // Paused sources are counted, not summed, so the total shows
+                // only work that is moving.
+                if source.paused > 0 {
+                    return IndexingProgress {
+                        paused: sum.paused + source.paused,
+                        ..sum
+                    };
+                }
+                IndexingProgress {
+                    hashed: sum.hashed + source.hashed,
+                    pending: sum.pending + source.pending,
+                    failed: sum.failed + source.failed,
+                    scanning: sum.scanning || source.scanning,
+                    paused: sum.paused,
+                }
+            }),
     })
 }
 
 fn sources(connection: &Connection) -> Result<Vec<SourceSummary>, DbError> {
+    // The job subqueries repeat the `jobs_source_progress` index expressions.
     let mut statement = connection.prepare(
-        "SELECT s.id, s.display_path, s.availability, s.scan_generation, \
+        "SELECT s.id, s.display_path, s.availability, s.scan_generation, s.indexing_paused, \
          (SELECT COUNT(*) FROM file_locations l \
-          WHERE l.source_id = s.id AND l.availability != 'missing') \
+          WHERE l.source_id = s.id AND l.availability != 'missing'), \
+         (SELECT COUNT(*) FROM file_locations l WHERE l.source_id = s.id \
+          AND l.last_seen_generation = s.scan_generation AND l.availability != 'missing'), \
+         (SELECT COUNT(*) FROM jobs j WHERE j.kind = 'full_file_hashing' \
+          AND json_extract(j.payload_json, '$.source_id') = s.id \
+          AND json_extract(j.payload_json, '$.generation') = s.scan_generation \
+          AND j.state IN ('queued', 'running')), \
+         (SELECT COUNT(*) FROM jobs j WHERE j.kind = 'full_file_hashing' \
+          AND json_extract(j.payload_json, '$.source_id') = s.id \
+          AND json_extract(j.payload_json, '$.generation') = s.scan_generation \
+          AND j.state = 'failed'), \
+         EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'source_reconciliation' \
+          AND json_extract(j.payload_json, '$.source_id') = s.id \
+          AND j.state IN ('queued', 'running')) \
          FROM library_sources s ORDER BY s.created_at, s.rowid",
     )?;
     let rows = statement.query_map([], |row| {
         Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)?,
-            row.get::<_, i64>(4)?,
+            (
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, bool>(4)?,
+            ),
+            (
+                row.get::<_, i64>(5)?,
+                row.get::<_, i64>(6)?,
+                row.get::<_, i64>(7)?,
+                row.get::<_, i64>(8)?,
+                row.get::<_, bool>(9)?,
+            ),
         ))
     })?;
     rows.map(|row| {
-        let (id, display_path, availability, generation, copies) = row?;
+        let (
+            (id, display_path, availability, generation, paused),
+            (copies, hashed, pending, failed, scanning),
+        ) = row?;
+        let mut indexing = IndexingProgress {
+            hashed: count(hashed, "file_locations")?,
+            pending: count(pending, "jobs")?,
+            failed: count(failed, "jobs")?,
+            scanning,
+            paused: 0,
+        };
+        indexing.paused = u64::from(paused && indexing.has_work());
         Ok(SourceSummary {
             id: Uuid::parse_str(&id)?,
             display_path,
             online: availability == "online",
             file_copies: count(copies, "file_locations")?,
             scan_generation: count(generation, "library_sources.scan_generation")?,
+            indexing_paused: paused,
+            indexing,
         })
     })
     .collect()
@@ -337,5 +428,70 @@ mod tests {
         assert!(matches!(detail.preview, Some(PreviewRecord::Ready { .. })));
         assert_eq!(detail.metadata.unwrap().model.as_deref(), Some("EOS"));
         assert!(reader.asset_detail(uuid::Uuid::new_v4()).unwrap().is_none());
+    }
+
+    #[test]
+    fn indexing_progress_counts_this_generation_per_source() {
+        use loupe_core::{HashRequest, JobKind, LocationRepository};
+
+        use crate::IndexingProgress;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("library.sqlite");
+        let mut db = Database::open(&path).unwrap();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let idle = db.add_source(&key("/idle"), "/idle").unwrap();
+        // A file from the previous generation is not part of this scan yet.
+        register(&mut db, source, "old.cr3", 9, 0);
+        db.enqueue_source_scan(source, 0).unwrap();
+        let generation = db.begin_source_scan(source).unwrap();
+        register(&mut db, source, "a.cr3", 1, generation);
+        register(&mut db, source, "b.cr3", 2, generation);
+        for name in ["c.cr3", "d.cr3", "e.cr3"] {
+            db.enqueue_hash(
+                &HashRequest {
+                    source_id: source,
+                    relative_path: key(name),
+                    display_path: name.to_owned(),
+                    generation,
+                },
+                0,
+            )
+            .unwrap();
+        }
+        let claim = db
+            .claim_job_of_kind(JobKind::FullFileHashing, 0, 60)
+            .unwrap()
+            .unwrap();
+        assert!(db.fail_job(&claim, 0, false, "unreadable").unwrap());
+
+        let pool = ReadPool::open(&path, ReadPoolOptions::default()).unwrap();
+        let expected = IndexingProgress {
+            hashed: 2,
+            pending: 2,
+            failed: 1,
+            scanning: true,
+            paused: 0,
+        };
+        let sources = pool.get().unwrap().sources().unwrap();
+        assert_eq!(sources[0].indexing, expected);
+        assert_eq!(sources[0].indexing.total(), 5);
+        assert_eq!(sources[1].id, idle);
+        assert!(!sources[1].indexing.has_work());
+        // Sources without work are left out of the library-wide sum.
+        assert_eq!(pool.get().unwrap().dashboard().unwrap().indexing, expected);
+
+        db.set_source_indexing_paused(source, true).unwrap();
+        let reader = pool.get().unwrap();
+        let sources = reader.sources().unwrap();
+        assert!(sources[0].indexing_paused);
+        assert_eq!(sources[0].indexing.paused, 1);
+        assert_eq!(
+            reader.dashboard().unwrap().indexing,
+            IndexingProgress {
+                paused: 1,
+                ..IndexingProgress::default()
+            }
+        );
     }
 }

@@ -162,6 +162,7 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `add_source`
 - `remove_source`, `get_source_removal_impact`
 - `rescan_source`
+- `set_source_indexing_paused` (per-folder scan and hash pause, ADR 0012)
 - `pause_processing`
 - `resume_processing`
 - `pause_analysis`
@@ -297,8 +298,8 @@ Use a bounded buffer with source-aware concurrency:
 - At most two simultaneous hash streams globally.
 - At most one hash stream per physical volume by default.
 - Configurable concurrency for SSD-heavy systems.
-- Progress reported in both files and bytes.
-- Pause/resume support with every completed hash persisted immediately.
+- Progress reported per folder as files hashed out of files found, with a percentage (ADR 0012); byte progress is future work.
+- Pause/resume per folder, persisted across restarts, with every completed hash persisted immediately (ADR 0012).
 
 A timestamp change forces rehashing but not automatic AI invalidation. If the complete content hash is unchanged, reuse the existing preview and analysis. If it changes, relink the location to the new logical asset.
 

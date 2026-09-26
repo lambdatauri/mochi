@@ -4,10 +4,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use loupe_core::JobKind;
 use loupe_db::{
     DatabaseWriter, DbError, RemovedSource, SourceAddition, SourceRemovalMode, WriterError,
 };
-use loupe_jobs::{Clock, JobWaker};
+use loupe_jobs::{Clock, JobWaker, RunnerControl};
 use loupe_platform::{CaseSensitivity, display_path, path_from_key, path_key, roots_overlap};
 use thiserror::Error;
 use uuid::Uuid;
@@ -102,6 +103,29 @@ impl SourceService {
         })
     }
 
+    /// Pause or resume scanning and hashing of one source. Pausing stops its
+    /// running scan and hash jobs and returns them to the queue; other
+    /// sources, previews, and analysis are unaffected.
+    pub async fn set_indexing_paused(
+        &self,
+        source_id: Uuid,
+        paused: bool,
+        control: &RunnerControl,
+    ) -> Result<(), WriterError> {
+        self.writer
+            .call(move |db| db.set_source_indexing_paused(source_id, paused))
+            .await??;
+        if paused {
+            for kind in [JobKind::SourceReconciliation, JobKind::FullFileHashing] {
+                control
+                    .interrupt_matching(kind, |payload| payload_source(payload) == Some(source_id));
+            }
+        } else {
+            self.waker.wake();
+        }
+        Ok(())
+    }
+
     /// Schedule a reconciliation of `source_id`.
     pub async fn rescan(&self, source_id: Uuid) -> Result<Uuid, WriterError> {
         let now = self.clock.now();
@@ -112,6 +136,11 @@ impl SourceService {
         self.waker.wake();
         Ok(job)
     }
+}
+
+fn payload_source(payload_json: &str) -> Option<Uuid> {
+    let payload: serde_json::Value = serde_json::from_str(payload_json).ok()?;
+    Uuid::parse_str(payload.get("source_id")?.as_str()?).ok()
 }
 
 /// Resolve links and `..` so an overlap cannot hide behind another spelling.

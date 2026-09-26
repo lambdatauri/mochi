@@ -8,7 +8,7 @@ use std::time::Duration;
 use loupe_app::{AddSourceError, IndexingConcurrency, SourceService, indexing_runner};
 use loupe_core::{JobKind, JobState};
 use loupe_db::{Database, DatabaseWriter, LibraryCounts, SourceRemovalMode, WriterThread};
-use loupe_jobs::{RunnerConfig, ShutdownTrigger, SystemClock, shutdown_channel};
+use loupe_jobs::{RunnerConfig, RunnerControl, ShutdownTrigger, SystemClock, shutdown_channel};
 use loupe_platform::NativeFileIdentityProvider;
 use tokio::task::JoinHandle;
 
@@ -16,6 +16,7 @@ struct App {
     directory: tempfile::TempDir,
     writer: DatabaseWriter,
     sources: SourceService,
+    control: RunnerControl,
     shutdown: ShutdownTrigger,
     runner: JoinHandle<()>,
     thread: WriterThread,
@@ -45,12 +46,14 @@ impl App {
             IndexingConcurrency::default(),
         )
         .unwrap();
+        let control = runner.control();
         let (shutdown, signal) = shutdown_channel();
         let runner = tokio::spawn(runner.run(signal));
         Self {
             directory,
             writer,
             sources,
+            control,
             shutdown,
             runner,
             thread,
@@ -119,7 +122,7 @@ impl App {
     async fn stop(self) -> tempfile::TempDir {
         self.shutdown.shutdown();
         self.runner.await.unwrap();
-        drop((self.sources, self.writer));
+        drop((self.sources, self.control, self.writer));
         tokio::task::spawn_blocking(move || self.thread.join())
             .await
             .unwrap();
@@ -190,6 +193,54 @@ async fn added_source_is_scanned_hashed_and_deduplicated() {
     // A rename must not create a second image or leave the old path retained.
     app.wait_for(counts(2, 3, 0)).await;
 
+    app.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn paused_source_waits_until_resumed_while_others_index() {
+    let app = App::start();
+    app.write("a.cr3", b"paused raw bytes");
+    fs::create_dir(app.directory.path().join("other")).unwrap();
+    fs::write(app.directory.path().join("other/b.cr3"), b"other raw bytes").unwrap();
+    let root = fs::canonicalize(app.root()).unwrap();
+    let paused = app
+        .writer
+        .call(move |db| {
+            db.add_source(
+                &loupe_platform::path_key(&root),
+                &loupe_platform::display_path(&root),
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    app.sources
+        .set_indexing_paused(paused, true, &app.control)
+        .await
+        .unwrap();
+    let scan = app.sources.rescan(paused).await.unwrap();
+    let other = app
+        .sources
+        .add_source(&app.directory.path().join("other"))
+        .await
+        .unwrap();
+    app.wait_until_done(other.scan_job).await;
+    app.wait_for(counts(1, 1, 0)).await;
+    let state = app.writer.call(move |db| db.job_state(scan)).await.unwrap();
+    assert_eq!(state.unwrap(), Some(JobState::Queued));
+
+    app.sources
+        .set_indexing_paused(paused, false, &app.control)
+        .await
+        .unwrap();
+    app.wait_until_done(scan).await;
+    app.wait_for(counts(2, 2, 0)).await;
+    assert!(
+        app.sources
+            .set_indexing_paused(uuid::Uuid::new_v4(), true, &app.control)
+            .await
+            .is_err()
+    );
     app.stop().await;
 }
 

@@ -63,6 +63,14 @@ impl JobHandler for HashJobHandler {
         let Ok(request) = hash_request_from_payload(&context.claim().payload_json) else {
             return JobOutcome::Failed("invalid hashing job".to_owned());
         };
+        let source_id = request.source_id;
+        // Paused after the claim; the claim query skips it from now on.
+        if let Ok(Ok(true)) = self
+            .writer
+            .call_blocking(move |db| db.source_indexing_paused(source_id))
+        {
+            return JobOutcome::Interrupted;
+        }
         let source = match self.source(request.source_id) {
             Ok(Some(source)) => source,
             // The source was removed; its locations went with it.

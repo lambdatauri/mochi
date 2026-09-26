@@ -164,6 +164,7 @@ type CancelCallback = Arc<dyn Fn(JobClaim, i64) -> CancelFuture + Send + Sync>;
 
 struct RunningJob {
     kind: JobKind,
+    payload_json: String,
     started: Instant,
     cancel: Arc<AtomicBool>,
     requested: bool,
@@ -216,6 +217,21 @@ impl RunnerControl {
         job.requested = true;
         job.cancel.store(true, Ordering::Relaxed);
         true
+    }
+
+    /// Stop running jobs of `kind` whose payload matches, so they return to
+    /// the queue without consuming an attempt. Unlike [`Self::cancel`], the
+    /// jobs are not cancelled. Returns how many were asked to stop.
+    pub fn interrupt_matching(&self, kind: JobKind, matches: impl Fn(&str) -> bool) -> usize {
+        let state = self.state.lock().unwrap();
+        let mut interrupted = 0;
+        for job in state.running.values() {
+            if job.kind == kind && matches(&job.payload_json) {
+                job.cancel.store(true, Ordering::Relaxed);
+                interrupted += 1;
+            }
+        }
+        interrupted
     }
 
     #[must_use]
@@ -452,6 +468,7 @@ async fn execute<R: JobRepository>(
         claim.id,
         RunningJob {
             kind: claim.kind,
+            payload_json: claim.payload_json.clone(),
             started: Instant::now(),
             cancel: cancel.clone(),
             requested: false,

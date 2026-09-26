@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use loupe_core::{JobKind, JobRepository, JobState};
+use loupe_core::{JobKind, JobRepository, JobState, PathKey};
 use loupe_db::{Database, DatabaseWriter};
 use loupe_jobs::{
     Clock, JobContext, JobHandler, JobOutcome, JobRunner, RunnerConfig, RunnerError,
@@ -337,6 +337,65 @@ async fn pausing_does_not_interrupt_running_job() {
     harness.wait_for(first, JobState::Completed).await;
     assert_eq!(harness.state(second).await, JobState::Queued);
     assert!(control.running_jobs(JobKind::AiAnalysis).is_empty());
+    trigger.shutdown();
+    running.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn interrupting_a_paused_source_requeues_only_its_running_jobs() {
+    let harness = Harness::new();
+    let long_running = Recording::new(|context, _| {
+        while !context.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        JobOutcome::Interrupted
+    });
+    let mut runner = harness.runner();
+    runner
+        .register(JobKind::FullFileHashing, 2, long_running.clone())
+        .unwrap();
+    let control = runner.control();
+    let (source, paused, other) = harness
+        .writer
+        .call(|db| {
+            let mut add = |path: &str| {
+                db.add_source(&PathKey::from_bytes(path.as_bytes().to_vec()), path)
+                    .unwrap()
+            };
+            let (source, elsewhere) = (add("/paused"), add("/other"));
+            let mut job = |source: Uuid| {
+                let payload = format!(r#"{{"source_id":"{source}"}}"#);
+                db.enqueue_job(JobKind::FullFileHashing, &payload, &payload, 0)
+                    .unwrap()
+            };
+            (source, job(source), job(elsewhere))
+        })
+        .await
+        .unwrap();
+
+    let (trigger, signal) = shutdown_channel();
+    let running = tokio::spawn(runner.run(signal));
+    harness.wait_for(paused, JobState::Running).await;
+    harness.wait_for(other, JobState::Running).await;
+    harness
+        .writer
+        .call(move |db| db.set_source_indexing_paused(source, true))
+        .await
+        .unwrap()
+        .unwrap();
+    let needle = source.to_string();
+    assert_eq!(
+        control.interrupt_matching(JobKind::FullFileHashing, |payload| payload
+            .contains(&needle)),
+        1
+    );
+    harness.wait_for(paused, JobState::Queued).await;
+    // The paused source's job is skipped; the other keeps running.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(harness.state(paused).await, JobState::Queued);
+    assert_eq!(harness.attempts(paused), 0);
+    assert_eq!(harness.state(other).await, JobState::Running);
+    assert_eq!(long_running.runs.load(Ordering::SeqCst), 2);
     trigger.shutdown();
     running.await.unwrap();
 }

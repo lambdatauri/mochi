@@ -155,6 +155,30 @@ async fn rescan_source(state: State<'_, AppState>, id: String) -> CommandResult<
         .map_err(|_| "could not schedule the scan".to_owned())
 }
 
+/// Pause or resume scanning and hashing of one folder.
+#[tauri::command]
+async fn set_source_indexing_paused(
+    state: State<'_, AppState>,
+    id: String,
+    paused: bool,
+) -> CommandResult<()> {
+    let id = parse_id(&id)?;
+    match state
+        .sources
+        .set_indexing_paused(id, paused, &state.control)
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(WriterError::Database(DbError::UnknownSource)) => {
+            Err("This folder is no longer in the library.".to_owned())
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not change folder indexing");
+            Err("The library could not be updated.".to_owned())
+        }
+    }
+}
+
 #[tauri::command]
 async fn get_source_removal_impact(
     state: State<'_, AppState>,
@@ -553,6 +577,7 @@ pub fn run() {
             list_sources,
             add_source,
             rescan_source,
+            set_source_indexing_paused,
             get_source_removal_impact,
             remove_source,
             get_asset,

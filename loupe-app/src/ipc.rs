@@ -8,8 +8,8 @@ use loupe_core::JobState;
 use loupe_core::preview::{PreviewErrorKind, PreviewOrigin, RawMetadata};
 use loupe_db::{
     AssetAvailability, AssetCursor, AssetDetail, AssetPage, Dashboard, FacetValue, GroupDetail,
-    GroupSummary, LibraryAsset, LibraryFacets, LocationAvailability, PreviewRecord, PreviewState,
-    QueueDepth, SourceSummary,
+    GroupSummary, IndexingProgress, LibraryAsset, LibraryFacets, LocationAvailability,
+    PreviewRecord, PreviewState, QueueDepth, SourceSummary,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -31,6 +31,25 @@ dto! {
         pub running: u64,
         #[ts(type = "number")]
         pub failed: u64,
+    }
+}
+
+dto! {
+    /// Scanning and hashing of the current scan generation. `total` keeps
+    /// growing while `scanning` is true.
+    pub struct IndexingProgressDto {
+        /// Files hashed out of `total`.
+        #[ts(type = "number")]
+        pub hashed: u64,
+        #[ts(type = "number")]
+        pub total: u64,
+        /// Files whose hashing failed; they count toward `total`.
+        #[ts(type = "number")]
+        pub failed: u64,
+        pub scanning: bool,
+        /// Folders with work left whose indexing is paused.
+        #[ts(type = "number")]
+        pub paused: u64,
     }
 }
 
@@ -57,6 +76,9 @@ dto! {
         pub previews: QueueDto,
         /// WebP conversions of older JPEG previews.
         pub conversions: QueueDto,
+        /// Scanning and hashing summed over unpaused folders with work left;
+        /// `paused` counts the paused ones.
+        pub indexing: IndexingProgressDto,
         pub analysis: AnalysisStatusDto,
     }
 }
@@ -70,6 +92,8 @@ dto! {
         pub file_copies: u64,
         /// False until the first scan finishes.
         pub scanned: bool,
+        pub indexing_paused: bool,
+        pub indexing: IndexingProgressDto,
     }
 }
 
@@ -218,6 +242,18 @@ impl From<QueueDepth> for QueueDto {
     }
 }
 
+impl From<IndexingProgress> for IndexingProgressDto {
+    fn from(progress: IndexingProgress) -> Self {
+        Self {
+            hashed: progress.hashed,
+            total: progress.total(),
+            failed: progress.failed,
+            scanning: progress.scanning,
+            paused: progress.paused,
+        }
+    }
+}
+
 impl DashboardDto {
     #[must_use]
     pub fn new(dashboard: Dashboard, analysis: AnalysisStatusDto) -> Self {
@@ -234,6 +270,7 @@ impl DashboardDto {
             hashing: dashboard.hashing.into(),
             previews: dashboard.previews.into(),
             conversions: dashboard.conversions.into(),
+            indexing: dashboard.indexing.into(),
             analysis,
         }
     }
@@ -247,6 +284,8 @@ impl From<SourceSummary> for SourceDto {
             online: source.online,
             file_copies: source.file_copies,
             scanned: source.scan_generation > 0,
+            indexing_paused: source.indexing_paused,
+            indexing: source.indexing.into(),
         }
     }
 }

@@ -6,7 +6,20 @@ import type { SourceDto } from "../bindings/SourceDto";
 import type { SourceRemovalImpactDto } from "../bindings/SourceRemovalImpactDto";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
-import { plural } from "../format";
+import { formatIndexing, indexingActive, plural } from "../format";
+
+/** One folder's indexing state, e.g. "120 of 400 files indexed (30%)". */
+function sourceStatus(source: SourceDto): string {
+  const { indexing } = source;
+  const prefix = source.online ? "" : "Offline · ";
+  if (indexingActive(indexing)) {
+    return prefix + (source.indexingPaused ? "Paused · " : "") + formatIndexing(indexing);
+  }
+  if (!source.scanned) return prefix + (source.indexingPaused ? "Paused before scanning" : "Scanning…");
+  const failed = indexing.failed > 0 ? ` · ${plural(indexing.failed, "file")} could not be read` : "";
+  return prefix + plural(source.fileCopies, "file") + failed +
+    (source.indexingPaused ? " · Indexing paused" : "");
+}
 
 /** Asks what happens to a folder's index before removing it. */
 function RemoveSourceDialog({ source, onClose, onRemoved }: {
@@ -127,6 +140,16 @@ export function SourcesView({ dashboard, onShowOrphans }: {
     }
   };
 
+  const setPaused = async (source: SourceDto, paused: boolean) => {
+    setMessage(null);
+    try {
+      await api.setSourceIndexingPaused(source.id, paused);
+    } catch (error) {
+      setMessage(errorMessage(error));
+    }
+    reload();
+  };
+
   const orphaned = dashboard?.orphanedImages ?? 0;
   return (
     <section className="page">
@@ -155,16 +178,23 @@ export function SourcesView({ dashboard, onShowOrphans }: {
         </div>
       ) : (
         <ul className="sources">
-          {sources.map((source) => (
-            <li key={source.id} className="source">
-              <div>
+          {sources.map((source) => {
+            const active = indexingActive(source.indexing);
+            const { hashed, total } = source.indexing;
+            return <li key={source.id} className="source">
+              <div className="source-info">
                 <div className="source-path">{source.displayPath}</div>
-                <div className="muted">
-                  {source.online ? "" : "Offline · "}
-                  {source.scanned ? plural(source.fileCopies, "file") : "Scanning…"}
-                </div>
+                <div className="muted">{sourceStatus(source)}</div>
+                {active && total > 0 && <progress className="source-progress" max={total} value={hashed}
+                  aria-label={`Indexing progress for ${source.displayPath}`} />}
               </div>
               <div className="source-actions">
+                {(active || source.indexingPaused) && (
+                  <button type="button" onClick={() => void setPaused(source, !source.indexingPaused)}
+                    aria-label={`${source.indexingPaused ? "Resume" : "Pause"} indexing ${source.displayPath}`}>
+                    {source.indexingPaused ? "Resume" : "Pause"}
+                  </button>
+                )}
                 <button type="button" onClick={() => void api.rescan(source.id).then(reload)}
                   aria-label={`Rescan ${source.displayPath}`}>
                   Rescan
@@ -174,8 +204,8 @@ export function SourcesView({ dashboard, onShowOrphans }: {
                   Remove…
                 </button>
               </div>
-            </li>
-          ))}
+            </li>;
+          })}
         </ul>
       )}
       {orphaned > 0 && (

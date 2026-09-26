@@ -19,7 +19,8 @@ const GROUPS_SETTINGS_MIGRATION: &str = include_str!("../migrations/0009_groups_
 const ORPHANS_MIGRATION: &str = include_str!("../migrations/0010_orphans.sql");
 const PREVIEW_CONVERSION_MIGRATION: &str =
     include_str!("../migrations/0011_preview_conversion.sql");
-const SCHEMA_VERSION: i64 = 11;
+const SOURCE_INDEXING_MIGRATION: &str = include_str!("../migrations/0012_source_indexing.sql");
+const SCHEMA_VERSION: i64 = 12;
 
 mod ai;
 pub use ai::{
@@ -69,7 +70,8 @@ pub use sources::{
     scan_source_from_payload,
 };
 pub use views::{
-    AssetDetail, Dashboard, LocationAvailability, LocationView, QueueDepth, SourceSummary,
+    AssetDetail, Dashboard, IndexingProgress, LocationAvailability, LocationView, QueueDepth,
+    SourceSummary,
 };
 pub use writer::{DatabaseWriter, WriterError, WriterThread};
 
@@ -184,6 +186,7 @@ impl Database {
             (9, GROUPS_SETTINGS_MIGRATION),
             (10, ORPHANS_MIGRATION),
             (11, PREVIEW_CONVERSION_MIGRATION),
+            (12, SOURCE_INDEXING_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -525,7 +528,9 @@ mod tests {
             .connection
             .execute_batch(
                 // Recreate a version-5 database: undo every later migration.
-                "DROP INDEX jobs_updated_id; DROP TABLE asset_group_tags; DROP TABLE asset_group_members; \
+                "DROP INDEX jobs_source_progress; \
+                 ALTER TABLE library_sources DROP COLUMN indexing_paused; \
+                 DROP INDEX jobs_updated_id; DROP TABLE asset_group_tags; DROP TABLE asset_group_members; \
                  DROP TABLE asset_groups; DROP TABLE installed_runtimes; \
                  DROP TABLE model_profiles; DROP TABLE settings; \
                  ALTER TABLE jobs DROP COLUMN origin; \
@@ -625,7 +630,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(indexes, 5);
+        assert_eq!(indexes, 6);
     }
 
     #[test]

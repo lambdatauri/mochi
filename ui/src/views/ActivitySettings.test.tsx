@@ -37,6 +37,7 @@ globalThis.ResizeObserver = class {
 };
 
 const idle = { queued: 0, running: 0, failed: 0 };
+const noIndexing = { hashed: 0, total: 0, failed: 0, scanning: false, paused: 0 };
 const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => ({
   queued: 0, running: 0, failed: 0, cancelled: 0, completed: 0, paused: false,
   currentAssetId: null, currentFile: null, currentStartedAt: null, runtime: "stopped",
@@ -46,7 +47,7 @@ const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => (
 const dashboard = (status: AnalysisStatusDto): DashboardDto => ({
   uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1,
   previewsReady: 3, previewsFailed: 0, scans: idle, hashing: idle, previews: idle, conversions: idle,
-  analysis: status,
+  indexing: noIndexing, analysis: status,
 });
 const settings = { theme: "system", backend: "cuda", activeModelProfile: null, analysisPaused: false };
 

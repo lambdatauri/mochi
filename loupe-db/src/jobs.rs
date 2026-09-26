@@ -13,6 +13,12 @@ const MAX_ATTEMPTS: i64 = MAX_JOB_ATTEMPTS as i64;
 /// Stored failure reasons are truncated to this many characters.
 const MAX_ERROR_CHARS: usize = 1000;
 
+/// Claims skip scan and hash jobs of sources whose indexing is paused. Other
+/// kinds keep running for those sources.
+const NOT_PAUSED: &str = "NOT (jobs.kind IN ('source_reconciliation', 'full_file_hashing') \
+     AND EXISTS (SELECT 1 FROM library_sources s WHERE s.indexing_paused = 1 \
+     AND s.id = json_extract(jobs.payload_json, '$.source_id')))";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum JobOrigin {
     User,
@@ -290,16 +296,20 @@ impl Database {
             |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?));
         let candidate: Option<(String, String, String, i64)> = match kind {
             Some(kind) => transaction.query_row(
-                "SELECT id, kind, payload_json, attempts FROM jobs \
-                 WHERE kind = ?2 AND state = 'queued' AND available_at <= ?1 \
-                 ORDER BY available_at, rowid LIMIT 1",
+                &format!(
+                    "SELECT id, kind, payload_json, attempts FROM jobs \
+                     WHERE kind = ?2 AND state = 'queued' AND available_at <= ?1 \
+                     AND {NOT_PAUSED} ORDER BY available_at, rowid LIMIT 1"
+                ),
                 params![now, kind.as_str()],
                 read,
             ),
             None => transaction.query_row(
-                "SELECT id, kind, payload_json, attempts FROM jobs \
-                 WHERE state = 'queued' AND available_at <= ?1 \
-                 ORDER BY available_at, rowid LIMIT 1",
+                &format!(
+                    "SELECT id, kind, payload_json, attempts FROM jobs \
+                     WHERE state = 'queued' AND available_at <= ?1 \
+                     AND {NOT_PAUSED} ORDER BY available_at, rowid LIMIT 1"
+                ),
                 [now],
                 read,
             ),
@@ -533,8 +543,9 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use loupe_core::{JobKind, JobState};
+    use uuid::Uuid;
 
-    use crate::Database;
+    use crate::{Database, DbError};
 
     fn memory_db() -> Database {
         Database::from_connection(rusqlite::Connection::open_in_memory().unwrap()).unwrap()
@@ -669,6 +680,70 @@ mod tests {
                 .is_none()
         );
         assert_eq!(db.claim_job(5, 10).unwrap().unwrap().id, preview);
+    }
+
+    #[test]
+    fn paused_sources_keep_their_scan_and_hash_jobs_queued() {
+        let mut db = memory_db();
+        let paused = db
+            .add_source(&crate::test_support::key("/paused"), "/paused")
+            .unwrap();
+        let other = db
+            .add_source(&crate::test_support::key("/other"), "/other")
+            .unwrap();
+        let payload = |source: Uuid| format!(r#"{{"source_id":"{source}"}}"#);
+        db.enqueue_job(
+            JobKind::SourceReconciliation,
+            "scan-paused",
+            &payload(paused),
+            0,
+        )
+        .unwrap();
+        db.enqueue_job(
+            JobKind::PreviewGeneration,
+            "preview-paused",
+            &payload(paused),
+            0,
+        )
+        .unwrap();
+        let other_scan = db
+            .enqueue_job(
+                JobKind::SourceReconciliation,
+                "scan-other",
+                &payload(other),
+                0,
+            )
+            .unwrap();
+        db.set_source_indexing_paused(paused, true).unwrap();
+        assert!(db.source_indexing_paused(paused).unwrap());
+
+        let claim = db
+            .claim_job_of_kind(JobKind::SourceReconciliation, 0, 60)
+            .unwrap()
+            .unwrap();
+        assert_eq!(claim.id, other_scan);
+        assert!(
+            db.claim_job_of_kind(JobKind::SourceReconciliation, 0, 60)
+                .unwrap()
+                .is_none()
+        );
+        // Other kinds for the paused source keep running.
+        assert_eq!(
+            db.claim_job(0, 60).unwrap().unwrap().kind,
+            JobKind::PreviewGeneration
+        );
+        assert!(db.claim_job(0, 60).unwrap().is_none());
+
+        db.set_source_indexing_paused(paused, false).unwrap();
+        assert!(
+            db.claim_job_of_kind(JobKind::SourceReconciliation, 0, 60)
+                .unwrap()
+                .is_some()
+        );
+        assert!(matches!(
+            db.set_source_indexing_paused(Uuid::new_v4(), true),
+            Err(DbError::UnknownSource)
+        ));
     }
 
     #[test]

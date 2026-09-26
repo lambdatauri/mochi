@@ -180,6 +180,33 @@ impl Database {
             .transpose()
     }
 
+    /// Pause or resume scanning and hashing of one source. Queued jobs stay
+    /// queued and are skipped by claims until the source is resumed.
+    pub fn set_source_indexing_paused(&mut self, id: Uuid, paused: bool) -> Result<(), DbError> {
+        let changed = self.connection.execute(
+            "UPDATE library_sources SET indexing_paused = ?2, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
+            params![id.to_string(), paused],
+        )?;
+        if changed == 0 {
+            return Err(DbError::UnknownSource);
+        }
+        Ok(())
+    }
+
+    /// False for unknown sources, whose jobs finish without work.
+    pub fn source_indexing_paused(&self, id: Uuid) -> Result<bool, DbError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT indexing_paused FROM library_sources WHERE id = ?1",
+                [id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
     /// Add a source root unless it equals or overlaps an existing one.
     ///
     /// `overlaps` compares two path keys; path semantics belong to the platform

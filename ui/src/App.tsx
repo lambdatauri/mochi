@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { formatCount } from "./format";
+import { formatCount, formatIndexing, indexingActive } from "./format";
 import type { DashboardDto } from "./bindings/DashboardDto";
 import { ToastProvider } from "./components/Toast";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
@@ -44,6 +44,17 @@ function AnalysisFooter({ analysis }: { analysis: DashboardDto["analysis"] }) {
   </div>;
 }
 
+/** Scan and hash progress over the folders that are not paused. */
+function IndexingFooter({ dashboard }: { dashboard: DashboardDto }) {
+  const { indexing } = dashboard;
+  if (indexingActive(indexing)) {
+    return <div className="working" role="status">{formatIndexing(indexing)}</div>;
+  }
+  if (isBusy(dashboard)) return <div className="working">Indexing…</div>;
+  if (indexing.paused > 0) return <div className="muted">Indexing paused</div>;
+  return null;
+}
+
 export function App() {
   const dashboard = useDashboard();
   const [section, setSection] = useState<Section>("library");
@@ -81,7 +92,7 @@ export function App() {
           {dashboard !== null && (
             <>
               <div>{formatCount(dashboard.uniqueImages)} images</div>
-              {isBusy(dashboard) && <div className="working">Indexing…</div>}
+              <IndexingFooter dashboard={dashboard} />
               <AnalysisFooter analysis={dashboard.analysis} />
             </>
           )}

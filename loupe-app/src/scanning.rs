@@ -33,6 +33,13 @@ impl JobHandler for ScanJobHandler {
         let Ok(source_id) = scan_source_from_payload(&context.claim().payload_json) else {
             return JobOutcome::Failed("invalid source scan job".to_owned());
         };
+        // Paused after the claim; the claim query skips it from now on.
+        if let Ok(Ok(true)) = self
+            .writer
+            .call_blocking(move |db| db.source_indexing_paused(source_id))
+        {
+            return JobOutcome::Interrupted;
+        }
         let source = match self.writer.call_blocking(move |db| db.source(source_id)) {
             Ok(Ok(Some(source))) => source,
             Ok(Ok(None)) => return JobOutcome::Completed,

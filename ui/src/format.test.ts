@@ -3,7 +3,10 @@ import {
   formatBytes,
   formatCaptureTime,
   formatFocalLength,
+  formatIndexing,
   formatShutter,
+  indexingActive,
+  indexingPercent,
   plural,
 } from "./format";
 
@@ -31,5 +34,15 @@ describe("format", () => {
   it("pluralizes counts", () => {
     expect(plural(1, "image")).toBe("1 image");
     expect(plural(1200, "copy", "copies")).toBe("1,200 copies");
+  });
+
+  it("formats indexing progress as files indexed out of the total", () => {
+    const progress = { hashed: 1203, total: 4000, failed: 0, scanning: false, paused: 0 };
+    expect(formatIndexing(progress)).toBe("1,203 of 4,000 files indexed (30%)");
+    expect(indexingActive(progress)).toBe(true);
+    expect(formatIndexing({ ...progress, hashed: 0, total: 0, scanning: true })).toBe("Scanning…");
+    expect(indexingPercent({ ...progress, hashed: 3999 })).toBe(99);
+    // Failed files are done, so they do not keep indexing active.
+    expect(indexingActive({ ...progress, hashed: 3998, failed: 2 })).toBe(false);
   });
 });
