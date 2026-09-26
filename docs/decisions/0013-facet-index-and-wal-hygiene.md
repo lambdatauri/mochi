@@ -10,11 +10,15 @@ Measured on a copy of that library: one flat derived table answered all facets i
 
 ## Decision
 
-- **Facet index.** `loupe-db::facet_index` builds a `FacetSnapshot` from five plain scans in one read transaction: per-asset year, month, camera, lens, ISO, aperture, focal length, retained/orphaned flags, and tag and category spans, interned and keyed by `content_assets.rowid`. One pass counts every facet: a row failing no facet counts everywhere, a row failing exactly one counts only for that facet. The text query and group resolve through SQLite at request time into a row mask. SQLite stays authoritative; there is no migration or trigger.
+- **Facet index.** `loupe-db::facet_index` builds a `FacetSnapshot` from five plain scans in one read transaction: per-asset year, month, camera, lens, ISO, aperture, focal length, retained/orphaned flags, and tag and category spans, interned and keyed by `content_assets.rowid`. One pass counts every facet over the rows matching the filter. The text query and group resolve through SQLite at request time into a row mask. SQLite stays authoritative; there is no migration or trigger.
 - **Freshness.** `DatabaseWriter` bumps a shared `WriteGeneration` after each completed command, before answering the caller. `FacetIndex` serves the current snapshot, reports `stale` when the generation moved, and rebuilds on one background thread per request, at most every 2 s; each rebuild emits `facets-ready`. Rebuilds happen only when facets are requested.
 - **UI.** The panel dims counts only while counts for a new selection are pending. Stale counts still apply the current filter, so they refresh silently on `facets-ready`.
 - **Rejected.** DuckDB (large C++ dependency, SQLite sync, still one query per facet), Tantivy (on-disk index with commit/reload latency; worth revisiting for ranked or semantic search), and a SQLite-only derived table (couples filter performance to the canonical schema).
 - **WAL hygiene.** Databases set `journal_size_limit` to 64 MB. The writer runs `PRAGMA wal_checkpoint(TRUNCATE)`, waiting at most 200 ms for readers, whenever its queue drains and 30 s have passed since the last attempt.
+
+## Revision
+
+- After trying the build, the owner asked that selecting a value narrow its own facet too (selecting 2024 must hide 2025). Facets now count only images matching every active filter, including the facet's own selection; this supersedes ADR 0008's "each facet's counts apply every other active facet". Selected values stay listed, even at zero, so they can be unchecked. Selection semantics are unchanged: values are still OR-ed within a facet.
 
 ## Consequences
 
