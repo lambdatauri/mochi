@@ -1,0 +1,123 @@
+# Loupe
+
+**Find and organize your RAW photos with local AI.**
+
+Loupe is a desktop photography library manager built with Rust, Tauri, and React. It indexes RAW and DNG files, generates previews, and uses local image analysis to make your library searchable without changing your original photos.
+
+## Features
+
+- **One image, multiple copies.** Full-file BLAKE3 hashing identifies byte-identical photos across folders and reuses their previews and analysis.
+- **Browse and search.** Explore a preview grid with text search and filters for capture dates, camera, lens, exposure settings, tags, categories, and groups.
+- **Local image analysis.** Generate descriptions, tags, and categories through a supervised `llama.cpp` sidecar. Choose the images or groups to analyze and manage progress in Activity.
+- **Collections.** Organize logical images into named groups with group tags.
+- **AI setup inside the app.** Review downloads before starting; model and runtime files are checked against pinned sizes and SHA-256 hashes. Windows setup includes CPU fallback alongside CUDA where applicable.
+- **Storage controls.** Manage folders, retain orphaned image records, move managed storage, and export the library database.
+- **Compact previews.** LibRaw runs in a separate worker process and produces WebP previews and thumbnails. Existing JPEG previews can be converted in the background.
+
+## Project status
+
+Loupe is under active development. The current application version is **0.3.1**, and Windows 11 x64 is the first release target. Native Windows installer scripts are included; macOS and Linux packaging remain later milestones.
+
+Packaging and end-to-end smoke tests are required before a platform or inference backend is certified. CUDA feasibility results apply to the tested configuration; CPU remains a quality-unverified fallback. The original inference quality gate used JPEG previews, so the newer WebP pipeline needs a quality recheck before release certification.
+
+The MVP focuses on proprietary RAW and DNG files. JPEG, HEIC, and TIFF indexing, semantic search, face recognition, RAW editing, and cloud inference are outside its scope. Lightroom interoperability is designed around XMP only. XMP import code exists, while complete application integration and safe opt-in sidecar write-back remain development work.
+
+## Privacy and original files
+
+- Image analysis runs locally. Photo content is not sent to a cloud inference service.
+- Application, model, and runtime downloads require user approval.
+- Original image bytes are never modified. Loupe keeps its index, previews, and analysis separately.
+- Loupe does not access Lightroom `.lrcat` databases or embed metadata into original images.
+- The XMP write-back design permits only opt-in, conflict-aware sidecar updates for proprietary RAW files, preserving metadata Loupe did not write. DNG synchronization is import-only.
+
+## Build on Windows
+
+Prerequisites:
+
+- Git with submodule support.
+- A current stable Rust toolchain for `x86_64-pc-windows-msvc`.
+- Visual Studio C++ Build Tools and a Windows SDK for Rust's native dependencies and LibRaw.
+- Node.js compatible with the pinned Vite version, plus pnpm.
+- Tauri CLI 2 (`cargo install tauri-cli --version '^2' --locked`).
+- Microsoft Edge WebView2 Runtime to run the app; the installer is configured to bootstrap it when needed.
+
+Clone with the LibRaw submodule:
+
+```sh
+git clone --recurse-submodules https://github.com/jparadasb/loupe.git
+cd loupe
+```
+
+For an existing checkout, run `git submodule update --init --recursive`.
+
+Build the frontend and the native Windows installer from PowerShell:
+
+```powershell
+pnpm --dir ui install --frozen-lockfile
+pnpm --dir ui build
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows-installer.ps1
+```
+
+The script builds and bundles the preview worker, creates a per-user NSIS installer under `target/windows/x86_64-pc-windows-msvc/release/bundle/nsis/`, and prints its SHA-256 digest. Models and inference runtimes are configured separately through the app's Settings screen.
+
+From WSL, with the native Windows prerequisites installed, use the wrapper:
+
+```sh
+bash scripts/build-windows-installer.sh
+```
+
+It builds the frontend in WSL and invokes native Windows tools for packaging. WSL tests alone do not establish Windows support.
+
+## Checks
+
+Run Rust formatting from the repository root:
+
+```sh
+cargo fmt --all -- --check
+```
+
+On native Windows, the test script prepares the preview sidecar and runs workspace Clippy and tests:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows.ps1
+```
+
+Frontend checks:
+
+```sh
+pnpm --dir ui lint
+pnpm --dir ui typecheck
+pnpm --dir ui test
+pnpm --dir ui build
+```
+
+Feasibility tooling tests:
+
+```sh
+python3 -m unittest discover -s scripts/tests
+```
+
+## Architecture
+
+Rust owns domain rules, persistence, background jobs, filesystem access, and inference orchestration. React and TypeScript render the interface through narrow Tauri commands and events. SQLite is the authoritative state store; LibRaw and `llama.cpp` run outside the application process.
+
+| Area | Workspace packages |
+| --- | --- |
+| Desktop shell and presentation | `loupe-app`, `ui` |
+| Domain types and platform adapters | `loupe-core`, `loupe-platform` |
+| Persistence and background work | `loupe-db`, `loupe-jobs` |
+| Discovery, hashing, and previews | `loupe-indexer`, `loupe-cache`, `loupe-preview-worker` |
+| Local inference and artifacts | `loupe-inference` |
+| XMP interoperability | `loupe-xmp` |
+
+## Documentation
+
+- [Implementation plan](docs/implementation-plan.md) — approved product and technical specification, including planned features.
+- [Architecture decisions](docs/decisions/) — implementation decisions and release-gate evidence.
+- [Feasibility gate](docs/feasibility-gate.md) — inference validation procedure.
+- [End-to-end test plan](docs/e2e-test-plan.md) — application verification scenarios.
+- [Contributor instructions](AGENTS.md) — boundaries, invariants, and required checks.
+
+## License
+
+No project license has been declared. Bundled and downloaded third-party components retain their respective licenses.
