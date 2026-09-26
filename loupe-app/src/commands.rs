@@ -172,10 +172,15 @@ pub async fn get_library_facets(
     filter: Option<LibraryFilterDto>,
 ) -> CommandResult<LibraryFacetsDto> {
     let filter = LibraryFilter::try_from(filter.unwrap_or_default())?;
-    read(&state, move |reader| {
-        reader.facet_counts_uncached(&filter).map(Into::into)
+    let index = state.facets.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        index.facets(&filter).map(Into::into).map_err(|error| {
+            tracing::warn!(%error, "library facets failed");
+            "could not read the library".to_owned()
+        })
     })
     .await
+    .map_err(|_| "the library read was interrupted".to_owned())?
 }
 
 #[tauri::command]

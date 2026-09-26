@@ -7,9 +7,9 @@
 use loupe_core::JobState;
 use loupe_core::preview::{PreviewErrorKind, PreviewOrigin, RawMetadata};
 use loupe_db::{
-    AssetAvailability, AssetCursor, AssetDetail, AssetPage, Dashboard, FacetValue, GroupDetail,
-    GroupSummary, IndexingProgress, LibraryAsset, LibraryFacets, LocationAvailability,
-    PreviewRecord, PreviewState, QueueDepth, SourceSummary,
+    AssetAvailability, AssetCursor, AssetDetail, AssetPage, Dashboard, FacetCounts, FacetValue,
+    GroupDetail, GroupSummary, IndexingProgress, LibraryAsset, LocationAvailability, PreviewRecord,
+    PreviewState, QueueDepth, SourceSummary,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -822,8 +822,8 @@ fn facet_values(values: Vec<FacetValue>) -> Vec<FacetValueDto> {
     values.into_iter().map(Into::into).collect()
 }
 
-impl From<LibraryFacets> for LibraryFacetsDto {
-    fn from(facets: LibraryFacets) -> Self {
+impl From<FacetCounts> for LibraryFacetsDto {
+    fn from(FacetCounts { facets, stale }: FacetCounts) -> Self {
         Self {
             years: facet_values(facets.years),
             months: facet_values(facets.months),
@@ -834,7 +834,7 @@ impl From<LibraryFacets> for LibraryFacetsDto {
             focal_lengths: facet_values(facets.focal_lengths),
             tags: facet_values(facets.tags),
             categories: facet_values(facets.categories),
-            stale: false,
+            stale,
         }
     }
 }
@@ -905,6 +905,16 @@ mod tests {
         assert_eq!(file_name("2026/trip/IMG_1.CR3"), "IMG_1.CR3");
         assert_eq!(file_name("2026\\trip\\IMG_2.CR3"), "IMG_2.CR3");
         assert_eq!(file_name("IMG_3.CR3"), "IMG_3.CR3");
+    }
+
+    #[test]
+    fn facets_report_whether_they_are_stale() {
+        let counts = loupe_db::FacetCounts {
+            facets: loupe_db::LibraryFacets::default(),
+            stale: true,
+        };
+        let json = serde_json::to_value(super::LibraryFacetsDto::from(counts)).unwrap();
+        assert_eq!(json["stale"], true);
     }
 }
 

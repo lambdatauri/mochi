@@ -6,18 +6,7 @@ use rusqlite::Connection;
 
 use crate::facets::selected;
 use crate::filter::{ApertureBucket, Facet, FocalBucket, IsoBucket};
-use crate::{
-    DbError, FacetValue, LibraryFacets, LibraryFilter, PooledReader, ReadPool, WriteGeneration,
-};
-
-impl PooledReader {
-    /// Builds a one-off snapshot until the application owns a shared index.
-    pub fn facet_counts_uncached(&self, filter: &LibraryFilter) -> Result<LibraryFacets, DbError> {
-        let snapshot = FacetSnapshot::build(self, 0)?;
-        let resolved = snapshot.resolve(self, filter)?;
-        Ok(snapshot.count(filter, &resolved))
-    }
-}
+use crate::{DbError, FacetValue, LibraryFacets, LibraryFilter, ReadPool, WriteGeneration};
 
 const FACETS: [Facet; 9] = [
     Facet::Year,

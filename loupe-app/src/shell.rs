@@ -10,8 +10,8 @@ use loupe_cache::PreviewCache;
 use loupe_core::preview::PreviewFormat;
 use loupe_core::{CacheRelativePath, JobKind, PlatformPaths};
 use loupe_db::{
-    Database, DatabaseWriter, DbError, PreviewRecord, ReadPool, ReadPoolOptions, SourceRemovalMode,
-    WriterError,
+    Database, DatabaseWriter, DbError, FacetIndex, PreviewRecord, ReadPool, ReadPoolOptions,
+    SourceRemovalMode, WriterError,
 };
 use loupe_inference::InferenceService;
 use loupe_jobs::{
@@ -39,12 +39,15 @@ const PREVIEW_TIMEOUT: Duration = Duration::from_secs(120);
 /// How often the interface is told to refresh while work is in progress.
 const REFRESH_INTERVAL: Duration = Duration::from_millis(750);
 const PREVIEW_SCHEME: &str = "loupe-preview";
+/// Minimum time between facet index rebuilds while the library changes.
+const FACET_REBUILD_INTERVAL: Duration = Duration::from_secs(2);
 /// The AI runtime holds several GB of memory; stop it after this long idle.
 const RUNTIME_IDLE: Duration = Duration::from_secs(10 * 60);
 
 pub struct AppState {
     pub(crate) reads: ReadPool,
     pub(crate) writer: DatabaseWriter,
+    pub(crate) facets: FacetIndex,
     pub(crate) inference: Arc<InferenceService>,
     pub(crate) monitor: Arc<RuntimeMonitor>,
     pub(crate) control: RunnerControl,
@@ -433,6 +436,15 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&storage.cache.path)?;
     let (writer, _thread) = DatabaseWriter::spawn(database)?;
     let reads = ReadPool::open(&database_path, ReadPoolOptions::default())?;
+    let ready = app.clone();
+    let facets = FacetIndex::new(
+        reads.clone(),
+        writer.generation(),
+        FACET_REBUILD_INTERVAL,
+        move || {
+            let _ = ready.emit("facets-ready", ());
+        },
+    );
     let cache = PreviewCache::new(storage.cache.path.clone());
     let ai_paths = AiPaths {
         cache_root: storage.cache.path.clone(),
@@ -511,6 +523,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     Ok(AppState {
         reads,
         writer,
+        facets,
         inference,
         monitor,
         control,
