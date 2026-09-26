@@ -1,4 +1,5 @@
-//! Preview records, RAW metadata, and preview-generation scheduling.
+//! Preview records, RAW metadata, and preview generation and WebP conversion
+//! scheduling.
 
 use loupe_core::preview::{
     EncodedImage, PREVIEW_GENERATOR_VERSION, PreviewErrorKind, PreviewFailure, PreviewOrigin,
@@ -70,7 +71,109 @@ pub(crate) fn enqueue_if_missing(
     Ok(())
 }
 
+/// Ready current-generator previews still stored as JPEG (ADR 0011).
+const JPEG_PREVIEWS: &str = "FROM previews WHERE generator_version = ?1 AND status = 'ready' \
+     AND (preview_path LIKE '%.jpg' OR thumbnail_path LIKE '%.jpg')";
+
+fn conversion_key(asset_id: &str, preview_sha256: &str) -> String {
+    format!(
+        "{}:{asset_id}:{preview_sha256}",
+        JobKind::PreviewConversion.as_str()
+    )
+}
+
+/// How many previews still wait for their WebP conversion.
+pub(crate) fn pending_conversions(connection: &Connection) -> Result<u64, DbError> {
+    let count: i64 = connection.query_row(
+        &format!("SELECT COUNT(*) {JPEG_PREVIEWS}"),
+        [PREVIEW_GENERATOR_VERSION],
+        |row| row.get(0),
+    )?;
+    u64::try_from(count).map_err(|_| DbError::InvalidStoredValue("previews"))
+}
+
 impl Database {
+    /// Queue a WebP conversion for up to `limit` JPEG previews that have
+    /// never had one, and return how many were queued. Keyed by the JPEG's
+    /// hash, so a failed conversion is not retried at every start, while a
+    /// regenerated JPEG gets its own. Call until it returns 0.
+    pub fn enqueue_preview_conversions(&mut self, limit: u32, now: i64) -> Result<u64, DbError> {
+        let candidates: Vec<(String, String)> = {
+            let mut statement = self.connection.prepare(&format!(
+                "SELECT asset_id, preview_sha256 {JPEG_PREVIEWS} \
+                 AND NOT EXISTS (SELECT 1 FROM jobs WHERE idempotency_key = \
+                 ?2 || ':' || asset_id || ':' || preview_sha256) \
+                 ORDER BY generated_at, asset_id LIMIT ?3"
+            ))?;
+            statement
+                .query_map(
+                    params![
+                        PREVIEW_GENERATOR_VERSION,
+                        JobKind::PreviewConversion.as_str(),
+                        limit
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?
+                .collect::<Result<_, _>>()?
+        };
+        let transaction = self.connection.transaction()?;
+        for (asset, sha256) in &candidates {
+            transaction.execute(
+                "INSERT INTO jobs(id, kind, idempotency_key, payload_json, available_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(idempotency_key) DO NOTHING",
+                params![
+                    Uuid::new_v4().to_string(),
+                    JobKind::PreviewConversion.as_str(),
+                    conversion_key(asset, sha256),
+                    serde_json::json!({ "asset_id": asset }).to_string(),
+                    now
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(candidates.len() as u64)
+    }
+
+    pub fn pending_preview_conversions(&self) -> Result<u64, DbError> {
+        pending_conversions(&self.connection)
+    }
+
+    /// Swap a JPEG preview for its WebP conversion, only if the row still
+    /// names `jpeg_preview`; a regeneration in the meantime wins. Returns
+    /// whether the row changed.
+    pub fn replace_preview_images(
+        &mut self,
+        asset_id: Uuid,
+        jpeg_preview: &CacheRelativePath,
+        preview: &StoredPreviewImage,
+        thumbnail: &StoredPreviewImage,
+    ) -> Result<bool, DbError> {
+        let changed = self.connection.execute(
+            "UPDATE previews SET preview_path = ?3, preview_sha256 = ?4, preview_width = ?5, \
+             preview_height = ?6, preview_bytes = ?7, thumbnail_path = ?8, \
+             thumbnail_sha256 = ?9, thumbnail_width = ?10, thumbnail_height = ?11, \
+             thumbnail_bytes = ?12 \
+             WHERE asset_id = ?1 AND generator_version = ?2 AND status = 'ready' \
+             AND preview_path = ?13",
+            params![
+                asset_id.to_string(),
+                PREVIEW_GENERATOR_VERSION,
+                preview.path.as_str(),
+                preview.image.sha256,
+                preview.image.width,
+                preview.image.height,
+                sql_bytes(preview.image.byte_length)?,
+                thumbnail.path.as_str(),
+                thumbnail.image.sha256,
+                thumbnail.image.width,
+                thumbnail.image.height,
+                sql_bytes(thumbnail.image.byte_length)?,
+                jpeg_preview.as_str()
+            ],
+        )?;
+        Ok(changed == 1)
+    }
+
     /// The asset's content hash and its online copies in online sources, in
     /// the order they should be tried. `None` when the asset does not exist.
     pub fn preview_candidates(
@@ -444,6 +547,7 @@ mod tests {
 
     use super::{PreviewRecord, StoredPreviewImage, preview_asset_from_payload};
     use crate::Database;
+    use crate::DbError;
     use crate::test_support::{key, register};
 
     fn stored(path: &str) -> StoredPreviewImage {
@@ -585,5 +689,80 @@ mod tests {
             ),
             Err(crate::DbError::UnknownAsset)
         ));
+    }
+
+    fn ready_jpeg(db: &mut Database, asset: uuid::Uuid) {
+        db.record_preview(
+            asset,
+            PreviewOrigin::Embedded,
+            &stored("previews/v/ab/a.jpg"),
+            &stored("previews/v/ab/a.thumb.jpg"),
+            &RawMetadata::default(),
+        )
+        .unwrap();
+    }
+
+    fn conversion_jobs(db: &Database) -> i64 {
+        db.connection
+            .query_row(
+                "SELECT COUNT(*) FROM jobs WHERE kind = 'preview_conversion'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn jpeg_previews_get_one_conversion_job_each() -> Result<(), DbError> {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos")?;
+        let jpeg = register(&mut db, source, "a.cr3", 1, 0);
+        let webp = register(&mut db, source, "b.cr3", 2, 0);
+        ready_jpeg(&mut db, jpeg);
+        db.record_preview(
+            webp,
+            PreviewOrigin::Embedded,
+            &stored("previews/v/ab/b.webp"),
+            &stored("previews/v/ab/b.thumb.webp"),
+            &RawMetadata::default(),
+        )?;
+        assert_eq!(db.pending_preview_conversions()?, 1);
+        assert_eq!(db.enqueue_preview_conversions(500, 0)?, 1);
+        assert_eq!(
+            db.enqueue_preview_conversions(500, 0)?,
+            0,
+            "never queued twice"
+        );
+        assert_eq!(conversion_jobs(&db), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn conversion_replaces_only_the_jpeg_it_read() -> Result<(), DbError> {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos")?;
+        let asset = register(&mut db, source, "a.cr3", 1, 0);
+        ready_jpeg(&mut db, asset);
+        let jpeg = CacheRelativePath::parse("previews/v/ab/a.jpg").unwrap();
+        let other = CacheRelativePath::parse("previews/v/ab/other.jpg").unwrap();
+        let (preview, thumbnail) = (
+            stored("previews/v/ab/a.webp"),
+            stored("previews/v/ab/a.thumb.webp"),
+        );
+        assert!(!db.replace_preview_images(asset, &other, &preview, &thumbnail)?);
+        assert!(db.replace_preview_images(asset, &jpeg, &preview, &thumbnail)?);
+        let Some(PreviewRecord::Ready {
+            preview: stored_preview,
+            thumbnail: stored_thumbnail,
+            ..
+        }) = db.preview(asset)?
+        else {
+            panic!("preview missing");
+        };
+        assert_eq!(stored_preview.path.as_str(), "previews/v/ab/a.webp");
+        assert_eq!(stored_thumbnail.path.as_str(), "previews/v/ab/a.thumb.webp");
+        assert_eq!(db.pending_preview_conversions()?, 0);
+        assert_eq!(db.enqueue_preview_conversions(500, 0)?, 0);
+        Ok(())
     }
 }

@@ -2,4 +2,8 @@
 import type { AnalysisStatusDto } from "./AnalysisStatusDto";
 import type { QueueDto } from "./QueueDto";
 
-export type DashboardDto = { uniqueImages: number, fileCopies: number, duplicateCopies: number, offlineImages: number, orphanedImages: number, sources: number, previewsReady: number, previewsFailed: number, scans: QueueDto, hashing: QueueDto, previews: QueueDto, analysis: AnalysisStatusDto, };
+export type DashboardDto = { uniqueImages: number, fileCopies: number, duplicateCopies: number, offlineImages: number, orphanedImages: number, sources: number, previewsReady: number, previewsFailed: number, scans: QueueDto, hashing: QueueDto, previews: QueueDto, 
+/**
+ * WebP conversions of older JPEG previews.
+ */
+conversions: QueueDto, analysis: AnalysisStatusDto, };

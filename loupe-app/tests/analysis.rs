@@ -29,7 +29,21 @@ use loupe_platform::{path_from_key, path_key};
 use sha2::{Digest, Sha256};
 
 const MODEL_IDENTITY: &str = "test-model@1";
-const PREVIEW_BYTES: &[u8] = b"preview jpeg";
+/// A tiny WebP preview, as the worker now writes, and its pixels.
+fn preview_image() -> image::RgbImage {
+    image::RgbImage::from_fn(4, 3, |x, y| image::Rgb([x as u8 * 60, y as u8 * 80, 20]))
+}
+
+fn preview_webp() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    preview_image()
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::WebP,
+        )
+        .unwrap();
+    bytes
+}
 
 fn hex_sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -54,7 +68,7 @@ impl PreviewGenerator for FakeGenerator {
         Ok(PreviewResult::Generated(Box::new(GeneratedPreview {
             generator_version: PREVIEW_GENERATOR_VERSION.to_owned(),
             origin: PreviewOrigin::Embedded,
-            preview: write(&request.preview_output, PREVIEW_BYTES),
+            preview: write(&request.preview_output, &preview_webp()),
             thumbnail: write(&request.thumbnail_output, b"thumb"),
             metadata: RawMetadata {
                 raw_width: 4,
@@ -298,7 +312,15 @@ async fn requested_images_are_analyzed_once_from_their_preview() {
     running.await.unwrap();
 
     let inputs = analyzer.inputs.lock().unwrap().clone();
-    assert_eq!(inputs, [(PREVIEW_BYTES.to_vec(), Backend::Cpu)]);
+    assert_eq!(inputs.len(), 1);
+    let (sent, backend) = &inputs[0];
+    assert_eq!(*backend, Backend::Cpu);
+    // The runtime cannot read WebP, so the model gets the same pixels as PNG.
+    assert!(sent.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_eq!(
+        image::load_from_memory(sent).unwrap().to_rgb8(),
+        preview_image()
+    );
     // A second request for the analyzed image queues nothing.
     let again = library
         .writer

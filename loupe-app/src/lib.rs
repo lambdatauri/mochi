@@ -17,7 +17,9 @@ mod sources;
 mod storage;
 
 pub use hashing::HashJobHandler;
-pub use preview::{PreviewJobHandler, ProcessPreviewGenerator, WorkerCommand};
+pub use preview::{
+    ConversionJobHandler, PreviewJobHandler, ProcessPreviewGenerator, WorkerCommand,
+};
 pub use scanning::ScanJobHandler;
 pub use sources::{AddSourceError, AddedSource, SourceService};
 
@@ -86,8 +88,9 @@ pub fn indexing_runner(
 /// At most two preview workers run at once (plan §5.1).
 pub const PREVIEW_WORKERS: usize = 2;
 
-/// Register the `preview_generation` pool. Temporary files a crash left in
-/// the cache are removed first, before any worker can create new ones.
+/// Register the `preview_generation` pool and the one-worker
+/// `preview_conversion` pool. Temporary files a crash left in the cache are
+/// removed first, before any worker can create new ones.
 pub fn register_previews(
     runner: &mut JobRunner<DatabaseWriter>,
     writer: DatabaseWriter,
@@ -100,6 +103,17 @@ pub fn register_previews(
     runner.register(
         JobKind::PreviewGeneration,
         PREVIEW_WORKERS,
-        Arc::new(PreviewJobHandler::new(writer, cache, generator)),
+        Arc::new(PreviewJobHandler::new(
+            writer.clone(),
+            cache.clone(),
+            generator.clone(),
+        )),
+    )?;
+    // Conversions share the generator's worker limit and use one slot at most,
+    // so new previews keep a worker while older ones are converted.
+    runner.register(
+        JobKind::PreviewConversion,
+        1,
+        Arc::new(ConversionJobHandler::new(writer, cache, generator)),
     )
 }

@@ -1,7 +1,8 @@
 //! Isolated LibRaw preview worker (implementation plan §5.1).
 //!
-//! The executable reads newline-delimited [`loupe_core::preview::PreviewRequest`]s
-//! on standard input and answers each with one
+//! The executable reads newline-delimited [`loupe_core::preview::WorkerRequest`]s
+//! (generate from a RAW, or transcode a cached JPEG preview to WebP) on
+//! standard input and answers each with one
 //! [`loupe_core::preview::PreviewResponse`] line on standard output. It holds
 //! no state between requests, so the supervisor can kill and restart it after
 //! a timeout or native crash without losing work.
@@ -17,4 +18,4 @@ mod ffi;
 pub mod render;
 mod worker;
 
-pub use worker::{WorkerOptions, handle, handle_with, serve};
+pub use worker::{WorkerOptions, handle, handle_with, serve, transcode};

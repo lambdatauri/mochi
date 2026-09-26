@@ -512,7 +512,11 @@ pub async fn cancel_storage_move(state: State<'_, AppState>) -> CommandResult<()
 fn paused_kinds(kind: StorageKind) -> &'static [JobKind] {
     match kind {
         // Previews are written to, and runtimes run from, the cache.
-        StorageKind::Cache => &[JobKind::PreviewGeneration, JobKind::AiAnalysis],
+        StorageKind::Cache => &[
+            JobKind::PreviewGeneration,
+            JobKind::PreviewConversion,
+            JobKind::AiAnalysis,
+        ],
         StorageKind::Models => &[JobKind::AiAnalysis],
     }
 }
@@ -574,7 +578,7 @@ async fn move_folder(
         let busy = read(state, move |reader| {
             let dashboard = reader.dashboard()?;
             let analysis = crate::ai_commands::analysis_status(reader, &monitor)?;
-            Ok(dashboard.previews.running + analysis.running)
+            Ok(dashboard.previews.running + dashboard.conversions.running + analysis.running)
         })
         .await?;
         if busy == 0 {

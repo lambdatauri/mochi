@@ -1,8 +1,10 @@
 //! Preview cache layout and installation (implementation plan §5.1–5.2).
 //!
 //! Previews are disposable and content-addressed:
-//! `previews/<generator>/<first two hex digits>/<content hash>.jpg`, with the
-//! thumbnail beside it as `<content hash>.thumb.jpg`. Workers write to unique
+//! `previews/<generator>/<first two hex digits>/<content hash>.webp`, with the
+//! thumbnail beside it as `<content hash>.thumb.webp`. Previews made before
+//! ADR 0011 end in `.jpg` and are converted beside it to `.from-jpeg.webp`, a
+//! name a regeneration never writes, so the two can never overwrite each other. Workers write to unique
 //! names under `previews/tmp/`, inside the same cache root, so installation
 //! is a rename on one filesystem after the bytes are verified.
 #![forbid(unsafe_code)]
@@ -84,9 +86,17 @@ impl PreviewCache {
             &digest[..2]
         );
         Ok(PreviewPaths {
-            preview: CacheRelativePath::parse(&format!("{base}/{name}.jpg"))?,
-            thumbnail: CacheRelativePath::parse(&format!("{base}/{name}.thumb.jpg"))?,
+            preview: CacheRelativePath::parse(&format!("{base}/{name}.webp"))?,
+            thumbnail: CacheRelativePath::parse(&format!("{base}/{name}.thumb.webp"))?,
         })
+    }
+
+    /// Where the WebP conversion of a stored JPEG preview goes. `None` for
+    /// a path that is not a JPEG preview.
+    #[must_use]
+    pub fn converted_path(jpeg: &CacheRelativePath) -> Option<CacheRelativePath> {
+        let stem = jpeg.as_str().strip_suffix(".jpg")?;
+        CacheRelativePath::parse(&format!("{stem}.from-jpeg.webp")).ok()
     }
 
     /// Fresh, unused temporary paths. The files themselves are not created.
@@ -95,8 +105,8 @@ impl PreviewCache {
         fs::create_dir_all(&directory)?;
         let stem = Uuid::new_v4().simple().to_string();
         Ok(TemporaryOutputs {
-            preview: directory.join(format!("{stem}.jpg")),
-            thumbnail: directory.join(format!("{stem}.thumb.jpg")),
+            preview: directory.join(format!("{stem}.webp")),
+            thumbnail: directory.join(format!("{stem}.thumb.webp")),
         })
     }
 
@@ -245,9 +255,15 @@ mod tests {
         let digest = "ab".repeat(32);
         assert_eq!(
             paths.preview.as_str(),
-            format!("previews/loupe-preview-1-libraw-0-22-2/ab/{digest}-12.jpg")
+            format!("previews/loupe-preview-1-libraw-0-22-2/ab/{digest}-12.webp")
         );
-        assert!(paths.thumbnail.as_str().ends_with("-12.thumb.jpg"));
+        assert!(paths.thumbnail.as_str().ends_with("-12.thumb.webp"));
+        let old = loupe_core::CacheRelativePath::parse("previews/v/ab/x-12.thumb.jpg").unwrap();
+        assert_eq!(
+            PreviewCache::converted_path(&old).unwrap().as_str(),
+            "previews/v/ab/x-12.thumb.from-jpeg.webp"
+        );
+        assert!(PreviewCache::converted_path(&paths.preview).is_none());
     }
 
     #[test]

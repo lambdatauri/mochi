@@ -411,7 +411,7 @@ For each unique content asset:
 3. Apply orientation and convert to sRGB.
 4. If the preview is missing, unsupported, corrupt, or below 1024 pixels on its long edge, perform a half-resolution demosaic with camera white balance.
 5. Resize without upscaling to a maximum 1536-pixel long edge.
-6. Encode an 8-bit sRGB JPEG at quality 85.
+6. Encode 8-bit sRGB lossy WebP at quality 80 through libwebp (ADR 0011). Previews made before WebP are JPEG at quality 85; a persisted, low-priority `preview_conversion` job re-encodes each cached JPEG to WebP beside it (so offline images convert too), switches the preview record only if it still names that JPEG, and then deletes the JPEG. A JPEG that cannot be converted keeps working.
 7. Write to a temporary file, calculate SHA-256, and atomically move it into the cache.
 8. Generate a grid thumbnail at a 320-pixel long edge from the same decoded image and store it alongside the preview.
 
@@ -482,7 +482,7 @@ Do not silently substitute another model if Bonsai's required vision path fails.
 - Generate a per-launch bearer token.
 - Launch in a Windows Job Object or Unix process group.
 - Load one model and process one image at a time.
-- Send preview bytes as a data URL.
+- Send preview bytes as a data URL. The runtime cannot decode WebP, so a WebP preview is decoded in Rust and sent as lossless PNG; a not-yet-converted JPEG is sent unchanged (ADR 0011).
 - Terminate the sidecar with Loupe.
 - Retry one failed GPU initialization using CPU, and show a persistent banner stating the fallback and its reason.
 - Install and probe the separate CPU runtime artifact before enabling a GPU profile; a CUDA binary started with zero GPU layers is not assumed to be the tested CPU fallback.
@@ -579,6 +579,7 @@ Persist these job types:
 - Full-file hashing.
 - Metadata/XMP import.
 - Preview generation.
+- Preview conversion (JPEG to WebP, ADR 0011).
 - AI analysis.
 - Search projection.
 - XMP write-back.

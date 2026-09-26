@@ -26,6 +26,8 @@ pub struct Dashboard {
     pub previews_failed: u64,
     pub hashing: QueueDepth,
     pub previews: QueueDepth,
+    /// WebP conversions of older JPEG previews (ADR 0011).
+    pub conversions: QueueDepth,
     pub scans: QueueDepth,
 }
 
@@ -75,6 +77,10 @@ impl PooledReader {
     }
     pub fn dashboard(&self) -> Result<Dashboard, DbError> {
         dashboard(self)
+    }
+
+    pub fn pending_preview_conversions(&self) -> Result<u64, DbError> {
+        crate::previews::pending_conversions(self)
     }
 
     pub fn sources(&self) -> Result<Vec<SourceSummary>, DbError> {
@@ -152,6 +158,7 @@ pub(crate) fn dashboard(connection: &Connection) -> Result<Dashboard, DbError> {
         previews_failed: count(failed, "previews")?,
         hashing: queue(connection, JobKind::FullFileHashing)?,
         previews: queue(connection, JobKind::PreviewGeneration)?,
+        conversions: queue(connection, JobKind::PreviewConversion)?,
         scans: queue(connection, JobKind::SourceReconciliation)?,
     })
 }

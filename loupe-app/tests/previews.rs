@@ -14,8 +14,11 @@ use loupe_core::JobKind;
 use loupe_core::preview::{
     EncodedImage, GeneratedPreview, GeneratorFailure, PREVIEW_GENERATOR_VERSION, PreviewErrorKind,
     PreviewFailure, PreviewGenerator, PreviewOrigin, PreviewRequest, PreviewResult, RawMetadata,
+    TranscodeRequest, TranscodedPreview,
 };
-use loupe_db::{Database, DatabaseWriter, PreviewRecord, ReadPool, ReadPoolOptions};
+use loupe_db::{
+    Database, DatabaseWriter, PreviewRecord, ReadPool, ReadPoolOptions, StoredPreviewImage,
+};
 use loupe_jobs::{RunnerConfig, SystemClock, shutdown_channel};
 use loupe_platform::path_from_key;
 use sha2::{Digest, Sha256};
@@ -30,13 +33,25 @@ fn hex_sha256(bytes: &[u8]) -> String {
 /// Writes fixed bytes as the preview and thumbnail, or fails as configured.
 struct FakeGenerator {
     calls: AtomicUsize,
+    transcodes: AtomicUsize,
     failure: Option<PreviewErrorKind>,
+}
+
+fn write_output(key: &loupe_core::PathKey, bytes: &[u8]) -> EncodedImage {
+    fs::write(path_from_key(key).unwrap(), bytes).unwrap();
+    EncodedImage {
+        width: 4,
+        height: 3,
+        byte_length: bytes.len() as u64,
+        sha256: hex_sha256(bytes),
+    }
 }
 
 impl FakeGenerator {
     fn new(failure: Option<PreviewErrorKind>) -> Arc<Self> {
         Arc::new(Self {
             calls: AtomicUsize::new(0),
+            transcodes: AtomicUsize::new(0),
             failure,
         })
     }
@@ -74,6 +89,21 @@ impl PreviewGenerator for FakeGenerator {
                 ..RawMetadata::default()
             },
         })))
+    }
+
+    fn transcode(&self, request: &TranscodeRequest) -> Result<PreviewResult, GeneratorFailure> {
+        self.transcodes.fetch_add(1, Ordering::SeqCst);
+        assert!(path_from_key(&request.preview_input).unwrap().is_file());
+        if let Some(kind) = self.failure {
+            return Ok(PreviewResult::Failed(PreviewFailure {
+                kind,
+                message: "fake failure".to_owned(),
+            }));
+        }
+        Ok(PreviewResult::Transcoded(TranscodedPreview {
+            preview: write_output(&request.preview_output, b"webp preview"),
+            thumbnail: write_output(&request.thumbnail_output, b"webp thumb"),
+        }))
     }
 }
 
@@ -229,6 +259,124 @@ async fn unsupported_files_are_recorded_once_and_not_retried() {
             ..
         }))
     ));
+}
+
+impl Library {
+    /// Replace the asset's preview with a JPEG one, as made before ADR 0011.
+    async fn make_legacy_jpeg(
+        &self,
+        asset: uuid::Uuid,
+    ) -> (StoredPreviewImage, StoredPreviewImage) {
+        let stored = |name: &str, bytes: &[u8]| {
+            let path =
+                loupe_core::CacheRelativePath::parse(&format!("previews/v/ab/{name}")).unwrap();
+            let file = self.cache.resolve(&path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, bytes).unwrap();
+            StoredPreviewImage {
+                path,
+                image: EncodedImage {
+                    width: 4,
+                    height: 3,
+                    byte_length: bytes.len() as u64,
+                    sha256: hex_sha256(bytes),
+                },
+            }
+        };
+        let preview = stored("a.jpg", b"jpeg preview");
+        let thumbnail = stored("a.thumb.jpg", b"jpeg thumb");
+        let (p, t) = (preview.clone(), thumbnail.clone());
+        self.writer
+            .call(move |db| {
+                db.record_preview(
+                    asset,
+                    PreviewOrigin::Embedded,
+                    &p,
+                    &t,
+                    &RawMetadata::default(),
+                )?;
+                db.enqueue_preview_conversions(500, 0)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        (preview, thumbnail)
+    }
+
+    async fn ready_preview(&self, asset: uuid::Uuid) -> (StoredPreviewImage, StoredPreviewImage) {
+        let record = self
+            .writer
+            .call(move |db| db.preview(asset))
+            .await
+            .unwrap()
+            .unwrap();
+        let Some(PreviewRecord::Ready {
+            preview, thumbnail, ..
+        }) = record
+        else {
+            panic!("expected a ready preview, got {record:?}");
+        };
+        (preview, thumbnail)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn older_jpeg_previews_are_converted_to_webp_and_then_removed() {
+    let library = Library::new();
+    fs::write(library.root().join("a.cr3"), b"raw bytes").unwrap();
+    let generator = FakeGenerator::new(None);
+    library.index(generator.clone()).await;
+    let asset = library.only_asset().await;
+    let (fresh, _) = library.ready_preview(asset).await;
+    assert!(
+        fresh.path.as_str().ends_with(".webp"),
+        "new previews are WebP"
+    );
+
+    let (jpeg, jpeg_thumbnail) = library.make_legacy_jpeg(asset).await;
+    library.index(generator.clone()).await;
+    assert_eq!(generator.transcodes.load(Ordering::SeqCst), 1);
+    let (preview, thumbnail) = library.ready_preview(asset).await;
+    assert!(preview.path.as_str().ends_with(".from-jpeg.webp"));
+    assert!(thumbnail.path.as_str().ends_with(".thumb.from-jpeg.webp"));
+    assert!(library.cache.verify(&preview.path, &preview.image));
+    assert!(library.cache.verify(&thumbnail.path, &thumbnail.image));
+    assert!(
+        !library.cache.resolve(&jpeg.path).exists(),
+        "the JPEG is removed"
+    );
+    assert!(!library.cache.resolve(&jpeg_thumbnail.path).exists());
+    let pending = library
+        .writer
+        .call(|db| db.pending_preview_conversions())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending, 0);
+
+    // A later start queues nothing more.
+    let queued = library
+        .writer
+        .call(|db| db.enqueue_preview_conversions(500, 0))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(queued, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_jpeg_that_cannot_be_converted_keeps_working() {
+    let library = Library::new();
+    fs::write(library.root().join("a.cr3"), b"raw bytes").unwrap();
+    library.index(FakeGenerator::new(None)).await;
+    let asset = library.only_asset().await;
+    let (jpeg, _) = library.make_legacy_jpeg(asset).await;
+    let broken = FakeGenerator::new(Some(PreviewErrorKind::Corrupt));
+    library.index(broken.clone()).await;
+    assert_eq!(broken.transcodes.load(Ordering::SeqCst), 1, "not retried");
+    let (preview, _) = library.ready_preview(asset).await;
+    assert_eq!(preview.path, jpeg.path);
+    assert!(library.cache.verify(&preview.path, &preview.image));
 }
 
 /// The worker built alongside these tests, when the workspace built it.

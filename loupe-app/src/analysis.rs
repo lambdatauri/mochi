@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use loupe_cache::PreviewCache;
 use loupe_core::PathKey;
+use loupe_core::preview::PreviewFormat;
 use loupe_db::{
     Database, DatabaseWriter, DbError, MAX_JOB_ATTEMPTS, NewAnalysis, PreviewRecord, RuntimeRecord,
     analysis_asset_from_payload,
@@ -30,7 +31,7 @@ pub trait Analyzer: Send + Sync + 'static {
     fn analyze(
         &self,
         setup: &InferenceSetup,
-        jpeg: &[u8],
+        image: &[u8],
     ) -> Result<(Analysis, Backend), InferenceError>;
 
     /// The runtime state. May block while an analysis is in progress.
@@ -65,9 +66,9 @@ impl Analyzer for InferenceService {
     fn analyze(
         &self,
         setup: &InferenceSetup,
-        jpeg: &[u8],
+        image: &[u8],
     ) -> Result<(Analysis, Backend), InferenceError> {
-        InferenceService::analyze(self, setup, jpeg)
+        InferenceService::analyze(self, setup, image)
     }
 
     fn status(&self) -> RuntimeStatus {
@@ -275,8 +276,11 @@ impl JobHandler for AnalysisJobHandler {
         if !self.cache.verify(&preview.path, &preview.image) {
             return retry_or_fail(context, "the cached preview is missing or changed");
         }
-        let Ok(jpeg) = std::fs::read(self.cache.resolve(&preview.path)) else {
+        let Ok(stored) = std::fs::read(self.cache.resolve(&preview.path)) else {
             return retry_or_fail(context, "the cached preview could not be read");
+        };
+        let Ok(image) = model_image(&preview.path, stored) else {
+            return retry_or_fail(context, "the cached preview could not be decoded");
         };
         if context.is_cancelled() {
             return JobOutcome::Interrupted;
@@ -288,7 +292,7 @@ impl JobHandler for AnalysisJobHandler {
             self.monitor.set(RuntimeStatus::Starting(setup.preferred));
         }
         let started = Instant::now();
-        let result = self.analyzer.analyze(&setup, &jpeg);
+        let result = self.analyzer.analyze(&setup, &image);
         self.monitor.set(self.analyzer.status());
         let (analysis, backend) = match result {
             Ok(result) => result,
@@ -324,6 +328,24 @@ impl JobHandler for AnalysisJobHandler {
     }
 }
 
+/// The preview as the runtime can read it. `llama-server` cannot decode WebP,
+/// so a WebP preview is decoded and sent as lossless PNG; a JPEG preview
+/// from before ADR 0011 is sent unchanged.
+pub fn model_image(
+    path: &loupe_core::CacheRelativePath,
+    bytes: Vec<u8>,
+) -> Result<Vec<u8>, image::ImageError> {
+    if PreviewFormat::of_path(path.as_str()) != Some(PreviewFormat::Webp) {
+        return Ok(bytes);
+    }
+    let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::WebP)?;
+    let mut png = Vec::new();
+    decoded
+        .to_rgb8()
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
+    Ok(png)
+}
+
 /// The model identity of the active profile, if it has been set up.
 pub fn active_model_identity(db: &Database) -> Result<Option<String>, DbError> {
     let wanted = db
@@ -335,4 +357,36 @@ pub fn active_model_identity(db: &Database) -> Result<Option<String>, DbError> {
         .into_iter()
         .find(|profile| profile.id == wanted)
         .map(|profile| profile.model_identity))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model_image;
+    use loupe_core::CacheRelativePath;
+
+    #[test]
+    fn webp_previews_reach_the_model_as_png_and_jpegs_unchanged() {
+        let image =
+            image::RgbImage::from_fn(8, 6, |x, y| image::Rgb([x as u8 * 30, y as u8 * 40, 7]));
+        let mut webp = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut webp),
+                image::ImageFormat::WebP,
+            )
+            .unwrap();
+        let path = CacheRelativePath::parse("previews/v/ab/a.webp").unwrap();
+        let png = model_image(&path, webp).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let decoded = image::load_from_memory(&png).unwrap().to_rgb8();
+        assert_eq!(decoded, image, "lossless WebP decodes to the same pixels");
+
+        let jpeg = CacheRelativePath::parse("previews/v/ab/a.jpg").unwrap();
+        assert_eq!(
+            model_image(&jpeg, b"\xff\xd8\xff".to_vec()).unwrap(),
+            b"\xff\xd8\xff"
+        );
+        let broken = CacheRelativePath::parse("previews/v/ab/b.webp").unwrap();
+        assert!(model_image(&broken, b"not webp".to_vec()).is_err());
+    }
 }

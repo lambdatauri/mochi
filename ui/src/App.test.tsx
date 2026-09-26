@@ -44,7 +44,7 @@ const dashboard = (overrides: Partial<DashboardDto>): DashboardDto => ({
   previewsFailed: 0,
   scans: idle,
   hashing: idle,
-  previews: idle,
+  previews: idle, conversions: idle,
   analysis: {
     queued: 0, running: 0, failed: 0, cancelled: 0, completed: 0, paused: false,
     currentAssetId: null, currentFile: null, currentStartedAt: null, runtime: "stopped",

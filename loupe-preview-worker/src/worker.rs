@@ -1,5 +1,5 @@
 //! One preview request: open the RAW, pick a source image, and write the
-//! preview and thumbnail.
+//! preview and thumbnail as WebP; or convert a cached JPEG preview to WebP.
 
 use std::fs;
 use std::io::{self, BufRead, Write};
@@ -8,14 +8,15 @@ use std::path::Path;
 use image::RgbImage;
 use loupe_core::preview::{
     EMBEDDED_PREVIEW_MIN_EDGE, EncodedImage, GeneratedPreview, PREVIEW_GENERATOR_VERSION,
-    PREVIEW_JPEG_QUALITY, PREVIEW_MAX_EDGE, PreviewErrorKind, PreviewFailure, PreviewOrigin,
+    PREVIEW_MAX_EDGE, PREVIEW_WEBP_QUALITY, PreviewErrorKind, PreviewFailure, PreviewOrigin,
     PreviewRequest, PreviewResponse, PreviewResult, RawMetadata, THUMBNAIL_MAX_EDGE,
+    TranscodeRequest, TranscodedPreview, WorkerRequest,
 };
 use loupe_platform::path_from_key;
 
 use crate::ffi::{BufferContents, DecodedBuffer, Metadata, RawError, RawErrorClass, RawFile};
 use crate::render::{
-    RenderError, decode_jpeg, encode_jpeg, fit, long_edge, orient, pixels_to_rgb, write_new,
+    RenderError, decode_jpeg, encode_webp, fit, long_edge, orient, pixels_to_rgb, write_new,
 };
 
 /// Bound on LibRaw's raw data buffer.
@@ -37,8 +38,9 @@ pub fn serve<R: BufRead, W: Write>(input: &mut R, output: &mut W) -> io::Result<
             input.skip_until(b'\n')?;
             invalid(0, "request is too long")
         } else {
-            match serde_json::from_slice::<PreviewRequest>(&line) {
-                Ok(request) => handle(&request),
+            match serde_json::from_slice::<WorkerRequest>(&line) {
+                Ok(WorkerRequest::Generate(request)) => handle(&request),
+                Ok(WorkerRequest::Transcode(request)) => transcode(&request),
                 Err(_) => invalid(0, "request is not valid JSON"),
             }
         };
@@ -85,6 +87,51 @@ pub fn handle_with(request: &PreviewRequest, options: WorkerOptions) -> PreviewR
     PreviewResponse {
         id: request.id,
         result,
+    }
+}
+
+/// Re-encode a cached JPEG preview and thumbnail as WebP. Pixels and
+/// dimensions are kept; only the encoding changes.
+pub fn transcode(request: &TranscodeRequest) -> PreviewResponse {
+    let paths = (
+        path_from_key(&request.preview_input),
+        path_from_key(&request.thumbnail_input),
+        path_from_key(&request.preview_output),
+        path_from_key(&request.thumbnail_output),
+    );
+    let (Ok(preview_input), Ok(thumbnail_input), Ok(preview), Ok(thumbnail)) = paths else {
+        return invalid(request.id, "a path cannot be represented on this platform");
+    };
+    let convert = |input: &Path, output: &Path| {
+        let bytes = fs::read(input).map_err(|error| {
+            io_failure(&format!(
+                "could not read the cached preview ({:?})",
+                error.kind()
+            ))
+        })?;
+        let image = decode_jpeg(&bytes).map_err(|_| PreviewFailure {
+            kind: PreviewErrorKind::Corrupt,
+            message: "the cached preview is not a readable JPEG".to_owned(),
+        })?;
+        write_image(&image, output)
+    };
+    let result = convert(&preview_input, &preview).and_then(|preview_image| {
+        convert(&thumbnail_input, &thumbnail)
+            .map(|thumbnail_image| TranscodedPreview {
+                preview: preview_image,
+                thumbnail: thumbnail_image,
+            })
+            .inspect_err(|_| {
+                // Never leave half of a result for the supervisor to trust.
+                let _ = fs::remove_file(&preview);
+            })
+    });
+    PreviewResponse {
+        id: request.id,
+        result: match result {
+            Ok(transcoded) => PreviewResult::Transcoded(transcoded),
+            Err(failure) => PreviewResult::Failed(failure),
+        },
     }
 }
 
@@ -179,7 +226,7 @@ fn to_rgb(buffer: &DecodedBuffer) -> Result<RgbImage, RenderError> {
 }
 
 fn write_image(image: &RgbImage, path: &Path) -> Result<EncodedImage, PreviewFailure> {
-    let bytes = encode_jpeg(image, PREVIEW_JPEG_QUALITY).map_err(render_failure)?;
+    let bytes = encode_webp(image, PREVIEW_WEBP_QUALITY).map_err(render_failure)?;
     let sha256 = write_new(path, &bytes).map_err(render_failure)?;
     Ok(EncodedImage {
         width: image.width(),

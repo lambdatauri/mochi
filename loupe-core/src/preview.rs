@@ -16,7 +16,45 @@ pub const THUMBNAIL_MAX_EDGE: u32 = 320;
 /// Embedded previews shorter than this on their long edge are replaced by a
 /// half-size demosaic.
 pub const EMBEDDED_PREVIEW_MIN_EDGE: u32 = 1024;
-pub const PREVIEW_JPEG_QUALITY: u8 = 85;
+/// Lossy WebP quality for new previews and thumbnails (ADR 0011).
+pub const PREVIEW_WEBP_QUALITY: f32 = 80.0;
+
+/// How a stored preview is encoded, known from its cache path. Previews made
+/// before ADR 0011 are JPEG and are converted to WebP in the background.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreviewFormat {
+    Jpeg,
+    Webp,
+}
+
+impl PreviewFormat {
+    #[must_use]
+    pub fn of_path(path: &str) -> Option<Self> {
+        if path.ends_with(".webp") {
+            Some(Self::Webp)
+        } else if path.ends_with(".jpg") {
+            Some(Self::Jpeg)
+        } else {
+            None
+        }
+    }
+
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Jpeg => "jpg",
+            Self::Webp => "webp",
+        }
+    }
+
+    #[must_use]
+    pub const fn media_type(self) -> &'static str {
+        match self {
+            Self::Jpeg => "image/jpeg",
+            Self::Webp => "image/webp",
+        }
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +68,37 @@ pub struct PreviewRequest {
     pub thumbnail_output: PathKey,
 }
 
+/// Re-encode an existing JPEG preview and thumbnail as WebP. Inputs are
+/// cache files; outputs must not exist yet.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TranscodeRequest {
+    pub id: u64,
+    pub preview_input: PathKey,
+    pub thumbnail_input: PathKey,
+    pub preview_output: PathKey,
+    pub thumbnail_output: PathKey,
+}
+
+/// One request line. The two shapes share no field names, so a line is
+/// recognized by its fields.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WorkerRequest {
+    Generate(PreviewRequest),
+    Transcode(TranscodeRequest),
+}
+
+impl WorkerRequest {
+    #[must_use]
+    pub const fn id(&self) -> u64 {
+        match self {
+            Self::Generate(request) => request.id,
+            Self::Transcode(request) => request.id,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreviewResponse {
@@ -41,7 +110,15 @@ pub struct PreviewResponse {
 #[serde(rename_all = "snake_case")]
 pub enum PreviewResult {
     Generated(Box<GeneratedPreview>),
+    Transcoded(TranscodedPreview),
     Failed(PreviewFailure),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TranscodedPreview {
+    pub preview: EncodedImage,
+    pub thumbnail: EncodedImage,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,13 +217,19 @@ pub enum GeneratorFailure {
 /// isolated worker processes.
 pub trait PreviewGenerator: Send + Sync {
     fn generate(&self, request: &PreviewRequest) -> Result<PreviewResult, GeneratorFailure>;
+
+    /// Convert a cached JPEG preview to WebP.
+    fn transcode(&self, _request: &TranscodeRequest) -> Result<PreviewResult, GeneratorFailure> {
+        Err(GeneratorFailure::Unavailable)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        EncodedImage, GeneratedPreview, PREVIEW_GENERATOR_VERSION, PreviewOrigin, PreviewRequest,
-        PreviewResponse, PreviewResult, RawMetadata,
+        EncodedImage, GeneratedPreview, PREVIEW_GENERATOR_VERSION, PreviewFormat, PreviewOrigin,
+        PreviewRequest, PreviewResponse, PreviewResult, RawMetadata, TranscodeRequest,
+        WorkerRequest,
     };
     use crate::PathKey;
 
@@ -188,5 +271,37 @@ mod tests {
             response
         );
         assert!(serde_json::from_str::<PreviewRequest>(r#"{"id":1,"extra":true}"#).is_err());
+    }
+
+    #[test]
+    fn worker_lines_are_told_apart_by_their_fields() {
+        let key = |value: &str| PathKey::from_bytes(value.as_bytes().to_vec());
+        let generate = WorkerRequest::Generate(PreviewRequest {
+            id: 1,
+            source: key("/a.cr3"),
+            preview_output: key("/p"),
+            thumbnail_output: key("/t"),
+        });
+        let transcode = WorkerRequest::Transcode(TranscodeRequest {
+            id: 2,
+            preview_input: key("/p.jpg"),
+            thumbnail_input: key("/t.jpg"),
+            preview_output: key("/p.webp"),
+            thumbnail_output: key("/t.webp"),
+        });
+        for request in [generate, transcode] {
+            let line = serde_json::to_string(&request).unwrap();
+            assert_eq!(
+                serde_json::from_str::<WorkerRequest>(&line).unwrap(),
+                request
+            );
+        }
+        assert!(serde_json::from_str::<WorkerRequest>(r#"{"id":1}"#).is_err());
+        assert_eq!(
+            PreviewFormat::of_path("a/b.thumb.webp"),
+            Some(PreviewFormat::Webp)
+        );
+        assert_eq!(PreviewFormat::of_path("a/b.jpg"), Some(PreviewFormat::Jpeg));
+        assert_eq!(PreviewFormat::of_path("a/b.png"), None);
     }
 }

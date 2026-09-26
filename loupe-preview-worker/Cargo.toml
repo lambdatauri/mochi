@@ -9,6 +9,8 @@ build = "build.rs"
 # Deflate-compressed DNG (for example Lightroom panoramas and HDR merges).
 libz-sys = { version = "1.1", default-features = false, features = ["static"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# libwebp, built from source by libwebp-sys; the image crate only encodes lossless WebP.
+webp = { version = "0.3", default-features = false }
 loupe-core = { path = "../loupe-core" }
 loupe-platform = { path = "../loupe-platform" }
 serde_json = "1.0"

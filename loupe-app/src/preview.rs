@@ -1,5 +1,7 @@
-//! Preview generation: the worker-process supervisor and the
-//! `preview_generation` job handler (implementation plan §5.1).
+//! Preview generation: the worker-process supervisor, the
+//! `preview_generation` job handler (implementation plan §5.1), and the
+//! `preview_conversion` handler that re-encodes older JPEG previews as WebP
+//! (ADR 0011).
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
@@ -14,7 +16,8 @@ use loupe_cache::{CacheError, PreviewCache, TemporaryOutputs};
 use loupe_core::PathCodec;
 use loupe_core::preview::{
     GeneratorFailure, PREVIEW_GENERATOR_VERSION, PreviewErrorKind, PreviewFailure,
-    PreviewGenerator, PreviewRequest, PreviewResponse, PreviewResult,
+    PreviewGenerator, PreviewRequest, PreviewResponse, PreviewResult, TranscodeRequest,
+    WorkerRequest,
 };
 use loupe_db::{
     DatabaseWriter, DbError, MAX_JOB_ATTEMPTS, PreviewRecord, StoredPreviewImage,
@@ -97,13 +100,13 @@ impl ProcessPreviewGenerator {
     }
 }
 
-impl PreviewGenerator for ProcessPreviewGenerator {
-    fn generate(&self, request: &PreviewRequest) -> Result<PreviewResult, GeneratorFailure> {
+impl ProcessPreviewGenerator {
+    fn run(&self, request: &WorkerRequest) -> Result<PreviewResult, GeneratorFailure> {
         self.acquire_slot();
         let outcome = self.checkout().and_then(|mut worker| {
             let response = worker.exchange(request, self.timeout);
             match response {
-                Ok(response) if response.id == request.id => {
+                Ok(response) if response.id == request.id() => {
                     self.idle
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
@@ -117,6 +120,16 @@ impl PreviewGenerator for ProcessPreviewGenerator {
         });
         self.release_slot();
         outcome
+    }
+}
+
+impl PreviewGenerator for ProcessPreviewGenerator {
+    fn generate(&self, request: &PreviewRequest) -> Result<PreviewResult, GeneratorFailure> {
+        self.run(&WorkerRequest::Generate(request.clone()))
+    }
+
+    fn transcode(&self, request: &TranscodeRequest) -> Result<PreviewResult, GeneratorFailure> {
+        self.run(&WorkerRequest::Transcode(request.clone()))
     }
 }
 
@@ -170,7 +183,7 @@ impl WorkerProcess {
 
     fn exchange(
         &mut self,
-        request: &PreviewRequest,
+        request: &WorkerRequest,
         timeout: Duration,
     ) -> Result<PreviewResponse, GeneratorFailure> {
         let mut line = serde_json::to_vec(request).map_err(|_| GeneratorFailure::Protocol)?;
@@ -319,6 +332,16 @@ impl PreviewJobHandler {
         let result = self.generator.generate(&request);
         let generated = match result {
             Ok(PreviewResult::Generated(generated)) => generated,
+            Ok(PreviewResult::Transcoded(_)) => {
+                discard(&outputs);
+                return Attempt::Next(
+                    PreviewFailure {
+                        kind: PreviewErrorKind::Internal,
+                        message: "the worker answered with the wrong result".to_owned(),
+                    },
+                    true,
+                );
+            }
             Ok(PreviewResult::Failed(failure)) => {
                 discard(&outputs);
                 if failure.kind.try_other_location() {
@@ -397,4 +420,142 @@ impl PreviewJobHandler {
 fn discard(outputs: &TemporaryOutputs) {
     let _ = std::fs::remove_file(&outputs.preview);
     let _ = std::fs::remove_file(&outputs.thumbnail);
+}
+
+/// Re-encodes one asset's cached JPEG preview and thumbnail as WebP. The
+/// JPEG stays in use until the WebP files are verified, installed, and
+/// recorded; only then is it deleted. Works for offline images, since it
+/// reads only the cache.
+pub struct ConversionJobHandler {
+    writer: DatabaseWriter,
+    cache: PreviewCache,
+    generator: Arc<dyn PreviewGenerator>,
+    next_request: AtomicU64,
+}
+
+impl ConversionJobHandler {
+    #[must_use]
+    pub fn new(
+        writer: DatabaseWriter,
+        cache: PreviewCache,
+        generator: Arc<dyn PreviewGenerator>,
+    ) -> Self {
+        Self {
+            writer,
+            cache,
+            generator,
+            // Apart from generation requests, for readable worker logs.
+            next_request: AtomicU64::new(1 << 32),
+        }
+    }
+}
+
+impl JobHandler for ConversionJobHandler {
+    fn run(&self, context: &JobContext) -> JobOutcome {
+        let Ok(asset_id) = preview_asset_from_payload(&context.claim().payload_json) else {
+            return JobOutcome::Failed("invalid preview conversion job".to_owned());
+        };
+        let Ok(Ok(existing)) = self.writer.call_blocking(move |db| db.preview(asset_id)) else {
+            return JobOutcome::Retry("could not read the asset".to_owned());
+        };
+        // Gone, failed, regenerated, or already converted: nothing to do.
+        let Some(PreviewRecord::Ready {
+            preview, thumbnail, ..
+        }) = existing
+        else {
+            return JobOutcome::Completed;
+        };
+        let (Some(preview_target), Some(thumbnail_target)) = (
+            PreviewCache::converted_path(&preview.path),
+            PreviewCache::converted_path(&thumbnail.path),
+        ) else {
+            return JobOutcome::Completed;
+        };
+        // A missing or changed JPEG is left for preview regeneration.
+        if !self.cache.verify(&preview.path, &preview.image)
+            || !self.cache.verify(&thumbnail.path, &thumbnail.image)
+        {
+            return JobOutcome::Completed;
+        }
+        if context.is_cancelled() {
+            return JobOutcome::Interrupted;
+        }
+        let Ok(outputs) = self.cache.temporary_outputs() else {
+            return JobOutcome::Retry("the preview cache is unavailable".to_owned());
+        };
+        let request = TranscodeRequest {
+            id: self.next_request.fetch_add(1, Ordering::Relaxed),
+            preview_input: path_key(&self.cache.resolve(&preview.path)),
+            thumbnail_input: path_key(&self.cache.resolve(&thumbnail.path)),
+            preview_output: path_key(&outputs.preview),
+            thumbnail_output: path_key(&outputs.thumbnail),
+        };
+        let transcoded = match self.generator.transcode(&request) {
+            Ok(PreviewResult::Transcoded(transcoded)) => transcoded,
+            Ok(PreviewResult::Failed(failure)) => {
+                discard(&outputs);
+                // The JPEG keeps working; a damaged one is not retried.
+                return if failure.kind == PreviewErrorKind::Io {
+                    JobOutcome::Retry(failure.message)
+                } else {
+                    JobOutcome::Failed(failure.message)
+                };
+            }
+            Ok(PreviewResult::Generated(_)) => {
+                discard(&outputs);
+                return JobOutcome::Retry("the worker answered with the wrong result".to_owned());
+            }
+            Err(failure) => {
+                discard(&outputs);
+                return JobOutcome::Retry(failure.to_string());
+            }
+        };
+        let installed = self
+            .cache
+            .install(&outputs.preview, &transcoded.preview, &preview_target)
+            .and_then(|()| {
+                self.cache
+                    .install(&outputs.thumbnail, &transcoded.thumbnail, &thumbnail_target)
+            });
+        if installed.is_err() {
+            discard(&outputs);
+            self.remove(&[&preview_target, &thumbnail_target]);
+            return JobOutcome::Retry("could not write to the preview cache".to_owned());
+        }
+        let jpeg = preview.path.clone();
+        let new_preview = StoredPreviewImage {
+            path: preview_target.clone(),
+            image: transcoded.preview,
+        };
+        let new_thumbnail = StoredPreviewImage {
+            path: thumbnail_target.clone(),
+            image: transcoded.thumbnail,
+        };
+        let replaced = self.writer.call_blocking(move |db| {
+            db.replace_preview_images(asset_id, &jpeg, &new_preview, &new_thumbnail)
+        });
+        match replaced {
+            Ok(Ok(true)) => {
+                self.remove(&[&preview.path, &thumbnail.path]);
+                JobOutcome::Completed
+            }
+            // The preview changed meanwhile; the converted files are unused.
+            Ok(Ok(false)) => {
+                self.remove(&[&preview_target, &thumbnail_target]);
+                JobOutcome::Completed
+            }
+            _ => {
+                self.remove(&[&preview_target, &thumbnail_target]);
+                JobOutcome::Retry("could not record the converted preview".to_owned())
+            }
+        }
+    }
+}
+
+impl ConversionJobHandler {
+    fn remove(&self, paths: &[&loupe_core::CacheRelativePath]) {
+        for path in paths {
+            let _ = std::fs::remove_file(self.cache.resolve(path));
+        }
+    }
 }

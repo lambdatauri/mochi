@@ -111,18 +111,30 @@ pub fn schema() -> Value {
     })
 }
 
-/// The OpenAI-compatible chat request for one JPEG preview.
+/// The media type of an image `llama-server` can read: PNG by its
+/// signature, otherwise JPEG. WebP previews are decoded to PNG first
+/// because the runtime's image loader cannot read WebP (ADR 0011).
+fn media_type(image: &[u8]) -> &'static str {
+    if image.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else {
+        "image/jpeg"
+    }
+}
+
+/// The OpenAI-compatible chat request for one preview, JPEG or PNG.
 #[must_use]
-pub fn request_body(jpeg: &[u8], model_alias: &str) -> Value {
+pub fn request_body(image_bytes: &[u8], model_alias: &str) -> Value {
     use base64::Engine;
-    let image = base64::engine::general_purpose::STANDARD.encode(jpeg);
+    let media_type = media_type(image_bytes);
+    let image = base64::engine::general_purpose::STANDARD.encode(image_bytes);
     json!({
         "model": model_alias,
         "messages": [
             {"role": "system", "content": "Return only JSON. Do not include reasoning."},
             {"role": "user", "content": [
                 {"type": "text", "text": prompt()},
-                {"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{image}")}},
+                {"type": "image_url", "image_url": {"url": format!("data:{media_type};base64,{image}")}},
             ]},
         ],
         "response_format": {"type": "json_object", "schema": schema()},
@@ -251,6 +263,11 @@ mod tests {
             .as_str()
             .unwrap();
         assert_eq!(url, "data:image/jpeg;base64,/9j/");
+        let png = request_body(b"\x89PNG\r\n\x1a\n", "loupe");
+        let url = png["messages"][1]["content"][1]["image_url"]["url"]
+            .as_str()
+            .unwrap();
+        assert!(url.starts_with("data:image/png;base64,"));
     }
 
     #[test]

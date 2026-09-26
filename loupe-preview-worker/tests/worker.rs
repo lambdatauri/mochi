@@ -8,19 +8,20 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
+use image::{Rgb, RgbImage};
 use loupe_core::preview::{
     PREVIEW_MAX_EDGE, PreviewErrorKind, PreviewOrigin, PreviewRequest, PreviewResponse,
-    PreviewResult, THUMBNAIL_MAX_EDGE,
+    PreviewResult, THUMBNAIL_MAX_EDGE, TranscodeRequest, WorkerRequest,
 };
 use loupe_platform::path_key;
-use loupe_preview_worker::{WorkerOptions, handle, handle_with, render, serve};
+use loupe_preview_worker::{WorkerOptions, handle, handle_with, render, serve, transcode};
 
 fn request(id: u64, source: &Path, outputs: &Path) -> PreviewRequest {
     PreviewRequest {
         id,
         source: path_key(source),
-        preview_output: path_key(&outputs.join(format!("{id}-preview.jpg"))),
-        thumbnail_output: path_key(&outputs.join(format!("{id}-thumbnail.jpg"))),
+        preview_output: path_key(&outputs.join(format!("{id}-preview.webp"))),
+        thumbnail_output: path_key(&outputs.join(format!("{id}-thumbnail.webp"))),
     }
 }
 
@@ -34,7 +35,9 @@ fn failure_kind(result: &PreviewResult) -> PreviewErrorKind {
             );
             failure.kind
         }
-        PreviewResult::Generated(_) => panic!("expected a failure"),
+        PreviewResult::Generated(_) | PreviewResult::Transcoded(_) => {
+            panic!("expected a failure")
+        }
     }
 }
 
@@ -125,7 +128,8 @@ fn licensed_samples_produce_oriented_previews_both_ways() {
             let (preview, thumbnail) = (&generated.preview, &generated.thumbnail);
             assert!(preview.width.max(preview.height) <= PREVIEW_MAX_EDGE);
             assert!(thumbnail.width.max(thumbnail.height) <= THUMBNAIL_MAX_EDGE);
-            let written = fs::read(directory.path().join(format!("{id}-preview.jpg"))).unwrap();
+            let written = fs::read(directory.path().join(format!("{id}-preview.webp"))).unwrap();
+            assert_eq!(&written[8..12], b"WEBP");
             assert_eq!(u64::try_from(written.len()).unwrap(), preview.byte_length);
             assert_eq!(render::sha256_hex(&written), preview.sha256);
             landscape.push(preview.width > preview.height);
@@ -140,4 +144,78 @@ fn licensed_samples_produce_oriented_previews_both_ways() {
             "original must be unchanged"
         );
     }
+}
+
+fn transcode_request(id: u64, directory: &Path) -> TranscodeRequest {
+    TranscodeRequest {
+        id,
+        preview_input: path_key(&directory.join("preview.jpg")),
+        thumbnail_input: path_key(&directory.join("thumb.jpg")),
+        preview_output: path_key(&directory.join(format!("{id}.webp"))),
+        thumbnail_output: path_key(&directory.join(format!("{id}.thumb.webp"))),
+    }
+}
+
+#[test]
+fn cached_jpegs_are_transcoded_to_webp_with_their_dimensions() {
+    let directory = tempfile::tempdir().unwrap();
+    let image = RgbImage::from_fn(300, 200, |x, y| Rgb([x as u8, y as u8, 90]));
+    let thumb = RgbImage::from_fn(60, 40, |x, y| Rgb([y as u8, x as u8, 30]));
+    fs::write(
+        directory.path().join("preview.jpg"),
+        render::encode_jpeg(&image, 85).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        directory.path().join("thumb.jpg"),
+        render::encode_jpeg(&thumb, 85).unwrap(),
+    )
+    .unwrap();
+
+    let line = serde_json::to_string(&WorkerRequest::Transcode(transcode_request(
+        4,
+        directory.path(),
+    )))
+    .unwrap();
+    let mut output = Vec::new();
+    serve(
+        &mut Cursor::new(format!("{line}\n").into_bytes()),
+        &mut output,
+    )
+    .unwrap();
+    let response: PreviewResponse = serde_json::from_slice(&output).unwrap();
+    let PreviewResult::Transcoded(transcoded) = response.result else {
+        panic!("transcode failed: {:?}", response.result);
+    };
+    assert_eq!(
+        (transcoded.preview.width, transcoded.preview.height),
+        (300, 200)
+    );
+    assert_eq!(
+        (transcoded.thumbnail.width, transcoded.thumbnail.height),
+        (60, 40)
+    );
+    let written = fs::read(directory.path().join("4.webp")).unwrap();
+    assert_eq!(&written[8..12], b"WEBP");
+    assert_eq!(render::sha256_hex(&written), transcoded.preview.sha256);
+    assert!(
+        directory.path().join("preview.jpg").exists(),
+        "inputs are left to the supervisor"
+    );
+}
+
+#[test]
+fn a_broken_cached_jpeg_fails_without_leaving_outputs() {
+    let directory = tempfile::tempdir().unwrap();
+    let image = RgbImage::from_fn(30, 20, |_, _| Rgb([1, 2, 3]));
+    fs::write(
+        directory.path().join("preview.jpg"),
+        render::encode_jpeg(&image, 85).unwrap(),
+    )
+    .unwrap();
+    fs::write(directory.path().join("thumb.jpg"), b"not a jpeg").unwrap();
+    let response = transcode(&transcode_request(5, directory.path()));
+    assert_eq!(failure_kind(&response.result), PreviewErrorKind::Corrupt);
+    assert!(!directory.path().join("5.webp").exists());
+    assert!(!directory.path().join("5.thumb.webp").exists());
 }

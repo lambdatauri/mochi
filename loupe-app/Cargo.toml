@@ -16,6 +16,8 @@ loupe-indexer = { path = "../loupe-indexer" }
 loupe-inference = { path = "../loupe-inference" }
 loupe-jobs = { path = "../loupe-jobs" }
 loupe-platform = { path = "../loupe-platform" }
+# Pure-Rust WebP decoding and PNG encoding for the model's input (ADR 0011).
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
 serde.workspace = true
 serde_json = "1.0"
 tauri = { version = "2.11", features = [] }

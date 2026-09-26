@@ -55,6 +55,8 @@ dto! {
         pub scans: QueueDto,
         pub hashing: QueueDto,
         pub previews: QueueDto,
+        /// WebP conversions of older JPEG previews.
+        pub conversions: QueueDto,
         pub analysis: AnalysisStatusDto,
     }
 }
@@ -231,6 +233,7 @@ impl DashboardDto {
             scans: dashboard.scans.into(),
             hashing: dashboard.hashing.into(),
             previews: dashboard.previews.into(),
+            conversions: dashboard.conversions.into(),
             analysis,
         }
     }

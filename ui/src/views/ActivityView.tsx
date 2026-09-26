@@ -19,6 +19,7 @@ const KIND_LABELS: Record<string, string> = {
   full_file_hashing: "Hashing",
   metadata_import: "Metadata import",
   preview_generation: "Preview",
+  preview_conversion: "Preview conversion",
   ai_analysis: "Categorization",
   search_projection: "Search index",
   xmp_writeback: "XMP write-back",
@@ -319,6 +320,7 @@ export function ActivityView({ dashboard, onOpenLibrary }: {
           <Queue label="Folder scans" queue={dashboard.scans} />
           <Queue label="Hashing" queue={dashboard.hashing} />
           <Queue label="Previews" queue={dashboard.previews} />
+          <Queue label="Converting previews to WebP" queue={dashboard.conversions} />
         </tbody>
       </table>
       <p className="muted">Loupe never modifies your original files.</p>

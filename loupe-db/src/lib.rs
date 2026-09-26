@@ -17,7 +17,9 @@ const PREVIEWS_MIGRATION: &str = include_str!("../migrations/0007_previews.sql")
 const ANNOTATIONS_MIGRATION: &str = include_str!("../migrations/0008_annotations.sql");
 const GROUPS_SETTINGS_MIGRATION: &str = include_str!("../migrations/0009_groups_settings.sql");
 const ORPHANS_MIGRATION: &str = include_str!("../migrations/0010_orphans.sql");
-const SCHEMA_VERSION: i64 = 10;
+const PREVIEW_CONVERSION_MIGRATION: &str =
+    include_str!("../migrations/0011_preview_conversion.sql");
+const SCHEMA_VERSION: i64 = 11;
 
 mod ai;
 pub use ai::{
@@ -181,6 +183,7 @@ impl Database {
             (8, ANNOTATIONS_MIGRATION),
             (9, GROUPS_SETTINGS_MIGRATION),
             (10, ORPHANS_MIGRATION),
+            (11, PREVIEW_CONVERSION_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -560,6 +563,69 @@ mod tests {
             })
             .unwrap();
         assert_eq!(version, super::SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn migration_eleven_keeps_every_job_and_accepts_conversions() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY)")
+            .unwrap();
+        for (version, sql) in [
+            (1, super::INITIAL_MIGRATION),
+            (2, super::JOBS_MIGRATION),
+            (3, super::SEARCH_MIGRATION),
+            (4, super::RECONCILIATION_MIGRATION),
+            (5, super::JOB_ERRORS_MIGRATION),
+            (6, super::BROWSE_INDEX_MIGRATION),
+            (7, super::PREVIEWS_MIGRATION),
+            (8, super::ANNOTATIONS_MIGRATION),
+            (9, super::GROUPS_SETTINGS_MIGRATION),
+            (10, super::ORPHANS_MIGRATION),
+        ] {
+            connection.execute_batch(sql).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO schema_migrations(version) VALUES (?1)",
+                    [version],
+                )
+                .unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO jobs(rowid, id, kind, idempotency_key, payload_json, state, \
+                 available_at, last_error, origin) VALUES (41, 'j', 'ai_analysis', 'k', '{}', \
+                 'failed', 5, 'boom', 'user')",
+            )
+            .unwrap();
+        let upgraded = Database::from_connection(connection).unwrap();
+        let kept: (i64, String, String, String) = upgraded
+            .connection
+            .query_row(
+                "SELECT rowid, state, last_error, origin FROM jobs WHERE id = 'j'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, (41, "failed".into(), "boom".into(), "user".into()));
+        upgraded
+            .connection
+            .execute(
+                "INSERT INTO jobs(id, kind, idempotency_key, payload_json, available_at) \
+                 VALUES ('c', 'preview_conversion', 'c', '{}', 0)",
+                [],
+            )
+            .unwrap();
+        let indexes: i64 = upgraded
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'jobs' \
+                 AND name LIKE 'jobs_%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexes, 5);
     }
 
     #[test]

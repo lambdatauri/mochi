@@ -1,4 +1,4 @@
-//! Orientation, resizing, and JPEG encoding of decoded previews.
+//! Orientation, resizing, JPEG decoding, and WebP encoding of previews.
 
 use std::fs::OpenOptions;
 use std::io::{Cursor, Write};
@@ -153,6 +153,14 @@ pub fn encode_jpeg(image: &RgbImage, quality: u8) -> Result<Vec<u8>, RenderError
     Ok(output)
 }
 
+/// Lossy WebP at `quality` (0–100) through libwebp.
+pub fn encode_webp(image: &RgbImage, quality: f32) -> Result<Vec<u8>, RenderError> {
+    webp::Encoder::from_rgb(image.as_raw(), image.width(), image.height())
+        .encode_simple(false, quality)
+        .map(|encoded| encoded.to_vec())
+        .map_err(|_| RenderError::Encode)
+}
+
 /// Create `path` (which must not exist), write `bytes`, and flush them to
 /// disk. Returns the lowercase hex SHA-256 of what was written.
 pub fn write_new(path: &Path, bytes: &[u8]) -> Result<String, RenderError> {
@@ -185,7 +193,9 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 mod tests {
     use image::{Rgb, RgbImage};
 
-    use super::{decode_jpeg, encode_jpeg, fit, orient, pixels_to_rgb, sha256_hex, write_new};
+    use super::{
+        decode_jpeg, encode_jpeg, encode_webp, fit, orient, pixels_to_rgb, sha256_hex, write_new,
+    };
 
     /// 3x2 image whose pixels encode their own coordinates.
     fn labeled() -> RgbImage {
@@ -248,6 +258,18 @@ mod tests {
             "four channels"
         );
         assert!(pixels_to_rgb(&[1; 16], 2, 2, 1, 12).is_err(), "12-bit");
+    }
+
+    #[test]
+    fn webp_is_lossy_riff_webp_and_smaller_than_the_jpeg() {
+        let image = RgbImage::from_fn(640, 480, |x, y| {
+            Rgb([(x % 256) as u8, (y % 256) as u8, ((x * y) % 256) as u8])
+        });
+        let webp = encode_webp(&image, 80.0).unwrap();
+        assert_eq!(&webp[..4], b"RIFF");
+        assert_eq!(&webp[8..12], b"WEBP");
+        assert_eq!(&webp[12..16], b"VP8 ", "lossy bitstream");
+        assert!(webp.len() < encode_jpeg(&image, 85).unwrap().len());
     }
 
     #[test]

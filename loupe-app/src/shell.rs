@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use loupe_cache::PreviewCache;
+use loupe_core::preview::PreviewFormat;
 use loupe_core::{CacheRelativePath, JobKind, PlatformPaths};
 use loupe_db::{
     Database, DatabaseWriter, DbError, PreviewRecord, ReadPool, ReadPoolOptions, SourceRemovalMode,
@@ -14,7 +15,7 @@ use loupe_db::{
 };
 use loupe_inference::InferenceService;
 use loupe_jobs::{
-    JobWaker, RunnerConfig, RunnerControl, ShutdownTrigger, SystemClock, shutdown_channel,
+    Clock, JobWaker, RunnerConfig, RunnerControl, ShutdownTrigger, SystemClock, shutdown_channel,
 };
 use loupe_platform::{ChildContainment, NativePlatformPaths, PlatformCapabilities};
 use tauri::http::{Response, StatusCode, header};
@@ -279,10 +280,13 @@ fn serve_preview(app: &AppHandle, path: &str) -> Response<Vec<u8>> {
         "preview" => preview,
         _ => return not_found(),
     };
+    let media_type = PreviewFormat::of_path(stored.path.as_str())
+        .unwrap_or(PreviewFormat::Jpeg)
+        .media_type();
     match std::fs::read(state.cache.resolve(&stored.path)) {
         Ok(bytes) => Response::builder()
             .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, "image/jpeg")
+            .header(header::CONTENT_TYPE, media_type)
             // Content-addressed by asset and generator; safe to cache.
             .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
             .body(bytes)
@@ -314,6 +318,34 @@ async fn refresh_loop(app: AppHandle) {
             let _ = app.emit("library-changed", &dashboard);
             last = Some(dashboard);
         }
+    }
+}
+
+/// Queue WebP conversions for every JPEG preview made before ADR 0011, in
+/// batches so the writer stays responsive. Jobs are persisted and keyed, so
+/// an interrupted pass resumes at the next start.
+async fn queue_preview_conversions(writer: DatabaseWriter, waker: JobWaker) {
+    const BATCH: u32 = 500;
+    let mut queued = 0;
+    loop {
+        let now = SystemClock.now();
+        match writer
+            .call(move |db| db.enqueue_preview_conversions(BATCH, now))
+            .await
+        {
+            Ok(Ok(0)) => break,
+            Ok(Ok(count)) => {
+                queued += count;
+                waker.wake();
+            }
+            _ => {
+                tracing::warn!("could not queue preview conversions");
+                break;
+            }
+        }
+    }
+    if queued > 0 {
+        tracing::info!(queued, "queued WebP conversions of older previews");
     }
 }
 
@@ -444,10 +476,12 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     if storage.cache.unavailable {
         // Never scatter previews into the default while the chosen cache is away.
         control.set_kind_paused(JobKind::PreviewGeneration, true);
+        control.set_kind_paused(JobKind::PreviewConversion, true);
     }
 
     let (shutdown, signal) = shutdown_channel();
     tauri::async_runtime::spawn(runner.run(signal));
+    tauri::async_runtime::spawn(queue_preview_conversions(writer.clone(), waker.clone()));
     tauri::async_runtime::spawn(refresh_loop(app.clone()));
     spawn_idle_stop(inference.clone(), monitor.clone());
     Ok(AppState {

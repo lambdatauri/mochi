@@ -44,7 +44,7 @@ const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => (
 });
 const dashboard = (status: AnalysisStatusDto): DashboardDto => ({
   uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1,
-  previewsReady: 3, previewsFailed: 0, scans: idle, hashing: idle, previews: idle,
+  previewsReady: 3, previewsFailed: 0, scans: idle, hashing: idle, previews: idle, conversions: idle,
   analysis: status,
 });
 const settings = { theme: "system", backend: "cuda", activeModelProfile: null, analysisPaused: false };

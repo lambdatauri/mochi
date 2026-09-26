@@ -324,7 +324,7 @@ function HardwareSection({ setup, download }: { setup: AiSetup; download: AiDown
 const FOLDER_TEXT: Record<StorageKind, { title: string; description: string }> = {
   cache: {
     title: "Cache folder",
-    description: "Previews, thumbnails, and installed AI runtimes. Previews can be regenerated from your photos.",
+    description: "Previews and thumbnails (stored as compact WebP), and installed AI runtimes. Previews can be regenerated from your photos.",
   },
   models: {
     title: "AI models folder",
