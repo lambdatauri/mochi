@@ -131,6 +131,9 @@ pub enum DbError {
     NonUtf8ExportPath,
 }
 
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const WAL_SIZE_LIMIT: i64 = 64 * 1024 * 1024;
+
 /// A single owner serializes writes through one connection.
 pub struct Database {
     connection: Connection,
@@ -149,12 +152,30 @@ impl Database {
     pub fn open(path: &std::path::Path) -> Result<Self, DbError> {
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
+        // Shrink the WAL back to this size whenever SQLite restarts it.
+        connection.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT)?;
         Self::from_connection(connection)
+    }
+
+    /// Checkpoint the whole WAL and truncate it, waiting briefly for readers.
+    /// Busy readers are not an error; the next attempt retries.
+    pub(crate) fn truncate_wal(&self) {
+        let _ = self.connection.busy_timeout(Duration::from_millis(200));
+        let result = self
+            .connection
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+            });
+        let _ = self.connection.busy_timeout(BUSY_TIMEOUT);
+        match result {
+            Ok((busy, frames)) => tracing::debug!(busy, frames, "wal checkpoint"),
+            Err(error) => tracing::debug!(%error, "wal checkpoint failed"),
+        }
     }
 
     fn from_connection(connection: Connection) -> Result<Self, DbError> {
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        connection.busy_timeout(Duration::from_secs(5))?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
         let mut database = Self { connection };
         database.migrate()?;
         Ok(database)
@@ -493,6 +514,17 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap()
+    }
+
+    #[test]
+    fn opened_databases_cap_the_wal_size() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = Database::open(&directory.path().join("library.sqlite")).unwrap();
+        let limit: i64 = database
+            .connection
+            .query_row("PRAGMA journal_size_limit", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(limit, super::WAL_SIZE_LIMIT);
     }
 
     #[test]

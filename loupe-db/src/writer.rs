@@ -10,18 +10,23 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use loupe_core::{
     ContentHash, FileLocatorFingerprint, HashRequest, HashedLocation, JobClaim, JobKind,
     JobRepository, LocationRepository, PathKey, ScanSummary,
 };
 use thiserror::Error;
+use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::{Database, DbError};
 
 const COMMAND_CAPACITY: usize = 256;
+
+/// Minimum time between the writer's own WAL truncations.
+const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 
 type Command = Box<dyn FnOnce(&mut Database) + Send>;
 
@@ -70,13 +75,41 @@ impl WriterThread {
 }
 
 impl DatabaseWriter {
-    pub fn spawn(mut database: Database) -> io::Result<(Self, WriterThread)> {
+    pub fn spawn(database: Database) -> io::Result<(Self, WriterThread)> {
+        Self::spawn_with(database, CHECKPOINT_INTERVAL)
+    }
+
+    /// Like `spawn`, truncating the WAL at most once per `checkpoint_interval`.
+    ///
+    /// Readers that overlap continuously stop SQLite from restarting the WAL,
+    /// so it grows without bound. Whenever the queue drains and
+    /// the interval has passed, the writer runs a `TRUNCATE` checkpoint that
+    /// waits briefly for readers.
+    fn spawn_with(
+        mut database: Database,
+        checkpoint_interval: Duration,
+    ) -> io::Result<(Self, WriterThread)> {
         let (sender, mut receiver) = mpsc::channel::<Command>(COMMAND_CAPACITY);
         let generation = WriteGeneration::default();
         let thread = thread::Builder::new()
             .name("loupe-db-writer".to_owned())
             .spawn(move || {
-                while let Some(command) = receiver.blocking_recv() {
+                let mut last_checkpoint = Instant::now();
+                loop {
+                    let command = match receiver.try_recv() {
+                        Ok(command) => command,
+                        Err(TryRecvError::Disconnected) => break,
+                        Err(TryRecvError::Empty) => {
+                            if last_checkpoint.elapsed() >= checkpoint_interval {
+                                database.truncate_wal();
+                                last_checkpoint = Instant::now();
+                            }
+                            match receiver.blocking_recv() {
+                                Some(command) => command,
+                                None => break,
+                            }
+                        }
+                    };
                     // A panicking command drops its reply, which its caller sees
                     // as `Stopped`; an open transaction rolls back on unwind.
                     let _ = catch_unwind(AssertUnwindSafe(|| command(&mut database)));
@@ -271,6 +304,45 @@ mod tests {
 
     fn writer() -> (DatabaseWriter, super::WriterThread) {
         DatabaseWriter::spawn(Database::open_in_memory_for_tests()).unwrap()
+    }
+
+    #[test]
+    fn idle_writer_truncates_a_wal_that_readers_kept_growing() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("library.sqlite");
+        let database = Database::open(&path).unwrap();
+        let (writer, thread) =
+            DatabaseWriter::spawn_with(database, std::time::Duration::ZERO).unwrap();
+        let reader = rusqlite::Connection::open(&path).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT count(*) FROM content_assets;")
+            .unwrap();
+        for n in 0..50 {
+            writer
+                .call_blocking(move |db| {
+                    db.connection.execute(
+                        "INSERT OR REPLACE INTO settings(key, value) VALUES ('wal-test', ?1)",
+                        [n.to_string()],
+                    )
+                })
+                .unwrap()
+                .unwrap();
+        }
+        let wal = directory.path().join("library.sqlite-wal");
+        assert!(std::fs::metadata(&wal).unwrap().len() > 0);
+        reader.execute_batch("COMMIT").unwrap();
+        drop(reader);
+        writer.call_blocking(|_| ()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::fs::metadata(&wal).unwrap().len() > 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "WAL was not truncated"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        drop(writer);
+        thread.join();
     }
 
     #[test]
