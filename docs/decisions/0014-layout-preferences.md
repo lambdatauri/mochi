@@ -17,4 +17,4 @@ Fixed pane widths (nav 200 px, filters 230 px, details 380 px) and fixed 188 px 
 
 - No Rust, Tauri command, or migration changes.
 - Clearing WebView storage resets the layout; nothing else depends on it.
-- Panes cap at 40 % of the window width so the grid stays visible.
+- On narrow windows the filter and detail panes shrink (down to 160 px) before the image grid drops below 240 px; resizing starts from the width actually shown.

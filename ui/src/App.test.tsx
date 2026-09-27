@@ -748,3 +748,15 @@ it("resizes thumbnails from the Library and remembers the size", async () => {
   expect((document.querySelector(".grid-scroller") as HTMLElement).style.getPropertyValue("--tile")).toBe("240px");
   expect(localStorage.getItem("loupe.layout.tileSize")).toBe("240");
 });
+
+it("shows a compact image count in the collapsed rail", async () => {
+  localStorage.setItem("loupe.layout.navCollapsed", "true");
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 123456 }));
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  expect(await screen.findByTitle("123,456 images")).toHaveTextContent(/^123K$/);
+});

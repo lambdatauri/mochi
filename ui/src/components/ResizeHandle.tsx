@@ -23,13 +23,20 @@ export function ResizeHandle({ label, value, min, max, defaultValue, side, onCha
   const drag = useRef<{ x: number; width: number; last: number } | null>(null);
   const direction = side === "end" ? 1 : -1;
 
+  // Layout can render a pane narrower than its stored width; resize from what is shown.
+  const shown = (handle: HTMLElement) => {
+    const rendered = handle.parentElement?.getBoundingClientRect().width ?? 0;
+    return rendered > 0 ? Math.min(value, Math.round(rendered)) : value;
+  };
+
   // A pane can unmount mid-drag; never leave the page stuck in resize mode.
   useEffect(() => () => document.body.classList.remove("resizing"), []);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    drag.current = { x: event.clientX, width: value, last: value };
+    const width = shown(event.currentTarget);
+    drag.current = { x: event.clientX, width, last: width };
     event.currentTarget.setPointerCapture?.(event.pointerId);
     document.body.classList.add("resizing");
   };
@@ -47,8 +54,9 @@ export function ResizeHandle({ label, value, min, max, defaultValue, side, onCha
     onCommit(current.last);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const next = event.key === "ArrowRight" ? value + STEP * direction
-      : event.key === "ArrowLeft" ? value - STEP * direction
+    const width = event.key === "ArrowRight" || event.key === "ArrowLeft" ? shown(event.currentTarget) : value;
+    const next = event.key === "ArrowRight" ? width + STEP * direction
+      : event.key === "ArrowLeft" ? width - STEP * direction
       : event.key === "Home" ? min
       : event.key === "End" ? max
       : event.key === "Enter" ? defaultValue

@@ -19,6 +19,13 @@ export function formatCount(value: number): string {
   return value.toLocaleString("en-US");
 }
 
+const compactCount = new Intl.NumberFormat("en-US", { notation: "compact" });
+
+/** A short count such as "123K" for tight spaces. */
+export function formatCompactCount(value: number): string {
+  return compactCount.format(value);
+}
+
 export function formatShutter(seconds: number | null): string | null {
   if (seconds === null || seconds <= 0) return null;
   if (seconds >= 1) return `${Number(seconds.toFixed(1))} s`;

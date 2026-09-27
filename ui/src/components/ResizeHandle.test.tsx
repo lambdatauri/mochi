@@ -102,3 +102,24 @@ it("clears the drag cursor when unmounted mid-drag", () => {
   unmount();
   expect(document.body).not.toHaveClass("resizing");
 });
+
+const renderAt = (renderedWidth: number, side: "start" | "end" = "end") => {
+  const onCommit = vi.fn();
+  render(<div data-testid="pane"><Harness side={side} onCommit={onCommit} /></div>);
+  vi.spyOn(screen.getByTestId("pane"), "getBoundingClientRect")
+    .mockReturnValue({ width: renderedWidth } as DOMRect);
+  return onCommit;
+};
+
+it("drags from the rendered width when the pane is narrower than stored", () => {
+  renderAt(150);
+  fireEvent.pointerDown(handle(), { button: 0, pointerId: 1, clientX: 500 });
+  fireEvent.pointerMove(handle(), { pointerId: 1, clientX: 510 });
+  expect(handle()).toHaveAttribute("aria-valuenow", "160");
+});
+
+it("steps from the rendered width when the pane is narrower than stored", () => {
+  const onCommit = renderAt(150);
+  fireEvent.keyDown(handle(), { key: "ArrowLeft" });
+  expect(onCommit).toHaveBeenLastCalledWith(134);
+});

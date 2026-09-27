@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from "react";
 
-import { formatCount, formatIndexing, indexingActive } from "./format";
+import { formatCompactCount, formatCount, formatIndexing, indexingActive } from "./format";
 import type { DashboardDto } from "./bindings/DashboardDto";
 import { ToastProvider } from "./components/Toast";
 import { ResizeHandle } from "./components/ResizeHandle";
@@ -113,7 +113,7 @@ export function App() {
         {SECTIONS.map(({ id, label }) => navItem(id, label))}
         <div className="sidebar-footer">
           {dashboard !== null && (collapsed
-            ? <div title={`${formatCount(dashboard.uniqueImages)} images`}>{formatCount(dashboard.uniqueImages)}</div>
+            ? <div title={`${formatCount(dashboard.uniqueImages)} images`}>{formatCompactCount(dashboard.uniqueImages)}</div>
             : <>
               <div>{formatCount(dashboard.uniqueImages)} images</div>
               <IndexingFooter dashboard={dashboard} />
