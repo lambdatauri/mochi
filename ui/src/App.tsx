@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 
 import { formatCount, formatIndexing, indexingActive } from "./format";
 import type { DashboardDto } from "./bindings/DashboardDto";
 import { ToastProvider } from "./components/Toast";
+import { ResizeHandle } from "./components/ResizeHandle";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import { emptyFilter } from "./filters";
 import { isBusy, useDashboard } from "./useDashboard";
+import { NAV_COLLAPSED_KEY, NAV_PANE, NAV_RAIL_WIDTH, usePaneWidth } from "./layout";
+import { usePersistentBoolean } from "./usePersistentState";
 import { ActivityView } from "./views/ActivityView";
 import { GroupsView } from "./views/GroupsView";
 import { LibraryView } from "./views/LibraryView";
@@ -32,6 +35,13 @@ function NavIcon({ section }: { section: Section }) {
   return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {paths[section]}
+  </svg>;
+}
+
+function ChevronIcon({ collapsed }: { collapsed: boolean }) {
+  return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={collapsed ? "m9 6 6 6-6 6" : "m15 6-6 6 6 6"} />
   </svg>;
 }
 
@@ -71,37 +81,47 @@ export function App() {
     setLanded(true);
     if (dashboard.sources === 0 && dashboard.orphanedImages === 0) setSection("sources");
   }
+  const nav = usePaneWidth(NAV_PANE);
+  const [collapsed, setCollapsed] = usePersistentBoolean(NAV_COLLAPSED_KEY, false);
+  const navItem = (id: Section, label: string) => (
+    <button
+      key={id}
+      type="button"
+      className={id === section ? "nav-item active" : "nav-item"}
+      aria-current={id === section ? "page" : undefined}
+      aria-label={collapsed ? label : undefined}
+      title={collapsed ? label : undefined}
+      onClick={() => setSection(id)}
+    >
+      <NavIcon section={id} />{!collapsed && label}
+    </button>
+  );
 
   return (
     <ToastProvider>
-    <div className="shell">
+    <div className={collapsed ? "shell nav-collapsed" : "shell"}
+      style={{ "--nav-width": `${collapsed ? NAV_RAIL_WIDTH : nav.width}px` } as CSSProperties}>
       <nav className="sidebar" aria-label="Sections">
-        <div className="brand">Loupe</div>
-        {SECTIONS.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            className={id === section ? "nav-item active" : "nav-item"}
-            aria-current={id === section ? "page" : undefined}
-            onClick={() => setSection(id)}
-          >
-            <NavIcon section={id} />{label}
+        <div className="sidebar-header">
+          <div className="brand">{collapsed ? "L" : "Loupe"}</div>
+          <button type="button" className="nav-toggle" aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={() => setCollapsed(!collapsed)}>
+            <ChevronIcon collapsed={collapsed} />
           </button>
-        ))}
+        </div>
+        {SECTIONS.map(({ id, label }) => navItem(id, label))}
         <div className="sidebar-footer">
-          {dashboard !== null && (
-            <>
+          {dashboard !== null && (collapsed
+            ? <div title={`${formatCount(dashboard.uniqueImages)} images`}>{formatCount(dashboard.uniqueImages)}</div>
+            : <>
               <div>{formatCount(dashboard.uniqueImages)} images</div>
               <IndexingFooter dashboard={dashboard} />
               <AnalysisFooter analysis={dashboard.analysis} />
-            </>
-          )}
+            </>)}
         </div>
-        <button type="button" className={section === "settings" ? "nav-item active" : "nav-item"}
-          aria-current={section === "settings" ? "page" : undefined}
-          onClick={() => setSection("settings")}>
-          <NavIcon section="settings" />Settings
-        </button>
+        {navItem("settings", "Settings")}
+        {!collapsed && <ResizeHandle label="Resize sidebar" side="end" {...nav.handleProps} />}
       </nav>
       <main className="content">
         {section === "library" && <LibraryView key={library.opened} dashboard={dashboard}

@@ -247,7 +247,7 @@ it("puts Settings last and saves a light theme", async () => {
   });
   render(<ThemeProvider><App /></ThemeProvider>);
   const nav = screen.getByRole("navigation", { name: "Sections" });
-  expect(nav.querySelectorAll("button")[4]).toHaveTextContent("Settings");
+  expect([...nav.querySelectorAll("button")].at(-1)).toHaveTextContent("Settings");
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(screen.getByRole("heading", { name: "Appearance" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
@@ -685,4 +685,45 @@ it("grows the detail pane leftward and keeps its width", () => {
   unmount();
   render(<AssetPanel assetId="b" version={0} onClose={() => undefined} />);
   expect(screen.getByRole("separator", { name: "Resize details" })).toHaveAttribute("aria-valuenow", "396");
+});
+
+const renderShell = () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 1234 }));
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    return Promise.reject(new Error(command));
+  });
+  return render(<ThemeProvider><App /></ThemeProvider>);
+};
+
+it("collapses the sidebar to an icon rail that keeps accessible names", async () => {
+  const { unmount } = renderShell();
+  const nav = screen.getByRole("navigation", { name: "Sections" });
+  await userEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+  expect(nav).not.toHaveTextContent("Library");
+  for (const name of ["Library", "Groups", "Folders", "Activity", "Settings"]) {
+    expect(screen.getByRole("button", { name })).toHaveAttribute("title", name);
+  }
+  expect(screen.queryByRole("separator", { name: "Resize sidebar" })).not.toBeInTheDocument();
+  expect(document.querySelector(".shell")).toHaveClass("nav-collapsed");
+  expect((document.querySelector(".shell") as HTMLElement).style.getPropertyValue("--nav-width")).toBe("56px");
+  expect(localStorage.getItem("loupe.layout.navCollapsed")).toBe("true");
+  unmount();
+
+  renderShell();
+  await userEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+  expect(screen.getByRole("navigation", { name: "Sections" })).toHaveTextContent("Library");
+  expect(screen.getByRole("button", { name: "Library" })).not.toHaveAttribute("title");
+});
+
+it("restores and stores the sidebar width", () => {
+  localStorage.setItem("loupe.layout.navWidth", "260");
+  renderShell();
+  const shell = document.querySelector(".shell") as HTMLElement;
+  expect(shell.style.getPropertyValue("--nav-width")).toBe("260px");
+  const handle = screen.getByRole("separator", { name: "Resize sidebar" });
+  fireEvent.keyDown(handle, { key: "ArrowRight" });
+  expect(shell.style.getPropertyValue("--nav-width")).toBe("276px");
+  expect(localStorage.getItem("loupe.layout.navWidth")).toBe("276");
 });

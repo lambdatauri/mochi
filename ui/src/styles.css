@@ -86,9 +86,12 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .muted { color: var(--muted); }
 .warn { color: var(--warn); }
 .notice { background: var(--surface-2); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: 4px; }
-.shell { display: grid; grid-template-columns: 200px 1fr; height: 100vh; }
-.sidebar { display: flex; flex-direction: column; gap: 2px; padding: 16px 10px; background: var(--surface); border-right: 1px solid var(--line); }
-.brand { font-size: 17px; font-weight: 700; padding: 4px 10px 18px; letter-spacing: 0.02em; }
+.shell { display: grid; grid-template-columns: var(--nav-width, 200px) 1fr; height: 100vh; }
+.sidebar { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 16px 10px; background: var(--surface); border-right: 1px solid var(--line); }
+.sidebar-header { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 4px 0 18px 10px; }
+.brand { font-size: 17px; font-weight: 700; letter-spacing: 0.02em; }
+.nav-toggle { display: grid; place-items: center; padding: 4px; border: 0; background: transparent; color: var(--muted); }
+.nav-toggle:hover:not(:disabled) { color: var(--text); }
 .nav-item { display: flex; align-items: center; gap: 10px; text-align: left; background: transparent; border: none; padding: 8px 10px; color: var(--muted); }
 .nav-item:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .nav-item.active { background: var(--surface-2); color: var(--text); }
@@ -293,3 +296,7 @@ label.option-card-header { cursor: pointer; }
 .resize-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 body.resizing, body.resizing * { cursor: col-resize; user-select: none; }
 .pane-wrap { position: relative; display: flex; flex: none; min-height: 0; max-width: 40vw; }
+.nav-collapsed .sidebar { padding: 16px 6px; }
+.nav-collapsed .sidebar-header { flex-direction: column; padding: 4px 0 18px; }
+.nav-collapsed .nav-item { justify-content: center; padding: 8px 0; }
+.nav-collapsed .sidebar-footer { padding: 10px 0; text-align: center; }
