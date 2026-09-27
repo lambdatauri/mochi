@@ -5,11 +5,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use loupe_core::JobKind;
+use loupe_core::PathKey;
 use loupe_db::{
-    DatabaseWriter, DbError, RemovedSource, SourceAddition, SourceRemovalMode, WriterError,
+    DatabaseWriter, DbError, RemovedSource, SampledLocation, SourceAddition, SourceRelocation,
+    SourceRemovalMode, SourceVolume, WriterError,
 };
 use loupe_jobs::{Clock, JobWaker, RunnerControl};
-use loupe_platform::{CaseSensitivity, display_path, path_from_key, path_key, roots_overlap};
+use loupe_platform::{
+    CaseSensitivity, display_path, path_from_key, path_key, roots_overlap, volume_of,
+};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -30,6 +34,87 @@ impl From<DbError> for AddSourceError {
     fn from(error: DbError) -> Self {
         Self::Database(WriterError::Database(error))
     }
+}
+
+#[derive(Debug, Error)]
+pub enum RelocateSourceError {
+    #[error("the folder is unavailable: {0}")]
+    Unavailable(#[source] io::Error),
+    #[error("the path is not a folder")]
+    NotADirectory,
+    #[error("the folder overlaps another library source")]
+    Overlaps { existing: Uuid },
+    /// None of the sampled files is in the folder; relocating needs `force`.
+    #[error("the folder holds none of the {sampled} sampled files")]
+    NoMatchingFiles { sampled: u32 },
+    #[error("the library database is unavailable: {0}")]
+    Database(#[from] WriterError),
+}
+
+impl From<DbError> for RelocateSourceError {
+    fn from(error: DbError) -> Self {
+        Self::Database(WriterError::Database(error))
+    }
+}
+
+impl From<AddSourceError> for RelocateSourceError {
+    fn from(error: AddSourceError) -> Self {
+        match error {
+            AddSourceError::Unavailable(error) => Self::Unavailable(error),
+            AddSourceError::NotADirectory => Self::NotADirectory,
+            AddSourceError::Overlaps { existing } => Self::Overlaps { existing },
+            AddSourceError::Database(error) => Self::Database(error),
+        }
+    }
+}
+
+/// How many of a source's files a folder was checked against.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FolderMatch {
+    pub matched: u32,
+    pub sampled: u32,
+}
+
+impl FolderMatch {
+    /// Files checked before a folder is accepted as a source's new root.
+    pub const SAMPLE: u32 = 20;
+
+    /// At least four in five sampled files are present; an empty source
+    /// matches any folder.
+    #[must_use]
+    pub const fn is_convincing(self) -> bool {
+        self.matched * 5 >= self.sampled * 4
+    }
+}
+
+/// Count the sampled files present in `root` with their recorded length.
+#[must_use]
+pub fn match_folder(root: &Path, samples: &[SampledLocation]) -> FolderMatch {
+    let matched = samples
+        .iter()
+        .filter(|sample| {
+            path_from_key(&sample.relative_path).is_ok_and(|relative| {
+                std::fs::metadata(root.join(relative)).is_ok_and(|metadata| {
+                    metadata.is_file() && metadata.len() == sample.byte_length
+                })
+            })
+        })
+        .count();
+    FolderMatch {
+        matched: u32::try_from(matched).unwrap_or(u32::MAX),
+        sampled: u32::try_from(samples.len()).unwrap_or(u32::MAX),
+    }
+}
+
+/// The volume holding `root`, as recorded on its source.
+#[must_use]
+pub fn source_volume(root: &Path) -> Option<SourceVolume> {
+    let (volume, relative) = volume_of(root).ok().flatten()?;
+    Some(SourceVolume {
+        id: volume.id,
+        label: volume.label,
+        relative_key: path_key(&relative),
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,11 +165,7 @@ impl SourceService {
             .writer
             .call(move |db| {
                 db.add_source_unless_overlapping(&key, &display, &|existing, proposed| {
-                    match (path_from_key(existing), path_from_key(proposed)) {
-                        (Ok(existing), Ok(proposed)) => roots_overlap(&existing, &proposed, case),
-                        // A root this platform cannot decode might overlap; refuse.
-                        _ => true,
-                    }
+                    keys_overlap(existing, proposed, case)
                 })
             })
             .await??;
@@ -126,6 +207,56 @@ impl SourceService {
         Ok(())
     }
 
+    /// Point `source_id` at `root`, for a folder whose disk returned under
+    /// another drive letter or that was moved, and rescan it there. Every
+    /// record of the source is kept. Unless `force` is set, a folder holding
+    /// none of a sample of the source's files is refused.
+    pub async fn relocate(
+        &self,
+        source_id: Uuid,
+        root: &Path,
+        force: bool,
+    ) -> Result<FolderMatch, RelocateSourceError> {
+        let canonical = canonical_root(root).await?;
+        let samples = self
+            .writer
+            .call(move |db| db.sample_locations(source_id, FolderMatch::SAMPLE))
+            .await??;
+        let checked = canonical.clone();
+        let (found, volume) = tokio::task::spawn_blocking(move || {
+            (match_folder(&checked, &samples), source_volume(&checked))
+        })
+        .await
+        .map_err(|error| RelocateSourceError::Unavailable(io::Error::other(error)))?;
+        if !force && found.sampled > 0 && found.matched == 0 {
+            return Err(RelocateSourceError::NoMatchingFiles {
+                sampled: found.sampled,
+            });
+        }
+        let key = path_key(&canonical);
+        let display = display_path(&canonical);
+        let case = CaseSensitivity::assumed_for_host();
+        let relocation = self
+            .writer
+            .call(move |db| {
+                db.relocate_source(source_id, &key, &display, &|existing, proposed| {
+                    keys_overlap(existing, proposed, case)
+                })
+            })
+            .await??;
+        if let SourceRelocation::Overlaps(existing) = relocation {
+            return Err(RelocateSourceError::Overlaps { existing });
+        }
+        if let Some(volume) = volume {
+            self.writer
+                .call(move |db| db.set_source_volume(source_id, Some(&volume)))
+                .await??;
+        }
+        tracing::info!(%source_id, matched = found.matched, sampled = found.sampled, "source relocated");
+        self.rescan(source_id).await?;
+        Ok(found)
+    }
+
     /// Schedule a reconciliation of `source_id`.
     pub async fn rescan(&self, source_id: Uuid) -> Result<Uuid, WriterError> {
         let now = self.clock.now();
@@ -135,6 +266,14 @@ impl SourceService {
             .await??;
         self.waker.wake();
         Ok(job)
+    }
+}
+
+fn keys_overlap(existing: &PathKey, proposed: &PathKey, case: CaseSensitivity) -> bool {
+    match (path_from_key(existing), path_from_key(proposed)) {
+        (Ok(existing), Ok(proposed)) => roots_overlap(&existing, &proposed, case),
+        // A root this platform cannot decode might overlap; refuse.
+        _ => true,
     }
 }
 

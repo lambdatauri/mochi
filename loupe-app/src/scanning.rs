@@ -1,8 +1,9 @@
 //! The `source_reconciliation` job handler.
 
+use std::path::Path;
 use std::sync::Arc;
 
-use loupe_db::{DatabaseWriter, DbError, WriterError, scan_source_from_payload};
+use loupe_db::{DatabaseWriter, DbError, SourceVolume, WriterError, scan_source_from_payload};
 use loupe_indexer::{ReconcileError, ReconcileOutcome, SourceScan, reconcile_source};
 use loupe_jobs::{Clock, JobContext, JobHandler, JobOutcome, JobWaker};
 use loupe_platform::{
@@ -24,6 +25,28 @@ impl ScanJobHandler {
             writer,
             clock,
             waker,
+        }
+    }
+}
+
+impl ScanJobHandler {
+    /// Remember the volume of a reachable root so the folder can be found
+    /// again after a drive-letter change. A volume that cannot be read keeps
+    /// the one already recorded.
+    fn record_volume(&self, source_id: uuid::Uuid, root: &Path, recorded: Option<&SourceVolume>) {
+        let Some(volume) = crate::source_volume(root) else {
+            return;
+        };
+        if recorded == Some(&volume) {
+            return;
+        }
+        if let Err(error) = self
+            .writer
+            .call_blocking(move |db| db.set_source_volume(source_id, Some(&volume)))
+            .map_err(|error| error.to_string())
+            .and_then(|result| result.map_err(|error| error.to_string()))
+        {
+            tracing::warn!(%error, "could not record the source volume");
         }
     }
 }
@@ -83,6 +106,9 @@ impl JobHandler for ScanJobHandler {
                         "source scan incomplete"
                     ),
                     ReconcileOutcome::Offline => tracing::info!("source offline"),
+                }
+                if !matches!(outcome, ReconcileOutcome::Offline) {
+                    self.record_volume(source_id, &root, source.volume.as_ref());
                 }
                 self.waker.wake();
                 JobOutcome::Completed

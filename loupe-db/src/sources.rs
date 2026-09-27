@@ -811,6 +811,12 @@ mod tests {
         assert!(db.mark_source_unreachable(photos).unwrap());
         assert!(!db.mark_source_unreachable(photos).unwrap());
         assert!(!db.source(photos).unwrap().unwrap().online);
+        assert_eq!(
+            crate::views::dashboard(&db.connection)
+                .unwrap()
+                .offline_sources,
+            1
+        );
         let (scan_generation, offline): (i64, i64) = db
             .connection
             .query_row(

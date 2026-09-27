@@ -3,7 +3,11 @@ import type { AnalysisStatusDto } from "./AnalysisStatusDto";
 import type { IndexingProgressDto } from "./IndexingProgressDto";
 import type { QueueDto } from "./QueueDto";
 
-export type DashboardDto = { uniqueImages: number, fileCopies: number, duplicateCopies: number, offlineImages: number, orphanedImages: number, sources: number, previewsReady: number, previewsFailed: number, scans: QueueDto, hashing: QueueDto, previews: QueueDto, 
+export type DashboardDto = { uniqueImages: number, fileCopies: number, duplicateCopies: number, offlineImages: number, orphanedImages: number, sources: number, 
+/**
+ * Folders that cannot be reached, such as on an unplugged disk.
+ */
+offlineSources: number, previewsReady: number, previewsFailed: number, scans: QueueDto, hashing: QueueDto, previews: QueueDto, 
 /**
  * WebP conversions of older JPEG previews.
  */

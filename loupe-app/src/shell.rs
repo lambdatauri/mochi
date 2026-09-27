@@ -2,7 +2,8 @@
 //! refresh events. SQLite stays authoritative; events only tell the
 //! interface to re-read.
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -25,13 +26,15 @@ use uuid::Uuid;
 
 use crate::analysis::{AiPaths, AnalysisJobHandler, RuntimeMonitor};
 use crate::ipc::{
-    AddedSourceDto, AssetDetailDto, DashboardDto, RemovedSourceDto, SourceDto,
+    AddedSourceDto, AssetDetailDto, DashboardDto, RelocateOutcomeDto, RemovedSourceDto, SourceDto,
     SourceRemovalImpactDto,
 };
+use crate::monitor::{SourceAvailability, SourceMonitor};
 use crate::storage::{Folder, StorageFolders};
 use crate::{
-    AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, SourceService, WorkerCommand,
-    ai_commands, ai_downloads, commands, indexing_runner, register_previews, storage,
+    AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, RelocateSourceError,
+    SourceService, WorkerCommand, ai_commands, ai_downloads, commands, indexing_runner,
+    register_previews, storage,
 };
 
 /// Per-file limit for the preview worker, including a half-size demosaic.
@@ -58,6 +61,12 @@ pub struct AppState {
     pub(crate) storage: StorageFolders,
     pub(crate) storage_control: Arc<crate::storage::StorageControl>,
     sources: SourceService,
+    /// Offline reasons and re-attach candidates from the source monitor.
+    availability: SourceAvailability,
+    /// Folders chosen with Locate that hold none of the source's files,
+    /// awaiting the user's confirmation. Kept here so the webview never
+    /// supplies a path.
+    pending_locations: Arc<Mutex<HashMap<Uuid, PathBuf>>>,
     cache: PreviewCache,
     shutdown: ShutdownTrigger,
 }
@@ -104,10 +113,129 @@ async fn get_dashboard(state: State<'_, AppState>) -> CommandResult<DashboardDto
 
 #[tauri::command]
 async fn list_sources(state: State<'_, AppState>) -> CommandResult<Vec<SourceDto>> {
-    read(&state, |reader| {
-        Ok(reader.sources()?.into_iter().map(Into::into).collect())
+    let availability = state.availability.clone();
+    read(&state, move |reader| {
+        Ok(reader
+            .sources()?
+            .into_iter()
+            .map(|source| {
+                let status = availability.status(source.id);
+                SourceDto::new(source, status)
+            })
+            .collect())
     })
     .await
+}
+
+/// Tell the interface that folder availability or the library changed.
+fn notify_sources_changed(app: &AppHandle, state: &AppState) {
+    if let Ok(reader) = state.reads.get() {
+        if let Ok(dashboard) = dashboard(&reader, &state.monitor) {
+            let _ = app.emit("library-changed", dashboard);
+        }
+    }
+}
+
+/// Point an offline folder at `root` and rescan it there.
+async fn relocate_source(
+    app: &AppHandle,
+    state: &AppState,
+    id: Uuid,
+    root: &Path,
+    force: bool,
+) -> CommandResult<RelocateOutcomeDto> {
+    match state.sources.relocate(id, root, force).await {
+        Ok(found) => {
+            state.pending_locations.lock().unwrap().remove(&id);
+            notify_sources_changed(app, state);
+            Ok(RelocateOutcomeDto::Relocated {
+                matched: found.matched,
+                sampled: found.sampled,
+            })
+        }
+        Err(RelocateSourceError::NoMatchingFiles { sampled }) => {
+            state
+                .pending_locations
+                .lock()
+                .unwrap()
+                .insert(id, root.to_path_buf());
+            Ok(RelocateOutcomeDto::NeedsConfirmation {
+                display_path: loupe_platform::display_path(root),
+                sampled,
+            })
+        }
+        Err(RelocateSourceError::Overlaps { .. }) => Err(
+            "That folder is inside, or contains, another folder already in the library.".to_owned(),
+        ),
+        Err(RelocateSourceError::NotADirectory) => Err("Choose a folder, not a file.".to_owned()),
+        Err(RelocateSourceError::Unavailable(_)) => Err("The folder cannot be opened.".to_owned()),
+        Err(RelocateSourceError::Database(WriterError::Database(DbError::UnknownSource))) => {
+            Err("This folder is no longer in the library.".to_owned())
+        }
+        Err(RelocateSourceError::Database(error)) => {
+            tracing::warn!(%error, "could not relocate a source");
+            Err("The library could not be updated.".to_owned())
+        }
+    }
+}
+
+/// Re-attach an offline folder where the source monitor found it after its
+/// disk returned under another drive letter.
+#[tauri::command]
+async fn reattach_source(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> CommandResult<RelocateOutcomeDto> {
+    let id = parse_id(&id)?;
+    let Some(candidate) = state
+        .availability
+        .status(id)
+        .and_then(|status| status.candidate)
+    else {
+        return Err("This folder has not been found on another drive.".to_owned());
+    };
+    relocate_source(&app, &state, id, &candidate, false).await
+}
+
+/// Ask for the new location of an offline folder in a native dialog and
+/// point the folder there.
+#[tauri::command]
+async fn locate_source(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> CommandResult<RelocateOutcomeDto> {
+    let id = parse_id(&id)?;
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Locate the folder")
+        .pick_folder(move |folder| {
+            let _ = sender.send(folder);
+        });
+    let Some(folder) = receiver.await.ok().flatten() else {
+        return Ok(RelocateOutcomeDto::Cancelled);
+    };
+    let path = folder
+        .into_path()
+        .map_err(|_| "the chosen folder is not a local path".to_owned())?;
+    relocate_source(&app, &state, id, &path, false).await
+}
+
+/// Point a folder at the location chosen with Locate although none of its
+/// files were found there.
+#[tauri::command]
+async fn confirm_locate_source(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> CommandResult<RelocateOutcomeDto> {
+    let id = parse_id(&id)?;
+    let Some(path) = state.pending_locations.lock().unwrap().remove(&id) else {
+        return Err("Choose the folder's new location again.".to_owned());
+    };
+    relocate_source(&app, &state, id, &path, true).await
 }
 
 /// Ask for a folder in a native dialog and add it. The webview never
@@ -515,10 +643,27 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         control.set_kind_paused(JobKind::PreviewConversion, true);
     }
 
+    // Mark disconnected folders offline before any queued hash can reach
+    // for them, then keep checking while the application runs.
+    let availability = SourceAvailability::default();
+    let source_monitor = SourceMonitor::new(
+        writer.clone(),
+        sources.clone(),
+        control.clone(),
+        availability.clone(),
+    );
+    tauri::async_runtime::block_on(source_monitor.check());
+
     let (shutdown, signal) = shutdown_channel();
     tauri::async_runtime::spawn(runner.run(signal));
     tauri::async_runtime::spawn(queue_preview_conversions(writer.clone(), waker.clone()));
     tauri::async_runtime::spawn(refresh_loop(app.clone()));
+    let changed = app.clone();
+    tauri::async_runtime::spawn(source_monitor.run(move || {
+        if let Some(state) = changed.try_state::<AppState>() {
+            notify_sources_changed(&changed, &state);
+        }
+    }));
     spawn_idle_stop(inference.clone(), monitor.clone());
     Ok(AppState {
         reads,
@@ -534,6 +679,8 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         storage,
         storage_control: Arc::default(),
         sources,
+        availability,
+        pending_locations: Arc::default(),
         cache,
         shutdown,
     })
@@ -589,6 +736,9 @@ pub fn run() {
             get_dashboard,
             list_sources,
             add_source,
+            reattach_source,
+            locate_source,
+            confirm_locate_source,
             rescan_source,
             set_source_indexing_paused,
             get_source_removal_impact,

@@ -14,6 +14,8 @@ use loupe_db::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::monitor::{OfflineReason, OfflineStatus};
+
 macro_rules! dto {
     ($item:item) => {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -67,6 +69,9 @@ dto! {
         pub orphaned_images: u64,
         #[ts(type = "number")]
         pub sources: u64,
+        /// Folders that cannot be reached, such as on an unplugged disk.
+        #[ts(type = "number")]
+        pub offline_sources: u64,
         #[ts(type = "number")]
         pub previews_ready: u64,
         #[ts(type = "number")]
@@ -94,6 +99,41 @@ dto! {
         pub scanned: bool,
         pub indexing_paused: bool,
         pub indexing: IndexingProgressDto,
+        /// Why an offline folder cannot be reached, once it has been checked.
+        pub offline_reason: Option<OfflineReasonDto>,
+        /// Label of the disk holding the folder, when known.
+        pub volume_label: Option<String>,
+        /// Where the folder was found after its disk returned under another
+        /// drive letter; re-attaching points the folder there.
+        pub reattach_candidate: Option<String>,
+    }
+}
+
+dto! {
+    pub enum OfflineReasonDto {
+        DiskNotConnected,
+        FolderMissing,
+    }
+}
+
+dto! {
+    /// Result of re-attaching or locating a folder.
+    #[serde(tag = "kind")]
+    pub enum RelocateOutcomeDto {
+        /// The folder now points at the new location and is being rescanned.
+        Relocated {
+            matched: u32,
+            sampled: u32,
+        },
+        /// The chosen folder holds none of the sampled files; confirming
+        /// points the folder there anyway.
+        #[serde(rename_all = "camelCase")]
+        NeedsConfirmation {
+            display_path: String,
+            sampled: u32,
+        },
+        /// The folder picker was closed.
+        Cancelled,
     }
 }
 
@@ -264,6 +304,7 @@ impl DashboardDto {
             offline_images: dashboard.counts.offline_images,
             orphaned_images: dashboard.orphaned_images,
             sources: dashboard.sources,
+            offline_sources: dashboard.offline_sources,
             previews_ready: dashboard.previews_ready,
             previews_failed: dashboard.previews_failed,
             scans: dashboard.scans.into(),
@@ -276,9 +317,29 @@ impl DashboardDto {
     }
 }
 
+impl SourceDto {
+    #[must_use]
+    pub fn new(source: SourceSummary, status: Option<OfflineStatus>) -> Self {
+        let status = status.filter(|_| !source.online);
+        Self {
+            offline_reason: status.as_ref().map(|status| match status.reason {
+                OfflineReason::DiskNotConnected => OfflineReasonDto::DiskNotConnected,
+                OfflineReason::FolderMissing => OfflineReasonDto::FolderMissing,
+            }),
+            reattach_candidate: status
+                .and_then(|status| status.candidate)
+                .map(|candidate| loupe_platform::display_path(&candidate)),
+            ..source.into()
+        }
+    }
+}
+
 impl From<SourceSummary> for SourceDto {
     fn from(source: SourceSummary) -> Self {
         Self {
+            offline_reason: None,
+            volume_label: source.volume_label,
+            reattach_candidate: None,
             id: source.id.to_string(),
             display_path: source.display_path,
             online: source.online,

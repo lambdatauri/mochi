@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The library window: read and filter the library, manage groups, list jobs, change settings, set up, download, and control local AI analysis, add, rescan, pause indexing of, and remove sources, move the cache and models folders, export the library database, and receive refresh events. No filesystem or shell access; network use is limited to user-approved pinned AI downloads made by Rust.",
+  "description": "The library window: read and filter the library, manage groups, list jobs, change settings, set up, download, and control local AI analysis, add, rescan, pause indexing of, re-attach, and remove sources, move the cache and models folders, export the library database, and receive refresh events. No filesystem or shell access; network use is limited to user-approved pinned AI downloads made by Rust.",
   "windows": [
     "main"
   ],
@@ -12,6 +12,9 @@
     "allow-list-sources",
     "allow-add-source",
     "allow-rescan-source",
+    "allow-reattach-source",
+    "allow-locate-source",
+    "allow-confirm-locate-source",
     "allow-set-source-indexing-paused",
     "allow-list-assets",
     "allow-get-asset",

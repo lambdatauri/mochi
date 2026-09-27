@@ -21,6 +21,8 @@ pub struct QueueDepth {
 pub struct Dashboard {
     pub counts: LibraryCounts,
     pub sources: u64,
+    /// Sources whose folder cannot be reached, such as on an unplugged disk.
+    pub offline_sources: u64,
     pub orphaned_images: u64,
     pub previews_ready: u64,
     pub previews_failed: u64,
@@ -174,8 +176,10 @@ fn queue(connection: &Connection, kind: JobKind) -> Result<QueueDepth, DbError> 
 }
 
 pub(crate) fn dashboard(connection: &Connection) -> Result<Dashboard, DbError> {
-    let (sources, orphaned, ready, failed): (i64, i64, i64, i64) = connection.query_row(
-        "SELECT (SELECT COUNT(*) FROM library_sources), \
+    let (sources, offline_sources, orphaned, ready, failed): (i64, i64, i64, i64, i64) = connection
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM library_sources), \
+         (SELECT COUNT(*) FROM library_sources WHERE availability = 'offline'), \
          (SELECT COUNT(*) FROM content_assets WHERE orphaned_at IS NOT NULL), \
          (SELECT COUNT(*) FROM previews p WHERE p.generator_version = ?1 \
           AND p.status = 'ready' AND EXISTS (SELECT 1 FROM file_locations l \
@@ -183,12 +187,21 @@ pub(crate) fn dashboard(connection: &Connection) -> Result<Dashboard, DbError> {
          (SELECT COUNT(*) FROM previews p WHERE p.generator_version = ?1 \
           AND p.status = 'failed' AND EXISTS (SELECT 1 FROM file_locations l \
           WHERE l.asset_id = p.asset_id AND l.availability != 'missing'))",
-        [PREVIEW_GENERATOR_VERSION],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-    )?;
+            [PREVIEW_GENERATOR_VERSION],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )?;
     Ok(Dashboard {
         counts: library_counts(connection)?,
         sources: count(sources, "library_sources")?,
+        offline_sources: count(offline_sources, "library_sources")?,
         orphaned_images: count(orphaned, "content_assets")?,
         previews_ready: count(ready, "previews")?,
         previews_failed: count(failed, "previews")?,

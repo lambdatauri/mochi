@@ -10,6 +10,7 @@ pub mod analysis;
 mod commands;
 mod hashing;
 pub mod ipc;
+pub mod monitor;
 mod preview;
 mod scanning;
 pub mod shell;
@@ -21,7 +22,10 @@ pub use preview::{
     ConversionJobHandler, PreviewJobHandler, ProcessPreviewGenerator, WorkerCommand,
 };
 pub use scanning::ScanJobHandler;
-pub use sources::{AddSourceError, AddedSource, SourceService};
+pub use sources::{
+    AddSourceError, AddedSource, FolderMatch, RelocateSourceError, SourceService, match_folder,
+    source_volume,
+};
 
 use std::sync::Arc;
 

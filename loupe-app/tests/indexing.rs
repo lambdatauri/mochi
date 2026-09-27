@@ -5,7 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use loupe_app::{AddSourceError, IndexingConcurrency, SourceService, indexing_runner};
+use loupe_app::monitor::{OfflineReason, SourceAvailability, SourceMonitor};
+use loupe_app::{
+    AddSourceError, FolderMatch, IndexingConcurrency, RelocateSourceError, SourceService,
+    indexing_runner,
+};
 use loupe_core::{JobKind, JobState};
 use loupe_db::{Database, DatabaseWriter, LibraryCounts, SourceRemovalMode, WriterThread};
 use loupe_jobs::{RunnerConfig, RunnerControl, ShutdownTrigger, SystemClock, shutdown_channel};
@@ -376,5 +380,97 @@ async fn disconnected_source_keeps_assets_and_reconnects_without_duplicate_work(
     let scan = app.sources.rescan(source.id).await.unwrap();
     app.wait_until_done(scan).await;
     app.wait_for(counts(1, 2, 0)).await;
+    app.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn moved_source_goes_offline_and_relocates_without_rehashing() {
+    let app = App::start();
+    app.write("a.cr3", b"first raw bytes");
+    app.write("nested/b.nef", b"second raw bytes");
+    let other_root = app.directory.path().join("other-photos");
+    fs::create_dir(&other_root).unwrap();
+    let source = app.sources.add_source(&app.root()).await.unwrap();
+    app.sources.add_source(&other_root).await.unwrap();
+    app.wait_for(counts(2, 2, 0)).await;
+    let hashed = app.hash_jobs().await;
+    let trusted = NativeFileIdentityProvider::for_source_root(&app.root())
+        .is_ok_and(|identity| identity.is_trusted());
+    let availability = SourceAvailability::default();
+    let monitor = SourceMonitor::new(
+        app.writer.clone(),
+        app.sources.clone(),
+        app.control.clone(),
+        availability.clone(),
+    );
+    assert!(!monitor.check().await, "reachable folders stay as they are");
+
+    // The folder disappears, as when its disk is unplugged.
+    let moved = app.directory.path().join("moved-photos");
+    fs::rename(app.root(), &moved).unwrap();
+    assert!(monitor.check().await);
+    app.wait_for(counts(2, 2, 2)).await;
+    let record = app
+        .writer
+        .call(move |db| db.source(source.id))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(!record.online);
+    let status = availability.status(source.id).unwrap();
+    assert_eq!(status.candidate, None);
+    assert_ne!(
+        status.reason,
+        OfflineReason::DiskNotConnected,
+        "the volume is still mounted"
+    );
+    assert!(
+        !monitor.check().await,
+        "an unchanged offline folder is not reported again"
+    );
+
+    // A folder without the source's files, or inside another source, is refused.
+    let empty = app.directory.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    assert!(matches!(
+        app.sources.relocate(source.id, &empty, false).await,
+        Err(RelocateSourceError::NoMatchingFiles { sampled: 2 })
+    ));
+    assert!(matches!(
+        app.sources.relocate(source.id, &other_root, true).await,
+        Err(RelocateSourceError::Overlaps { .. })
+    ));
+
+    let found = app
+        .sources
+        .relocate(source.id, &moved, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        found,
+        FolderMatch {
+            matched: 2,
+            sampled: 2
+        }
+    );
+    app.wait_for(counts(2, 2, 0)).await;
+    let record = app
+        .writer
+        .call(move |db| db.source(source.id))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(record.online);
+    assert!(record.display_path.ends_with("moved-photos"));
+    if trusted {
+        // Verified fingerprints survive the move; nothing is read again.
+        assert_eq!(app.hash_jobs().await, hashed);
+    }
+    monitor.check().await;
+    assert_eq!(availability.status(source.id), None);
+    // The monitor holds a writer handle; the writer stops once all are gone.
+    drop(monitor);
     app.stop().await;
 }
