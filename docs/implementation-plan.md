@@ -314,7 +314,7 @@ Hard links with the same platform identity may reuse a verified hash immediately
 - Open originals read-only and never create XMP unless write-back is explicitly enabled.
 - Use scan generations to reconcile missing locations.
 - Do not mark individual files missing when the entire source is unavailable.
-- Recognize removable volumes after drive-letter or mount-point changes.
+- Recognize removable volumes after drive-letter or mount-point changes. Record each source's volume identity (Windows volume serial, Linux filesystem UUID) and its path relative to the mount point. Check source roots at startup and every 5 seconds: an unreachable root marks the source offline without advancing its scan generation, and its hash jobs wait in the queue. A root back at its recorded path is rescanned. A recorded volume mounted elsewhere is offered for re-attachment when at least 80% of up to 20 sampled files are found there. Re-attaching, or locating the folder by hand, keeps every record of the source (ADR 0015).
 - Use filesystem watchers for responsiveness, but treat full scans as authoritative.
 - Retain a logical asset when one location disappears but another copy remains.
 - Retain metadata and previews as offline when every location is unavailable.
@@ -656,7 +656,7 @@ Settings screen:
 - Storage: the cache, AI models, and data folders with **Change** and **Use default** for the first two, a review of each move (size, free space, warnings, and whether to remove the old copies), and move progress with cancel (§5.2).
 - Library data: **Export library** (§7.2).
 
-Folders screen: each source with **Rescan** and **Remove**; removal asks what happens to its index (§7.2). A notice links to orphaned images kept from removed folders.
+Folders screen: each source with **Rescan** and **Remove**; removal asks what happens to its index (§7.2). An offline source shows why ("Disk not connected" with the disk label, or "Folder not found") and offers **Locate folder…** instead of **Rescan**, plus **Re-attach** when its disk was found under another drive letter (ADR 0015). The Library shows a notice while any folder is offline. A notice links to orphaned images kept from removed folders.
 
 Lightroom/XMP settings per source:
 

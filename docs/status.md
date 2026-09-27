@@ -8,6 +8,8 @@ This file summarizes progress against the delivery order in `docs/implementation
 
 Since the snapshot below, migration 0008 and Rust services for immutable analyses, user edits, vocabulary rules, and resumable search projection were added. `loupe-inference` now provides the v3 analysis contract, verified artifact setup, and a supervised `llama-server` service with CPU fallback. Windows child containment uses a Job Object. These services are not yet connected to Tauri commands or the job pipeline.
 
+Folders on disconnected disks are now detected at startup and every 5 seconds. They are shown as offline, their hashing waits, and they can be re-attached after a drive-letter change or located by hand (ADR 0015).
+
 Loupe is not complete. Remaining work includes app-level inference and user-scoped analysis, editing and search commands and UI, XMP import integration and safe opt-in write-back, cache limits, native platform containment, packaged end-to-end tests, and certified support rows. The detailed inventory and verification results below describe the earlier 2026-09-24 snapshot; read this update for later changes.
 
 ## Delivery order
