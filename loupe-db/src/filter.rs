@@ -280,6 +280,16 @@ pub(crate) fn filtered_asset_page(
     let limit = limit.clamp(1, MAX_BROWSE_PAGE);
     let mut values = Vec::new();
     let predicate = where_clause(filter, &mut values);
+    let total = match after {
+        None => Some(
+            connection
+                .prepare(&format!(
+                    "SELECT COUNT(*) FROM content_assets a WHERE {predicate}"
+                ))?
+                .query_row(params_from_iter(values.iter()), |r| r.get(0))?,
+        ),
+        Some(_) => None,
+    };
     values.push(PREVIEW_GENERATOR_VERSION.to_owned().into());
     let generator = values.len();
     let mut sql = format!(
@@ -325,7 +335,11 @@ pub(crate) fn filtered_asset_page(
     } else {
         None
     };
-    Ok(AssetPage { assets, next })
+    Ok(AssetPage {
+        assets,
+        next,
+        total,
+    })
 }
 
 impl PooledReader {
@@ -375,6 +389,7 @@ mod tests {
             let mut ids = Vec::new();
             loop {
                 let page = filtered_asset_page(&db.connection, &filter, after.as_ref(), 2).unwrap();
+                assert_eq!(page.total, after.is_none().then_some(5));
                 ids.extend(page.assets.iter().map(|v| v.asset_id));
                 after = page.next;
                 if after.is_none() {

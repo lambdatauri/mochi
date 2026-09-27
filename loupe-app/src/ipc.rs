@@ -210,6 +210,9 @@ dto! {
     pub struct AssetPageDto {
         pub assets: Vec<AssetTileDto>,
         pub next: Option<CursorDto>,
+        /// Every matching image; set on the first page only.
+        #[ts(type = "number | null")]
+        pub total: Option<u64>,
     }
 }
 
@@ -468,6 +471,7 @@ impl From<AssetPage> for AssetPageDto {
         Self {
             assets: page.assets.into_iter().map(Into::into).collect(),
             next: page.next.map(Into::into),
+            total: page.total,
         }
     }
 }

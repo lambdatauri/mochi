@@ -67,6 +67,9 @@ pub struct AssetPage {
     pub assets: Vec<LibraryAsset>,
     /// Cursor for the following page, or `None` after the last page.
     pub next: Option<AssetCursor>,
+    /// Every matching asset, counted only for the first page so a browser
+    /// can size its scroll range before the remaining pages load.
+    pub total: Option<u64>,
 }
 
 macro_rules! browse_sql {
@@ -93,6 +96,9 @@ macro_rules! browse_sql {
     };
 }
 
+const COUNT: &str = "SELECT COUNT(*) FROM content_assets a \
+     WHERE EXISTS (SELECT 1 FROM file_locations l \
+      WHERE l.asset_id = a.id AND l.availability != 'missing')";
 const FIRST_PAGE: &str = browse_sql!("", ":fetch");
 const NEXT_PAGE: &str = browse_sql!(
     " AND (a.discovered_at, a.id) > (:discovered_at, :asset_id)",
@@ -145,6 +151,14 @@ pub(crate) fn browse_assets(
             .collect::<Result<_, _>>()?,
     };
     let has_more = rows.len() > limit as usize;
+    let total = match after {
+        None => Some(
+            connection
+                .prepare_cached(COUNT)?
+                .query_row([], |r| r.get(0))?,
+        ),
+        Some(_) => None,
+    };
     let assets = rows
         .into_iter()
         .take(limit as usize)
@@ -155,7 +169,11 @@ pub(crate) fn browse_assets(
     } else {
         None
     };
-    Ok(AssetPage { assets, next })
+    Ok(AssetPage {
+        assets,
+        next,
+        total,
+    })
 }
 
 pub(crate) fn library_asset(row: BrowseRow) -> Result<LibraryAsset, DbError> {

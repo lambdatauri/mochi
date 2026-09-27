@@ -2,4 +2,8 @@
 import type { AssetTileDto } from "./AssetTileDto";
 import type { CursorDto } from "./CursorDto";
 
-export type AssetPageDto = { assets: Array<AssetTileDto>, next: CursorDto | null, };
+export type AssetPageDto = { assets: Array<AssetTileDto>, next: CursorDto | null, 
+/**
+ * Every matching image; set on the first page only.
+ */
+total: number | null, };

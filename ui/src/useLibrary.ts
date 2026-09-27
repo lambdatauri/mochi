@@ -9,6 +9,8 @@ const REREAD_INTERVAL_MS = 1500;
 
 type Library = {
   assets: AssetTileDto[];
+  /** Every matching image, known once the first page arrives. */
+  total: number | null;
   hasMore: boolean;
   loadMore: () => void;
   loading: boolean;
@@ -22,6 +24,7 @@ type Library = {
  */
 export function useLibrary(version: unknown, filter: LibraryFilterDto): Library {
   const [assets, setAssets] = useState<AssetTileDto[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [next, setNext] = useState<CursorDto | null>(null);
   const [hasMore, setHasMore] = useState(true);
   const [busy, setBusy] = useState(true);
@@ -73,6 +76,7 @@ export function useLibrary(version: unknown, filter: LibraryFilterDto): Library 
     const reread = async () => {
       if (filterChanged) {
         setAssets([]);
+        setTotal(null);
         setNext(null);
         setHasMore(true);
       }
@@ -83,14 +87,17 @@ export function useLibrary(version: unknown, filter: LibraryFilterDto): Library 
         const fresh: AssetTileDto[] = [];
         let cursor: CursorDto | null = null;
         let more = true;
+        let count: number | null = null;
         while (more && fresh.length < wanted) {
           const page = await fetchPage(cursor);
+          if (cursor === null) count = page.total ?? null;
           fresh.push(...page.assets);
           cursor = page.next;
           more = page.next !== null;
         }
         if (cancelled || request !== generation.current) return;
         setAssets(fresh);
+        setTotal(count);
         loaded.current = fresh.length;
         setNext(cursor);
         setHasMore(more);
@@ -115,5 +122,5 @@ export function useLibrary(version: unknown, filter: LibraryFilterDto): Library 
     };
   }, [version, filter, fetchPage]);
 
-  return { assets, hasMore, loadMore, loading: busy, error };
+  return { assets, total, hasMore, loadMore, loading: busy, error };
 }

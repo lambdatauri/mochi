@@ -25,6 +25,7 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
   const [group, setGroup] = useState<GroupDetailDto | null>(null);
   const [assets, setAssets] = useState<AssetTileDto[]>([]);
   const [nextAsset, setNextAsset] = useState<CursorDto | null>(null);
+  const [assetTotal, setAssetTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -52,6 +53,7 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
       void Promise.all([api.group(groupId), api.groupAssets(groupId, null)]).then(([detail, page]) => {
         if (!current) return;
         setGroup(detail); setName(detail?.name ?? ""); setAssets(page.assets); setNextAsset(page.next);
+        setAssetTotal(page.total ?? null);
       }).catch((reason: unknown) => { if (current) setError(errorMessage(reason)); })
         .finally(() => { if (current) setLoading(false); });
     } else {
@@ -119,7 +121,7 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
     try {
       await api.removeFromGroup(groupId, [...selectedIds]);
       const page = await api.groupAssets(groupId, null);
-      setAssets(page.assets); setNextAsset(page.next); setSelectedIds(new Set());
+      setAssets(page.assets); setNextAsset(page.next); setAssetTotal(page.total ?? null); setSelectedIds(new Set());
       await refreshGroup(groupId);
       showToast({ message: "Removed from group" });
     } catch (reason) { setError(errorMessage(reason)); }
@@ -185,7 +187,7 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
         {selectedIds.size > 0 && <div className="selection-bar"><strong>{selectedIds.size} selected</strong>
           <button type="button" disabled={pending} onClick={() => void remove()}>Remove from group</button>
           <button type="button" onClick={() => setSelectedIds(new Set())}>Clear</button></div>}
-        <h2>Images</h2><AssetGrid assets={assets} hasMore={nextAsset !== null} loadMore={loadAssets}
+        <h2>Images</h2><AssetGrid assets={assets} total={assetTotal} hasMore={nextAsset !== null} loadMore={loadAssets}
           activeId={activeId} onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle}
           empty={<p className="muted">No images in this group.</p>} />
       </>}

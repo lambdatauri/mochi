@@ -44,3 +44,20 @@ it("fits as many tiles per row as the tile size allows", () => {
   expect(columns(120)).toEqual({ count: 7, tile: "120px" });
   expect(columns(320)).toEqual({ count: 3, tile: "320px" });
 });
+
+it("sizes the scroll range to every matching image and pages toward placeholders", () => {
+  const loadMore = vi.fn();
+  const { container, rerender } = render(<AssetGrid assets={assets} total={1000} hasMore
+    loadMore={loadMore} onOpen={() => undefined} />);
+  // 1000 images at 5 per row; the thumb no longer shrinks as pages arrive.
+  const range = container.querySelector(".grid-scroller > div") as HTMLElement;
+  expect(range.style.height).toBe(`${200 * 230}px`);
+  expect(container.querySelectorAll(".tile.placeholder")).toHaveLength((200 - 3) * 5);
+  expect(loadMore).toHaveBeenCalled();
+
+  // After the last page the loaded tiles win over a stale count.
+  rerender(<AssetGrid assets={assets} total={1000} hasMore={false}
+    loadMore={loadMore} onOpen={() => undefined} />);
+  expect(range.style.height).toBe(`${3 * 230}px`);
+  expect(container.querySelectorAll(".tile.placeholder")).toHaveLength(0);
+});

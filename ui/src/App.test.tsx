@@ -170,6 +170,7 @@ it("shows images and their details without exposing file paths to image URLs", a
       },
     ],
     next: null,
+    total: 1,
   };
   invoke.mockImplementation((command: string) => {
     switch (command) {
