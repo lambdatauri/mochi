@@ -650,7 +650,7 @@ Activity screen (formerly Processing): the current analysis image with backend, 
 
 Settings screen:
 
-- Appearance: System, Light, or Dark.
+- Appearance: System, Light, or Dark. On Windows the accent follows the system accent color whenever a shade keeps AA contrast (ADR 0017).
 - AI model: model profiles with verification and install state; only verified profiles can be activated (§6.3). **Download and set up** fetches the pinned model and the runtimes this computer can use after the user approves the listed files, sizes, sources, and destination (ADR 0009); files the user already has can be set up from a folder instead.
 - Processing hardware: detected CPU, memory, and GPU, each backend's availability or disabled reason, measured or reference rate, quality note, and a recommendation computed in Rust. Changing the backend never re-queues work.
 - Storage: the cache, AI models, and data folders with **Change** and **Use default** for the first two, a review of each move (size, free space, warnings, and whether to remove the old copies), and move progress with cancel (§5.2).
