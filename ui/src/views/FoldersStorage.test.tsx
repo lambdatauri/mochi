@@ -45,7 +45,7 @@ const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => (
   ...overrides,
 });
 const dashboard = (status: AnalysisStatusDto): DashboardDto => ({
-  uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1,
+  uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1, offlineSources: 0,
   previewsReady: 3, previewsFailed: 0, scans: idle, hashing: idle, previews: idle, conversions: idle,
   indexing: noIndexing, analysis: status,
 });
@@ -65,7 +65,8 @@ beforeEach(() => {
 
 const source = {
   id: "s1", displayPath: "D:\\Photos", online: true, fileCopies: 5, scanned: true,
-  indexingPaused: false, indexing: noIndexing,
+  indexingPaused: false, indexing: noIndexing, offlineReason: null, volumeLabel: null,
+  reattachCandidate: null,
 };
 const impact = {
   fileCopies: 5, imagesOnlyHere: 4, imagesAlsoElsewhere: 1, analyzedOnlyHere: 2,
@@ -221,4 +222,61 @@ it("exports the library database and says where it went", async () => {
   renderSettings();
   await userEvent.setup().click(await screen.findByRole("button", { name: "Export library…" }));
   expect(await screen.findByText("Library exported to D:\\Backups\\loupe-library.sqlite (3.0 MB).")).toBeInTheDocument();
+});
+
+it("shows a disconnected folder and re-attaches it where its disk returned", async () => {
+  let online = false;
+  respond({
+    get_settings: () => settings,
+    list_sources: () => [online ? { ...source, displayPath: "F:\\Photos" } : {
+      ...source, online: false, offlineReason: "diskNotConnected", volumeLabel: "Photos SSD",
+      reattachCandidate: "F:\\Photos",
+    }],
+    reattach_source: () => { online = true; return { kind: "relocated", matched: 5, sampled: 5 }; },
+  });
+  renderFolders();
+  const user = userEvent.setup();
+  expect(await screen.findByText(/^Disk not connected \(Photos SSD\)/)).toBeInTheDocument();
+  expect(screen.getByText("Found at")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Rescan D:\\Photos" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Re-attach D:\\Photos at F:\\Photos" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("reattach_source", { id: "s1" }));
+  expect(await screen.findByText("D:\\Photos re-attached. Rescanning it now.")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Rescan F:\\Photos" })).toBeInTheDocument();
+});
+
+it("asks before pointing a folder at a location without its files", async () => {
+  respond({
+    get_settings: () => settings,
+    list_sources: () => [{ ...source, online: false, offlineReason: "folderMissing" }],
+    locate_source: () => ({ kind: "needsConfirmation", displayPath: "G:\\Other", sampled: 5 }),
+    confirm_locate_source: () => ({ kind: "relocated", matched: 0, sampled: 5 }),
+  });
+  renderFolders();
+  const user = userEvent.setup();
+  expect(await screen.findByText(/^Folder not found/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Locate D:\\Photos" }));
+  const dialog = await screen.findByRole("dialog", { name: "Use this folder anyway?" });
+  expect(within(dialog).getByText("G:\\Other")).toBeInTheDocument();
+  expect(within(dialog).getByText(/None of the 5 files/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Use this folder" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("confirm_locate_source", { id: "s1" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+it("tells the library when folders are offline", async () => {
+  respond({
+    get_settings: () => settings,
+    list_assets: () => ({ assets: [], next: null }),
+    get_library_facets: () => ({ years: [], months: [], cameraModels: [], lenses: [], iso: [],
+      apertures: [], focalLengths: [], tags: [], categories: [] }),
+  });
+  const onOpenFolders = vi.fn();
+  render(<ThemeProvider><ToastProvider>
+    <LibraryView dashboard={{ ...dashboard(analysis({})), offlineSources: 2 }} initialFilter={emptyFilter()}
+      onFilterChange={vi.fn()} onOpenGroup={vi.fn()} onOpenActivity={vi.fn()} onOpenFolders={onOpenFolders} />
+  </ToastProvider></ThemeProvider>);
+  expect(await screen.findByText(/2 folders are offline/)).toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Manage folders" }));
+  expect(onOpenFolders).toHaveBeenCalled();
 });

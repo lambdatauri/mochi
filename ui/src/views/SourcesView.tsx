@@ -2,16 +2,27 @@ import { useCallback, useEffect, useState } from "react";
 
 import { api, errorMessage, type SourceRemovalMode } from "../api";
 import type { DashboardDto } from "../bindings/DashboardDto";
+import type { RelocateOutcomeDto } from "../bindings/RelocateOutcomeDto";
 import type { SourceDto } from "../bindings/SourceDto";
 import type { SourceRemovalImpactDto } from "../bindings/SourceRemovalImpactDto";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { formatIndexing, indexingActive, plural } from "../format";
 
+/** Why an offline folder cannot be reached, e.g. "Disk not connected (Photos SSD)". */
+export function offlineStatus(source: SourceDto): string {
+  const disk = source.volumeLabel === null ? "" : ` (${source.volumeLabel})`;
+  switch (source.offlineReason) {
+    case "diskNotConnected": return `Disk not connected${disk}`;
+    case "folderMissing": return "Folder not found";
+    default: return "Offline";
+  }
+}
+
 /** One folder's indexing state, e.g. "120 of 400 files indexed (30%)". */
 function sourceStatus(source: SourceDto): string {
   const { indexing } = source;
-  const prefix = source.online ? "" : "Offline · ";
+  const prefix = source.online ? "" : `${offlineStatus(source)} · `;
   if (indexingActive(indexing)) {
     return prefix + (source.indexingPaused ? "Paused · " : "") + formatIndexing(indexing);
   }
@@ -111,6 +122,43 @@ function RemoveSourceDialog({ source, onClose, onRemoved }: {
   </Dialog>;
 }
 
+/** Confirms pointing a folder at a location that holds none of its files. */
+function ConfirmLocateDialog({ source, outcome, onClose, onConfirmed }: {
+  source: SourceDto;
+  outcome: Extract<RelocateOutcomeDto, { kind: "needsConfirmation" }>;
+  onClose: () => void;
+  onConfirmed: () => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const confirm = async () => {
+    setPending(true);
+    setError(null);
+    try {
+      await api.confirmLocateSource(source.id);
+      onConfirmed();
+    } catch (reason) {
+      setError(errorMessage(reason));
+      setPending(false);
+    }
+  };
+  return <Dialog title="Use this folder anyway?" onClose={() => { if (!pending) onClose(); }}>
+    <p className="source-path">{outcome.displayPath}</p>
+    <p>
+      None of the {plural(outcome.sampled, "file")} Loupe checked from {source.displayPath} are in this
+      folder. If it is the right folder, files that are not found become missing after the next scan.
+    </p>
+    <p className="muted">Your photos and XMP sidecars on disk are never touched.</p>
+    {error !== null && <p role="alert" className="form-error">{error}</p>}
+    <div className="dialog-actions">
+      <button type="button" onClick={onClose} disabled={pending}>Cancel</button>
+      <button type="button" className="danger" disabled={pending} onClick={() => void confirm()}>
+        {pending ? "Re-attaching…" : "Use this folder"}
+      </button>
+    </div>
+  </Dialog>;
+}
+
 export function SourcesView({ dashboard, onShowOrphans }: {
   dashboard: DashboardDto | null; onShowOrphans: () => void;
 }) {
@@ -119,6 +167,9 @@ export function SourcesView({ dashboard, onShowOrphans }: {
   const [message, setMessage] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<SourceDto | null>(null);
+  const [confirming, setConfirming] = useState<{
+    source: SourceDto; outcome: Extract<RelocateOutcomeDto, { kind: "needsConfirmation" }>;
+  } | null>(null);
 
   const reload = useCallback(() => {
     void api.sources().then(setSources, (error: unknown) => setMessage(errorMessage(error)));
@@ -144,6 +195,21 @@ export function SourcesView({ dashboard, onShowOrphans }: {
     setMessage(null);
     try {
       await api.setSourceIndexingPaused(source.id, paused);
+    } catch (error) {
+      setMessage(errorMessage(error));
+    }
+    reload();
+  };
+
+  const relocate = async (source: SourceDto, request: Promise<RelocateOutcomeDto>) => {
+    setMessage(null);
+    try {
+      const outcome = await request;
+      if (outcome.kind === "relocated") {
+        showToast({ message: `${source.displayPath} re-attached. Rescanning it now.` });
+      } else if (outcome.kind === "needsConfirmation") {
+        setConfirming({ source, outcome });
+      }
     } catch (error) {
       setMessage(errorMessage(error));
     }
@@ -181,10 +247,13 @@ export function SourcesView({ dashboard, onShowOrphans }: {
           {sources.map((source) => {
             const active = indexingActive(source.indexing);
             const { hashed, total } = source.indexing;
-            return <li key={source.id} className="source">
+            return <li key={source.id} className={source.online ? "source" : "source offline"}>
               <div className="source-info">
                 <div className="source-path">{source.displayPath}</div>
-                <div className="muted">{sourceStatus(source)}</div>
+                <div className={source.online ? "muted" : "source-offline-status"}>{sourceStatus(source)}</div>
+                {!source.online && source.reattachCandidate !== null && <div className="source-candidate">
+                  Found at <span className="source-path">{source.reattachCandidate}</span>
+                </div>}
                 {active && total > 0 && <progress className="source-progress" max={total} value={hashed}
                   aria-label={`Indexing progress for ${source.displayPath}`} />}
               </div>
@@ -195,10 +264,24 @@ export function SourcesView({ dashboard, onShowOrphans }: {
                     {source.indexingPaused ? "Resume" : "Pause"}
                   </button>
                 )}
-                <button type="button" onClick={() => void api.rescan(source.id).then(reload)}
-                  aria-label={`Rescan ${source.displayPath}`}>
-                  Rescan
-                </button>
+                {!source.online && source.reattachCandidate !== null && (
+                  <button type="button" className="primary"
+                    onClick={() => void relocate(source, api.reattachSource(source.id))}
+                    aria-label={`Re-attach ${source.displayPath} at ${source.reattachCandidate}`}>
+                    Re-attach
+                  </button>
+                )}
+                {source.online ? (
+                  <button type="button" onClick={() => void api.rescan(source.id).then(reload)}
+                    aria-label={`Rescan ${source.displayPath}`}>
+                    Rescan
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => void relocate(source, api.locateSource(source.id))}
+                    aria-label={`Locate ${source.displayPath}`}>
+                    Locate folder…
+                  </button>
+                )}
                 <button type="button" onClick={() => setRemoving(source)}
                   aria-label={`Remove ${source.displayPath}`}>
                   Remove…
@@ -215,6 +298,13 @@ export function SourcesView({ dashboard, onShowOrphans }: {
           <button type="button" className="link-button" onClick={onShowOrphans}>Show in Library</button>
         </p>
       )}
+      {confirming !== null && <ConfirmLocateDialog source={confirming.source} outcome={confirming.outcome}
+        onClose={() => setConfirming(null)}
+        onConfirmed={() => {
+          showToast({ message: `${confirming.source.displayPath} re-attached. Rescanning it now.` });
+          setConfirming(null);
+          reload();
+        }} />}
       {removing !== null && <RemoveSourceDialog source={removing} onClose={() => setRemoving(null)}
         onRemoved={(mode, orphans) => {
           setRemoving(null);

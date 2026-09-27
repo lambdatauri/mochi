@@ -46,7 +46,7 @@ const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => (
   ...overrides,
 });
 const dashboard = (status: AnalysisStatusDto): DashboardDto => ({
-  uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1,
+  uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1, offlineSources: 0,
   previewsReady: 3, previewsFailed: 0, scans: idle, hashing: idle, previews: idle, conversions: idle,
   indexing: noIndexing, analysis: status,
 });

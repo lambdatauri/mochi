@@ -24,6 +24,7 @@ import type { JobStateDto } from "./bindings/JobStateDto";
 import type { LibraryFacetsDto } from "./bindings/LibraryFacetsDto";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import type { ModelProfileDto } from "./bindings/ModelProfileDto";
+import type { RelocateOutcomeDto } from "./bindings/RelocateOutcomeDto";
 import type { RemovedSourceDto } from "./bindings/RemovedSourceDto";
 import type { SourceDto } from "./bindings/SourceDto";
 import type { SourceRemovalImpactDto } from "./bindings/SourceRemovalImpactDto";
@@ -43,6 +44,9 @@ export const api = {
   sources: () => invoke<SourceDto[]>("list_sources"),
   addSource: () => invoke<AddedSourceDto | null>("add_source"),
   rescan: (id: string) => invoke<null>("rescan_source", { id }),
+  reattachSource: (id: string) => invoke<RelocateOutcomeDto>("reattach_source", { id }),
+  locateSource: (id: string) => invoke<RelocateOutcomeDto>("locate_source", { id }),
+  confirmLocateSource: (id: string) => invoke<RelocateOutcomeDto>("confirm_locate_source", { id }),
   setSourceIndexingPaused: (id: string, paused: boolean) =>
     invoke<null>("set_source_indexing_paused", { id, paused }),
   sourceRemovalImpact: (id: string) => invoke<SourceRemovalImpactDto>("get_source_removal_impact", { id }),

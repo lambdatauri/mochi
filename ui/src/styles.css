@@ -273,6 +273,9 @@ label.option-card-header { cursor: pointer; }
 .source-info { flex: 1; min-width: 0; }
 .source-progress { display: block; width: 100%; max-width: 360px; margin-top: 6px; accent-color: var(--accent); }
 .orphan-notice { margin-top: 16px; }
+.source.offline { border-color: var(--warn); }
+.source-offline-status { color: var(--warn); }
+.source-candidate { margin-top: 4px; }
 .removal-options { display: grid; gap: 10px; margin: 16px 0 0; padding: 0; border: 0; }
 .removal-options legend { font-weight: 600; margin-bottom: 8px; }
 .removal-options .option-card { cursor: pointer; }

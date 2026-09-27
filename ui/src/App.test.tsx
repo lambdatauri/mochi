@@ -50,6 +50,7 @@ const dashboard = (overrides: Partial<DashboardDto>): DashboardDto => ({
   offlineImages: 0,
   orphanedImages: 0,
   sources: 0,
+  offlineSources: 0,
   previewsReady: 0,
   previewsFailed: 0,
   scans: idle,

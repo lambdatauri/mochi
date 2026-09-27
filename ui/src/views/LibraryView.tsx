@@ -269,6 +269,12 @@ export function LibraryView({
         }).then((queued) => { if (queued) clearSelection(); })}>Analyze</button>
         <button type="button" onClick={clearSelection}>Clear</button>
       </div>}
+      {dashboard && dashboard.offlineSources > 0 && <p className="notice warn-notice" role="status">
+        {plural(dashboard.offlineSources, "folder")} {dashboard.offlineSources === 1 ? "is" : "are"} offline,
+        so {dashboard.offlineSources === 1 ? "its" : "their"} images show saved previews only and are not
+        indexed until the disk is back.{" "}
+        <button type="button" className="link-button" onClick={onOpenFolders}>Manage folders</button>
+      </p>}
       {error && <p className="notice" role="alert">{error}</p>}
       <AssetGrid assets={assets} hasMore={hasMore} loadMore={loadMore} activeId={activeId}
         onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle} resetKey={filter} tileSize={tileSize}
