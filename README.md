@@ -16,7 +16,7 @@ Loupe is a desktop photography library manager built with Rust, Tauri, and React
 
 ## Project status
 
-Loupe is under active development. The current application version is **0.3.1**, and Windows 11 x64 is the first release target. Native Windows installer scripts are included; macOS and Linux packaging remain later milestones.
+Loupe is under active development. The current application version is **0.4.0**, and Windows 11 x64 is the first release target. Native Windows installer scripts are included; macOS and Linux packaging remain later milestones.
 
 Packaging and end-to-end smoke tests are required before a platform or inference backend is certified. CUDA feasibility results apply to the tested configuration; CPU remains a quality-unverified fallback. The original inference quality gate used JPEG previews, so the newer WebP pipeline needs a quality recheck before release certification.
 
