@@ -1,6 +1,6 @@
 # Resizable layout and thumbnail size
 
-Date: 2026-09-26. Status: approved design, pending spec review.
+Date: 2026-09-26. Status: approved.
 
 ## Goal
 
@@ -23,7 +23,7 @@ Out of scope:
 - Tailwind migration (next milestone).
 - Rust, Tauri command, DTO, or migration changes.
 - Larger generated thumbnails. `THUMBNAIL_MAX_EDGE` stays 320 px (`loupe-core/src/preview.rs`).
-- Resizing panes in Groups, Folders, Activity, or Settings.
+- Resizing panes in Folders, Activity, or Settings. (The detail pane is resizable in Groups too, since Groups reuses the same panel.)
 
 ## Persistence
 
@@ -43,7 +43,7 @@ Every read and write is wrapped in try/catch. Missing, unparsable, non-finite, o
 
 ### `ui/src/usePersistentState.ts`
 
-`usePersistentNumber(key, fallback, min, max)` and `usePersistentBoolean(key, fallback)` return `[value, set, commit]`:
+`usePersistentNumber(key, fallback, min, max)` returns `[value, set, commit]` and `usePersistentBoolean(key, fallback)` returns `[value, commit]`:
 
 - `set` updates React state only (used during a drag).
 - `commit` updates state and writes storage (used on drag end, keyboard step, reset, toggle).
@@ -71,14 +71,14 @@ Props: `label`, `value`, `min`, `max`, `defaultValue`, `side: "start" | "end"`, 
 ### Library panes (`ui/src/views/LibraryView.tsx`, `ui/src/views/AssetPanel.tsx`)
 
 - `.filter-panel` width becomes `var(--filter-width)`; a `ResizeHandle` (`side="end"`, label "Resize filters") sits on its right edge.
-- `.panel` width becomes `var(--panel-width)`; a `ResizeHandle` (`side="start"`, label "Resize details") sits on its left edge. The panel width state lives in `LibraryView` so it survives opening a different asset.
+- `.panel` width becomes `var(--panel-width)`; a `ResizeHandle` (`side="start"`, label "Resize details") sits on its left edge. The panel width hook lives in `AssetPanel`; switching assets keeps the width because it is stored on every commit.
 - The existing `@media (max-width: 850px)` override of `.filter-panel` width is removed; the stored width applies, clamped.
 
 ### Thumbnail size (`ui/src/components/AssetGrid.tsx`, `LibraryView.tsx`)
 
 - `AssetGrid` gains a `tileSize?: number` prop (default 188) replacing the `TILE` constant. Columns = `max(1, floor((width + GAP) / (tileSize + GAP)))`; `estimateSize` = `tileSize + 34 + GAP`; `virtualizer.measure()` runs when `tileSize` changes.
 - `.tile` width and `.tile-image` height read `var(--tile)`, set inline on the scroller.
-- `LibraryView` adds `<input type="range" aria-label="Thumbnail size" min=120 max=320 step=8>` to the search bar; `onChange` updates state, `onPointerUp`/`onKeyUp`/`onBlur` commit. Groups keeps the default size.
+- `LibraryView` adds `<input type="range" aria-label="Thumbnail size" min=120 max=320 step=8>` to the search bar; `onChange` commits (at most 26 distinct values, so storage writes stay cheap). Groups keeps the default size.
 
 ## Error handling
 
