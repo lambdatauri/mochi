@@ -285,3 +285,11 @@ label.option-card-header { cursor: pointer; }
 .job-facts { margin-top: 6px; font-size: 12px; }
 .job-facts .hash { margin: 0; }
 
+.resize-handle { position: absolute; top: 0; bottom: 0; z-index: 5; width: 6px; cursor: col-resize; touch-action: none; }
+.resize-handle.end { right: -3px; }
+.resize-handle.start { left: -3px; }
+.resize-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; background: transparent; transition: background 120ms; }
+.resize-handle:hover::after, .resize-handle:active::after, .resize-handle:focus-visible::after { background: var(--accent); }
+.resize-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+body.resizing, body.resizing * { cursor: col-resize; user-select: none; }
+.pane-wrap { position: relative; display: flex; flex: none; min-height: 0; max-width: 40vw; }
