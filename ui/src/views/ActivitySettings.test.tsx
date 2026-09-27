@@ -28,6 +28,7 @@ vi.mock("@tanstack/react-virtual", () => ({
     getTotalSize: () => count * 230,
     getVirtualItems: () =>
       Array.from({ length: count }, (_, index) => ({ key: index, index, start: index * 230 })),
+    measure: () => undefined,
   }),
 }));
 globalThis.ResizeObserver = class {

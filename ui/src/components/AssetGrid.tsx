@@ -1,11 +1,13 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { imageUrl } from "../api";
 import type { AssetTileDto } from "../bindings/AssetTileDto";
+import { TILE_SIZE } from "../layout";
 
-const TILE = 188;
 const GAP = 8;
+/** Caption row height under each tile image. */
+const CAPTION = 34;
 
 /** `shiftKey` extends a range from the anchor; the checkbox and Ctrl/Cmd toggle one photo. */
 export type SelectModifiers = { shiftKey: boolean };
@@ -20,6 +22,8 @@ export type AssetGridProps = {
   onToggleSelect?: ((id: string, modifiers: SelectModifiers) => void) | undefined;
   empty?: ReactNode;
   resetKey?: unknown;
+  /** Tile width and image height in CSS pixels. */
+  tileSize?: number;
 };
 
 function Tile({ asset, active, selected, showSelection, onOpen, onToggleSelect }: {
@@ -65,7 +69,7 @@ function Tile({ asset, active, selected, showSelection, onOpen, onToggleSelect }
 }
 
 export function AssetGrid({ assets, hasMore, loadMore, activeId, onOpen, selectedIds,
-  onToggleSelect, empty, resetKey }: AssetGridProps) {
+  onToggleSelect, empty, resetKey, tileSize = TILE_SIZE.fallback }: AssetGridProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
@@ -81,7 +85,7 @@ export function AssetGrid({ assets, hasMore, loadMore, activeId, onOpen, selecte
     return () => observer.disconnect();
   }, []);
 
-  const columns = Math.max(1, Math.floor((width + GAP) / (TILE + GAP)));
+  const columns = Math.max(1, Math.floor((width + GAP) / (tileSize + GAP)));
   const rows = useMemo(() => {
     const result: AssetTileDto[][] = [];
     for (let index = 0; index < assets.length; index += columns) result.push(assets.slice(index, index + columns));
@@ -94,9 +98,11 @@ export function AssetGrid({ assets, hasMore, loadMore, activeId, onOpen, selecte
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroller.current,
-    estimateSize: () => TILE + 34 + GAP,
+    estimateSize: () => tileSize + CAPTION + GAP,
     overscan: 4,
   });
+  // Row heights are estimates cached by the virtualizer; drop them when tiles change size.
+  useEffect(() => { virtualizer.measure(); }, [tileSize, virtualizer]);
   const items = virtualizer.getVirtualItems();
   const lastIndex = items.at(-1)?.index ?? -1;
   useEffect(() => {
@@ -104,7 +110,7 @@ export function AssetGrid({ assets, hasMore, loadMore, activeId, onOpen, selecte
   }, [hasMore, lastIndex, rows.length, loadMore]);
 
   return (
-    <div className="grid-scroller" ref={scroller}>
+    <div className="grid-scroller" ref={scroller} style={{ "--tile": `${tileSize}px` } as CSSProperties}>
       {assets.length === 0 ? empty : (
         <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
           {items.map((row) => (

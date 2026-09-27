@@ -119,14 +119,14 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .search-bar input { flex: 1; width: 100%; max-width: 520px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
 .grid-scroller { flex: 1; overflow: auto; padding-right: 20px; }
 .grid-row { position: absolute; top: 0; left: 0; display: flex; }
-.tile { width: 188px; position: relative; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; text-align: left; }
+.tile { width: var(--tile, 188px); position: relative; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; text-align: left; }
 .tile.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .tile.checked { background: var(--surface-2); border-color: var(--accent); }
 .tile-open { display: block; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; }
 .tile-open:hover:not(:disabled) { background: var(--surface-2); }
 .tile-check { position: absolute; z-index: 1; top: 8px; left: 8px; width: 18px; height: 18px; opacity: 0; accent-color: var(--accent); }
 .tile:hover .tile-check, .tile:focus-within .tile-check, .tile-check.visible { opacity: 1; }
-.tile-image { height: 188px; display: flex; align-items: center; justify-content: center; background: var(--image-bg); }
+.tile-image { height: var(--tile, 188px); display: flex; align-items: center; justify-content: center; background: var(--image-bg); }
 .tile-image img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .tile-placeholder { color: var(--muted); font-size: 12px; }
 .tile-caption { display: flex; align-items: center; gap: 6px; padding: 6px 8px; font-size: 12px; }
@@ -300,3 +300,5 @@ body.resizing, body.resizing * { cursor: col-resize; user-select: none; }
 .nav-collapsed .sidebar-header { flex-direction: column; padding: 4px 0 18px; }
 .nav-collapsed .nav-item { justify-content: center; padding: 8px 0; }
 .nav-collapsed .sidebar-footer { padding: 10px 0; text-align: center; }
+.tile-size { display: inline-flex; align-items: center; flex: none; }
+.tile-size input { width: 110px; accent-color: var(--accent); }

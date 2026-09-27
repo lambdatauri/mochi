@@ -26,6 +26,7 @@ vi.mock("@tanstack/react-virtual", () => ({
     getTotalSize: () => count * 230,
     getVirtualItems: () =>
       Array.from({ length: count }, (_, index) => ({ key: index, index, start: index * 230 })),
+    measure: () => undefined,
   }),
 }));
 const listeners = new Map<string, (event: { payload: unknown }) => void>();
@@ -726,4 +727,24 @@ it("restores and stores the sidebar width", () => {
   fireEvent.keyDown(handle, { key: "ArrowRight" });
   expect(shell.style.getPropertyValue("--nav-width")).toBe("276px");
   expect(localStorage.getItem("loupe.layout.navWidth")).toBe("276");
+});
+
+it("resizes thumbnails from the Library and remembers the size", async () => {
+  localStorage.setItem("loupe.layout.tileSize", "200");
+  invoke.mockImplementation((command: string) => {
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><ToastProvider>
+    <LibraryView dashboard={dashboard({ sources: 1, uniqueImages: 2 })}
+      initialFilter={emptyFilter()} onFilterChange={() => undefined}
+      onOpenGroup={() => undefined} onOpenActivity={() => undefined} onOpenFolders={() => undefined} />
+  </ToastProvider></ThemeProvider>);
+  await screen.findByText("EOS 5D");
+  const slider = screen.getByRole("slider", { name: "Thumbnail size" });
+  expect((slider as HTMLInputElement).value).toBe("200");
+  fireEvent.change(slider, { target: { value: "240" } });
+  expect((document.querySelector(".grid-scroller") as HTMLElement).style.getPropertyValue("--tile")).toBe("240px");
+  expect(localStorage.getItem("loupe.layout.tileSize")).toBe("240");
 });

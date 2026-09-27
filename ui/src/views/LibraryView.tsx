@@ -14,8 +14,9 @@ import { useToast } from "../components/Toast";
 import { useAnalyze } from "../useAnalyze";
 import { emptyFilter, filterChips, isFilterEmpty, toggleFilterValue, type FilterField } from "../filters";
 import { formatCount, plural } from "../format";
-import { FILTER_PANE, usePaneWidth } from "../layout";
+import { FILTER_PANE, TILE_SIZE, usePaneWidth } from "../layout";
 import { useLibrary } from "../useLibrary";
+import { usePersistentNumber } from "../usePersistentState";
 import { applyClick, emptySelection, type SelectionState } from "../selection";
 import { AssetPanel } from "./AssetPanel";
 
@@ -141,6 +142,7 @@ export function LibraryView({
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const filterPane = usePaneWidth(FILTER_PANE);
+  const [tileSize, , setTileSize] = usePersistentNumber(TILE_SIZE.key, TILE_SIZE.fallback, TILE_SIZE.min, TILE_SIZE.max);
 
   useEffect(() => {
     const timer = setTimeout(() => setFilter((current) => current.query === (searchText.trim() || null)
@@ -241,6 +243,10 @@ export function LibraryView({
           Show orphaned files{dashboard && dashboard.orphanedImages > 0 && <span className="muted">
             ({dashboard.orphanedImages})</span>}
         </label>}
+        <label className="tile-size" title="Thumbnail size">
+          <input type="range" aria-label="Thumbnail size" min={TILE_SIZE.min} max={TILE_SIZE.max}
+            step={TILE_SIZE.step} value={tileSize} onChange={(event) => setTileSize(Number(event.target.value))} />
+        </label>
         {assets.length > 0 && <button className="select-loaded" type="button" onClick={() =>
           setSelection({ ...emptySelection(), selected: new Set(assets.map((asset) => asset.id)) })}>Select all loaded</button>}</div>
       {chips.length > 0 && <div className="filter-chips" aria-label="Active filters">{chips.map((chip) =>
@@ -265,7 +271,7 @@ export function LibraryView({
       </div>}
       {error && <p className="notice" role="alert">{error}</p>}
       <AssetGrid assets={assets} hasMore={hasMore} loadMore={loadMore} activeId={activeId}
-        onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle} resetKey={filter}
+        onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle} resetKey={filter} tileSize={tileSize}
         empty={loading || error || !isFilterEmpty(filter) ? <p className="muted">{loading ? "Loading…"
           : error ? "Images could not be loaded." : "No images match your filters."}</p>
           : <div className="empty">
