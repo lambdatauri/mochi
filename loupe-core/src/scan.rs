@@ -75,6 +75,19 @@ pub struct HashedLocation<'a> {
     pub generation: u64,
 }
 
+/// Whether a volume's storage slows down when reads interleave, which decides
+/// how many files are hashed from it at once.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum StorageMedium {
+    /// Solid-state storage serves several streams without seeking.
+    SolidState,
+    /// Spinning disks seek between interleaved streams.
+    Rotational,
+    /// The platform did not report the medium; treated as rotational.
+    #[default]
+    Unknown,
+}
+
 /// Persisted request to fully hash one location.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HashRequest {

@@ -5,22 +5,39 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use loupe_core::StorageMedium;
+
 /// How often a blocked caller rechecks cancellation.
 const CANCEL_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HashLimits {
     pub global: usize,
+    /// Streams on a rotational volume, or one whose medium is unknown.
     pub per_volume: usize,
+    /// Streams on a solid-state volume.
+    pub per_solid_state_volume: usize,
 }
 
 impl Default for HashLimits {
-    /// Two streams in total and one per physical volume, so spinning disks
-    /// are read sequentially.
+    /// Spinning and unknown disks are read one file at a time so they never
+    /// seek between streams. Solid-state disks need several reads in flight
+    /// to approach their bandwidth, especially behind a USB bridge.
     fn default() -> Self {
         Self {
-            global: 2,
+            global: 4,
             per_volume: 1,
+            per_solid_state_volume: 4,
+        }
+    }
+}
+
+impl HashLimits {
+    #[must_use]
+    pub const fn for_medium(&self, medium: StorageMedium) -> usize {
+        match medium {
+            StorageMedium::SolidState => self.per_solid_state_volume,
+            StorageMedium::Rotational | StorageMedium::Unknown => self.per_volume,
         }
     }
 }
@@ -47,6 +64,7 @@ impl HashLimiter {
             limits: HashLimits {
                 global: limits.global.max(1),
                 per_volume: limits.per_volume.max(1),
+                per_solid_state_volume: limits.per_solid_state_volume.max(1),
             },
             active: Mutex::new(Active::default()),
             released: Condvar::new(),
@@ -58,20 +76,25 @@ impl HashLimiter {
         self.limits
     }
 
-    pub fn try_acquire(&self, volume: u64) -> Option<HashPermit<'_>> {
+    pub fn try_acquire(&self, volume: u64, medium: StorageMedium) -> Option<HashPermit<'_>> {
         let mut active = self.lock();
-        self.grant(&mut active, volume)
+        self.grant(&mut active, volume, medium)
     }
 
     /// Block until a permit for `volume` is free. Returns `None` once `cancel`
     /// is set.
-    pub fn acquire(&self, volume: u64, cancel: &AtomicBool) -> Option<HashPermit<'_>> {
+    pub fn acquire(
+        &self,
+        volume: u64,
+        medium: StorageMedium,
+        cancel: &AtomicBool,
+    ) -> Option<HashPermit<'_>> {
         let mut active = self.lock();
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
-            if let Some(permit) = self.grant(&mut active, volume) {
+            if let Some(permit) = self.grant(&mut active, volume, medium) {
                 return Some(permit);
             }
             active = self
@@ -82,9 +105,14 @@ impl HashLimiter {
         }
     }
 
-    fn grant(&self, active: &mut Active, volume: u64) -> Option<HashPermit<'_>> {
+    fn grant(
+        &self,
+        active: &mut Active,
+        volume: u64,
+        medium: StorageMedium,
+    ) -> Option<HashPermit<'_>> {
         let on_volume = active.per_volume.get(&volume).copied().unwrap_or(0);
-        if active.total >= self.limits.global || on_volume >= self.limits.per_volume {
+        if active.total >= self.limits.global || on_volume >= self.limits.for_medium(medium) {
             return None;
         }
         active.total += 1;
@@ -128,19 +156,58 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    use loupe_core::StorageMedium::{self, Rotational, SolidState, Unknown};
+
     use super::{HashLimiter, HashLimits};
+
+    const LIMITS: HashLimits = HashLimits {
+        global: 3,
+        per_volume: 1,
+        per_solid_state_volume: 2,
+    };
 
     #[test]
     fn enforces_global_and_per_volume_limits() {
-        let limiter = HashLimiter::new(HashLimits::default());
-        let first = limiter.try_acquire(1).unwrap();
-        assert!(limiter.try_acquire(1).is_none(), "one stream per volume");
-        let second = limiter.try_acquire(2).unwrap();
-        assert!(limiter.try_acquire(3).is_none(), "two streams globally");
+        let limiter = HashLimiter::new(HashLimits {
+            global: 2,
+            ..LIMITS
+        });
+        let first = limiter.try_acquire(1, Rotational).unwrap();
+        assert!(
+            limiter.try_acquire(1, Rotational).is_none(),
+            "one stream per volume"
+        );
+        let second = limiter.try_acquire(2, Rotational).unwrap();
+        assert!(
+            limiter.try_acquire(3, Rotational).is_none(),
+            "two streams globally"
+        );
         drop(first);
-        let third = limiter.try_acquire(1).unwrap();
+        let third = limiter.try_acquire(1, Rotational).unwrap();
         drop((second, third));
-        assert!(limiter.try_acquire(3).is_some());
+        assert!(limiter.try_acquire(3, Rotational).is_some());
+    }
+
+    #[test]
+    fn solid_state_volumes_allow_more_streams() {
+        let limiter = HashLimiter::new(LIMITS);
+        let first = limiter.try_acquire(1, SolidState).unwrap();
+        let second = limiter.try_acquire(1, SolidState).unwrap();
+        assert!(limiter.try_acquire(1, SolidState).is_none());
+        let rotational = limiter.try_acquire(2, Rotational).unwrap();
+        assert!(
+            limiter.try_acquire(3, SolidState).is_none(),
+            "the global limit still applies"
+        );
+        drop((first, second, rotational));
+    }
+
+    #[test]
+    fn unknown_media_are_read_like_spinning_disks() {
+        let limiter = HashLimiter::new(LIMITS);
+        let _held = limiter.try_acquire(1, Unknown).unwrap();
+        assert!(limiter.try_acquire(1, Unknown).is_none());
+        assert_eq!(LIMITS.for_medium(StorageMedium::default()), 1);
     }
 
     #[test]
@@ -148,15 +215,17 @@ mod tests {
         let limiter = HashLimiter::new(HashLimits {
             global: 0,
             per_volume: 0,
+            per_solid_state_volume: 0,
         });
         assert_eq!(
             limiter.limits(),
             HashLimits {
                 global: 1,
-                per_volume: 1
+                per_volume: 1,
+                per_solid_state_volume: 1,
             }
         );
-        assert!(limiter.try_acquire(1).is_some());
+        assert!(limiter.try_acquire(1, SolidState).is_some());
     }
 
     #[test]
@@ -164,6 +233,7 @@ mod tests {
         let limiter = HashLimiter::new(HashLimits {
             global: 3,
             per_volume: 2,
+            per_solid_state_volume: 2,
         });
         let active = AtomicUsize::new(0);
         let on_volume_zero = AtomicUsize::new(0);
@@ -183,7 +253,7 @@ mod tests {
                 scope.spawn(move || {
                     let volume = worker % 3;
                     for _ in 0..5 {
-                        let _permit = limiter.acquire(volume, cancel).unwrap();
+                        let _permit = limiter.acquire(volume, Rotational, cancel).unwrap();
                         let now = active.fetch_add(1, Ordering::SeqCst) + 1;
                         peak.fetch_max(now, Ordering::SeqCst);
                         if volume == 0 {
@@ -206,10 +276,10 @@ mod tests {
     #[test]
     fn blocked_acquire_returns_when_cancelled() {
         let limiter = HashLimiter::new(HashLimits::default());
-        let _held = limiter.try_acquire(1).unwrap();
+        let _held = limiter.try_acquire(1, Rotational).unwrap();
         let cancel = AtomicBool::new(false);
         thread::scope(|scope| {
-            let waiter = scope.spawn(|| limiter.acquire(1, &cancel).is_none());
+            let waiter = scope.spawn(|| limiter.acquire(1, Rotational, &cancel).is_none());
             thread::sleep(Duration::from_millis(20));
             cancel.store(true, Ordering::Relaxed);
             assert!(waiter.join().unwrap());

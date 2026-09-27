@@ -49,4 +49,4 @@ pub use support::{
     SupportStatus, UnverifiedReason, match_row,
 };
 pub use version::{ComputeCapability, DottedVersion, InvalidVersion, PciDeviceId};
-pub use volumes::{VolumeIdentity, mounted_volumes, volume_of};
+pub use volumes::{VolumeIdentity, mounted_volumes, storage_medium, volume_of};

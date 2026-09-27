@@ -117,10 +117,10 @@ impl FileIdentityProvider for NativeFileIdentityProvider {
 }
 
 /// The deepest mount point containing `root`.
-fn containing_mount<'a>(
+pub(crate) fn containing_mount<'a, T>(
     root: &Path,
-    mounts: &'a [(PathBuf, String)],
-) -> Option<&'a (PathBuf, String)> {
+    mounts: &'a [(PathBuf, T)],
+) -> Option<&'a (PathBuf, T)> {
     mounts
         .iter()
         .filter(|(mount, _)| is_within(root, mount, CaseSensitivity::assumed_for_host()))

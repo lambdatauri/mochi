@@ -10,8 +10,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use sysinfo::Disks;
+use loupe_core::StorageMedium;
+use sysinfo::{DiskKind, Disks};
 
+use crate::file_identity::{containing_mount, volume_key};
 use crate::paths::{CaseSensitivity, is_within};
 
 /// A mounted volume.
@@ -52,6 +54,37 @@ pub fn volume_of(path: &Path) -> io::Result<Option<(VolumeIdentity, PathBuf)>> {
     let volumes = mounted_volumes();
     Ok(containing_volume(&path, &volumes)
         .map(|volume| (volume.clone(), relative_to(&path, &volume.mount_point))))
+}
+
+/// Storage medium of the volume holding `path`, as the platform reports it:
+/// the seek-penalty property on Windows and `queue/rotational` on Linux.
+/// Network shares, WSL drive mounts, and USB bridges that do not answer the
+/// query report `Unknown`.
+pub fn storage_medium(path: &Path) -> io::Result<StorageMedium> {
+    let path = fs::canonicalize(path)?;
+    let disks = Disks::new_with_refreshed_list();
+    let mounts = disks
+        .list()
+        .iter()
+        .filter_map(|disk| Some((fs::canonicalize(disk.mount_point()).ok()?, disk.kind())))
+        .collect::<Vec<_>>();
+    let Some((mount, kind)) = containing_mount(&path, &mounts) else {
+        return Ok(StorageMedium::Unknown);
+    };
+    // Mount tables can omit filesystems (sysinfo hides network mounts on
+    // Linux), so a shorter local mount may match a path on another volume.
+    if volume_key(&path)? != volume_key(mount)? {
+        return Ok(StorageMedium::Unknown);
+    }
+    Ok(medium_of(*kind))
+}
+
+fn medium_of(kind: DiskKind) -> StorageMedium {
+    match kind {
+        DiskKind::SSD => StorageMedium::SolidState,
+        DiskKind::HDD => StorageMedium::Rotational,
+        DiskKind::Unknown(_) => StorageMedium::Unknown,
+    }
 }
 
 /// The deepest volume whose mount point contains `path`.
@@ -114,7 +147,12 @@ fn volume_identity(_mount_point: &Path, _device: &Path) -> Option<String> {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{VolumeIdentity, containing_volume, relative_to, volume_of};
+    use loupe_core::StorageMedium;
+    use sysinfo::DiskKind;
+
+    use super::{
+        VolumeIdentity, containing_volume, medium_of, relative_to, storage_medium, volume_of,
+    };
 
     fn volume(id: &str, mount: &str) -> VolumeIdentity {
         VolumeIdentity {
@@ -164,5 +202,20 @@ mod tests {
     #[test]
     fn missing_path_is_an_error() {
         assert!(volume_of(Path::new("/definitely/not/here/loupe")).is_err());
+    }
+
+    #[test]
+    fn disk_kinds_map_to_media() {
+        assert_eq!(medium_of(DiskKind::SSD), StorageMedium::SolidState);
+        assert_eq!(medium_of(DiskKind::HDD), StorageMedium::Rotational);
+        assert_eq!(medium_of(DiskKind::Unknown(-1)), StorageMedium::Unknown);
+    }
+
+    #[test]
+    fn host_medium_lookup_succeeds_for_existing_paths() {
+        let directory = tempfile::tempdir().unwrap();
+        // Any medium is valid; containers and WSL typically report unknown.
+        storage_medium(directory.path()).unwrap();
+        assert!(storage_medium(Path::new("/definitely/not/here/loupe")).is_err());
     }
 }

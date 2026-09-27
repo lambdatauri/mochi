@@ -5,13 +5,15 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use loupe_core::PathCodec;
+use loupe_core::{PathCodec, StorageMedium};
 use loupe_db::{DatabaseWriter, DbError, SourceRecord, WriterError, hash_request_from_payload};
 use loupe_indexer::{
     HashJobError, HashLimiter, HashOutcome, StreamingContentHasher, hash_location,
 };
 use loupe_jobs::{JobContext, JobHandler, JobOutcome};
-use loupe_platform::{NativeFileIdentityProvider, NativePathCodec, path_from_key, volume_key};
+use loupe_platform::{
+    NativeFileIdentityProvider, NativePathCodec, path_from_key, storage_medium, volume_key,
+};
 use uuid::Uuid;
 
 /// Hashes one location per job, bounded per physical volume by a shared
@@ -22,6 +24,8 @@ pub struct HashJobHandler {
     /// Filesystem trust is decided per source root and volume, because
     /// deciding it lists every mounted disk.
     identities: Mutex<HashMap<(Uuid, u64), NativeFileIdentityProvider>>,
+    /// Detected once per volume for the same reason.
+    media: Mutex<HashMap<u64, StorageMedium>>,
 }
 
 impl HashJobHandler {
@@ -31,7 +35,15 @@ impl HashJobHandler {
             writer,
             limiter,
             identities: Mutex::new(HashMap::new()),
+            media: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn medium(&self, volume: u64, root: &Path) -> StorageMedium {
+        let mut media = self.media.lock().unwrap_or_else(PoisonError::into_inner);
+        *media
+            .entry(volume)
+            .or_insert_with(|| storage_medium(root).unwrap_or_default())
     }
 
     fn identity(&self, source: Uuid, volume: u64, root: &Path) -> NativeFileIdentityProvider {
@@ -91,7 +103,8 @@ impl JobHandler for HashJobHandler {
             }
             Err(_) => return JobOutcome::Retry("the source is unavailable".to_owned()),
         };
-        let Some(_permit) = self.limiter.acquire(volume, context.cancel_flag()) else {
+        let medium = self.medium(volume, &root);
+        let Some(_permit) = self.limiter.acquire(volume, medium, context.cancel_flag()) else {
             return JobOutcome::Interrupted;
         };
         if context.is_cancelled() {
