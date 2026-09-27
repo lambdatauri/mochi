@@ -63,6 +63,38 @@ pub struct SourceRecord {
     pub path_key: PathKey,
     pub display_path: String,
     pub online: bool,
+    /// Where the root lives on its volume; `None` until a scan records it or
+    /// when the platform cannot identify the volume.
+    pub volume: Option<SourceVolume>,
+}
+
+/// The volume holding a source root, recorded so the root can be found again
+/// after the volume returns under another drive letter or mount point.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourceVolume {
+    /// Platform volume identity, e.g. `serial:1a2b3c4d`.
+    pub id: String,
+    pub label: Option<String>,
+    /// Lossless native encoding of the root relative to the mount point.
+    pub relative_key: PathKey,
+}
+
+/// A retained file of a source, used to verify that another folder holds
+/// the same files before the source is pointed at it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SampledLocation {
+    pub relative_path: PathKey,
+    pub byte_length: u64,
+}
+
+/// Result of [`Database::relocate_source`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SourceRelocation {
+    Relocated,
+    /// The new root is already this source's root.
+    Unchanged,
+    /// The new root equals, contains, or is contained by this other source.
+    Overlaps(Uuid),
 }
 
 /// Result of [`Database::add_source_unless_overlapping`].
@@ -160,8 +192,8 @@ impl Database {
     /// Every library source in creation order.
     pub fn list_sources(&self) -> Result<Vec<SourceRecord>, DbError> {
         let mut statement = self.connection.prepare(
-            "SELECT id, path_key, display_path, availability FROM library_sources \
-             ORDER BY created_at, rowid",
+            "SELECT id, path_key, display_path, availability, volume_id, volume_label, \
+             volume_relative_key FROM library_sources ORDER BY created_at, rowid",
         )?;
         let rows = statement.query_map([], source_row)?;
         rows.map(|row| row.map_err(DbError::from).and_then(|record| record))
@@ -171,8 +203,8 @@ impl Database {
     pub fn source(&self, id: Uuid) -> Result<Option<SourceRecord>, DbError> {
         self.connection
             .query_row(
-                "SELECT id, path_key, display_path, availability FROM library_sources \
-                 WHERE id = ?1",
+                "SELECT id, path_key, display_path, availability, volume_id, volume_label, \
+                 volume_relative_key FROM library_sources WHERE id = ?1",
                 [id.to_string()],
                 source_row,
             )
@@ -245,6 +277,137 @@ impl Database {
         Ok(SourceAddition::Added(id))
     }
 
+    /// Record the volume holding the source root, or forget it when the
+    /// platform cannot identify the volume.
+    pub fn set_source_volume(
+        &mut self,
+        id: Uuid,
+        volume: Option<&SourceVolume>,
+    ) -> Result<(), DbError> {
+        let changed = self.connection.execute(
+            "UPDATE library_sources SET volume_id = ?2, volume_label = ?3, \
+             volume_relative_key = ?4 WHERE id = ?1",
+            params![
+                id.to_string(),
+                volume.map(|volume| volume.id.as_str()),
+                volume.and_then(|volume| volume.label.as_deref()),
+                volume.map(|volume| volume.relative_key.as_bytes()),
+            ],
+        )?;
+        if changed == 0 {
+            return Err(DbError::UnknownSource);
+        }
+        Ok(())
+    }
+
+    /// The source root is unreachable: keep its locations as offline without
+    /// marking any file missing. Unlike [`Database::mark_source_offline`],
+    /// which ends a scan, this keeps the scan generation, so periodic checks
+    /// do not disturb scan idempotency or progress. Returns whether the
+    /// source was online.
+    pub fn mark_source_unreachable(&mut self, id: Uuid) -> Result<bool, DbError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let source = id.to_string();
+        let availability: Option<String> = transaction
+            .query_row(
+                "SELECT availability FROM library_sources WHERE id = ?1",
+                [&source],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let was_online = match availability.as_deref() {
+            None => return Err(DbError::UnknownSource),
+            Some(availability) => availability == "online",
+        };
+        transaction.execute(
+            "UPDATE library_sources SET availability = 'offline', \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+             WHERE id = ?1 AND availability = 'online'",
+            [&source],
+        )?;
+        transaction.execute(
+            "UPDATE file_locations SET availability = 'offline' \
+             WHERE source_id = ?1 AND availability = 'online'",
+            [&source],
+        )?;
+        transaction.commit()?;
+        Ok(was_online)
+    }
+
+    /// Point a source at a new root, keeping every record beneath it: file
+    /// locations are stored relative to the root, so they follow the move.
+    /// The source stays in its current availability until it is rescanned.
+    ///
+    /// `overlaps` compares two path keys, as in
+    /// [`Database::add_source_unless_overlapping`].
+    pub fn relocate_source(
+        &mut self,
+        id: Uuid,
+        path_key: &PathKey,
+        display_path: &str,
+        overlaps: &dyn Fn(&PathKey, &PathKey) -> bool,
+    ) -> Result<SourceRelocation, DbError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let source = id.to_string();
+        let current: Option<Vec<u8>> = transaction
+            .query_row(
+                "SELECT path_key FROM library_sources WHERE id = ?1",
+                [&source],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let current = current.ok_or(DbError::UnknownSource)?;
+        if current == path_key.as_bytes() {
+            return Ok(SourceRelocation::Unchanged);
+        }
+        {
+            let mut statement = transaction.prepare(
+                "SELECT id, path_key FROM library_sources WHERE id != ?1 ORDER BY rowid",
+            )?;
+            let mut rows = statement.query([&source])?;
+            while let Some(row) = rows.next()? {
+                let other = Uuid::parse_str(&row.get::<_, String>(0)?)?;
+                let existing = PathKey::from_bytes(row.get::<_, Vec<u8>>(1)?);
+                if existing == *path_key || overlaps(&existing, path_key) {
+                    return Ok(SourceRelocation::Overlaps(other));
+                }
+            }
+        }
+        transaction.execute(
+            "UPDATE library_sources SET path_key = ?2, display_path = ?3, \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
+            params![source, path_key.as_bytes(), display_path],
+        )?;
+        transaction.commit()?;
+        Ok(SourceRelocation::Relocated)
+    }
+
+    /// Up to `limit` retained files of a source, spread across it, for
+    /// verifying that a folder holds the same files.
+    pub fn sample_locations(&self, id: Uuid, limit: u32) -> Result<Vec<SampledLocation>, DbError> {
+        let mut statement = self.connection.prepare(
+            "SELECT relative_path_key, byte_length FROM file_locations \
+             WHERE source_id = ?1 AND availability != 'missing' \
+             ORDER BY asset_id LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![id.to_string(), limit], |row| {
+            Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        rows.map(|row| {
+            let (relative_path, byte_length) = row?;
+            Ok(SampledLocation {
+                relative_path: PathKey::from_bytes(relative_path),
+                byte_length: u64::try_from(byte_length)
+                    .map_err(|_| DbError::InvalidStoredValue("file_locations.byte_length"))?,
+            })
+        })
+        .collect()
+    }
+
     /// Persist a reconciliation job for `source_id`. Requests made before the
     /// queued scan begins share one job; a request made after it began gets a
     /// new job, because the running walk may already have passed new files.
@@ -284,6 +447,9 @@ fn source_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<SourceRecord, 
     let path_key: Vec<u8> = row.get(1)?;
     let display_path: String = row.get(2)?;
     let availability: String = row.get(3)?;
+    let volume_id: Option<String> = row.get(4)?;
+    let volume_label: Option<String> = row.get(5)?;
+    let relative_key: Option<Vec<u8>> = row.get(6)?;
     Ok((|| {
         let online = match availability.as_str() {
             "online" => true,
@@ -295,6 +461,13 @@ fn source_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<SourceRecord, 
             path_key: PathKey::from_bytes(path_key),
             display_path,
             online,
+            volume: volume_id
+                .zip(relative_key)
+                .map(|(id, relative)| SourceVolume {
+                    id,
+                    label: volume_label,
+                    relative_key: PathKey::from_bytes(relative),
+                }),
         })
     })())
 }
@@ -308,7 +481,9 @@ mod tests {
     use loupe_core::{JobKind, PathKey};
     use rusqlite::OptionalExtension;
 
-    use super::{SourceAddition, scan_source_from_payload};
+    use super::{
+        SampledLocation, SourceAddition, SourceRelocation, SourceVolume, scan_source_from_payload,
+    };
     use crate::Database;
 
     fn key(value: &str) -> PathKey {
@@ -561,5 +736,120 @@ mod tests {
             "my edit"
         );
         assert_eq!(db.connection.query_row("SELECT COUNT(*) FROM asset_group_members WHERE group_id = ?1 AND asset_id = ?2", rusqlite::params![group.to_string(), asset.to_string()], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    fn added(db: &mut Database, root: &str) -> uuid::Uuid {
+        match db
+            .add_source_unless_overlapping(&key(root), root, &prefix_overlap)
+            .unwrap()
+        {
+            SourceAddition::Added(id) => id,
+            other => panic!("{root} was not added: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn relocation_keeps_records_and_refuses_overlaps() {
+        let mut db = Database::open_in_memory_for_tests();
+        let photos = added(&mut db, "/e/photos");
+        let other = added(&mut db, "/archive");
+        let generation = db.begin_source_scan(photos).unwrap();
+        let asset = register(&mut db, photos, "a.raw", 1, generation);
+        analyze(&mut db, asset, &["dog"], &[]);
+
+        for overlapping in ["/archive", "/archive/2024", "/"] {
+            assert_eq!(
+                db.relocate_source(photos, &key(overlapping), overlapping, &prefix_overlap)
+                    .unwrap(),
+                SourceRelocation::Overlaps(other),
+                "{overlapping}"
+            );
+        }
+        assert_eq!(
+            db.relocate_source(photos, &key("/e/photos"), "/e/photos", &prefix_overlap)
+                .unwrap(),
+            SourceRelocation::Unchanged
+        );
+        assert_eq!(
+            db.relocate_source(photos, &key("/f/photos"), "/f/photos", &prefix_overlap)
+                .unwrap(),
+            SourceRelocation::Relocated
+        );
+        let moved = db.source(photos).unwrap().unwrap();
+        assert_eq!(moved.path_key, key("/f/photos"));
+        assert_eq!(moved.display_path, "/f/photos");
+        assert_eq!(
+            db.sample_locations(photos, 10).unwrap(),
+            vec![SampledLocation {
+                relative_path: key("a.raw"),
+                byte_length: 12
+            }]
+        );
+        let analyses: i64 = db
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM analyses WHERE asset_id = ?1",
+                [asset.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(analyses, 1);
+        assert!(matches!(
+            db.relocate_source(uuid::Uuid::new_v4(), &key("/x"), "/x", &prefix_overlap),
+            Err(crate::DbError::UnknownSource)
+        ));
+    }
+
+    #[test]
+    fn unreachable_source_goes_offline_without_a_new_generation() {
+        let mut db = Database::open_in_memory_for_tests();
+        let photos = added(&mut db, "/e/photos");
+        let generation = db.begin_source_scan(photos).unwrap();
+        register(&mut db, photos, "a.raw", 1, generation);
+        db.finish_source_scan(photos, generation).unwrap();
+
+        assert!(db.mark_source_unreachable(photos).unwrap());
+        assert!(!db.mark_source_unreachable(photos).unwrap());
+        assert!(!db.source(photos).unwrap().unwrap().online);
+        let (scan_generation, offline): (i64, i64) = db
+            .connection
+            .query_row(
+                "SELECT s.scan_generation, (SELECT COUNT(*) FROM file_locations l \
+                 WHERE l.source_id = s.id AND l.availability = 'offline') \
+                 FROM library_sources s WHERE s.id = ?1",
+                [photos.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (scan_generation, offline),
+            (i64::try_from(generation).unwrap(), 1)
+        );
+        assert!(matches!(
+            db.mark_source_unreachable(uuid::Uuid::new_v4()),
+            Err(crate::DbError::UnknownSource)
+        ));
+    }
+
+    #[test]
+    fn source_volume_round_trips_and_clears() {
+        let mut db = Database::open_in_memory_for_tests();
+        let photos = added(&mut db, "/e/photos");
+        assert_eq!(db.source(photos).unwrap().unwrap().volume, None);
+        let volume = SourceVolume {
+            id: "serial:1a2b3c4d".to_owned(),
+            label: Some("Photos SSD".to_owned()),
+            relative_key: key("photos"),
+        };
+        db.set_source_volume(photos, Some(&volume)).unwrap();
+        assert_eq!(db.source(photos).unwrap().unwrap().volume, Some(volume));
+        assert_eq!(
+            crate::views::sources(&db.connection).unwrap()[0]
+                .volume_label
+                .as_deref(),
+            Some("Photos SSD")
+        );
+        db.set_source_volume(photos, None).unwrap();
+        assert_eq!(db.list_sources().unwrap()[0].volume, None);
     }
 }

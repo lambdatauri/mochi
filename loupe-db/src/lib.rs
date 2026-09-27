@@ -20,7 +20,8 @@ const ORPHANS_MIGRATION: &str = include_str!("../migrations/0010_orphans.sql");
 const PREVIEW_CONVERSION_MIGRATION: &str =
     include_str!("../migrations/0011_preview_conversion.sql");
 const SOURCE_INDEXING_MIGRATION: &str = include_str!("../migrations/0012_source_indexing.sql");
-const SCHEMA_VERSION: i64 = 12;
+const SOURCE_VOLUMES_MIGRATION: &str = include_str!("../migrations/0013_source_volumes.sql");
+const SCHEMA_VERSION: i64 = 13;
 
 mod ai;
 pub use ai::{
@@ -68,8 +69,8 @@ mod views;
 mod writer;
 pub use search::{SearchDocument, SearchHit};
 pub use sources::{
-    RemovedSource, SourceAddition, SourceRecord, SourceRemovalImpact, SourceRemovalMode,
-    scan_source_from_payload,
+    RemovedSource, SampledLocation, SourceAddition, SourceRecord, SourceRelocation,
+    SourceRemovalImpact, SourceRemovalMode, SourceVolume, scan_source_from_payload,
 };
 pub use views::{
     AssetDetail, Dashboard, IndexingProgress, LocationAvailability, LocationView, QueueDepth,
@@ -210,6 +211,7 @@ impl Database {
             (10, ORPHANS_MIGRATION),
             (11, PREVIEW_CONVERSION_MIGRATION),
             (12, SOURCE_INDEXING_MIGRATION),
+            (13, SOURCE_VOLUMES_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -562,7 +564,9 @@ mod tests {
             .connection
             .execute_batch(
                 // Recreate a version-5 database: undo every later migration.
-                "DROP INDEX jobs_source_progress; \
+                "ALTER TABLE library_sources DROP COLUMN volume_label; \
+                 ALTER TABLE library_sources DROP COLUMN volume_relative_key; \
+                 DROP INDEX jobs_source_progress; \
                  ALTER TABLE library_sources DROP COLUMN indexing_paused; \
                  DROP INDEX jobs_updated_id; DROP TABLE asset_group_tags; DROP TABLE asset_group_members; \
                  DROP TABLE asset_groups; DROP TABLE installed_runtimes; \

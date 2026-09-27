@@ -68,6 +68,8 @@ pub struct SourceSummary {
     pub id: Uuid,
     pub display_path: String,
     pub online: bool,
+    /// Label of the volume holding the source, when known.
+    pub volume_label: Option<String>,
     /// Retained locations in this source.
     pub file_copies: u64,
     pub scan_generation: u64,
@@ -218,7 +220,7 @@ pub(crate) fn dashboard(connection: &Connection) -> Result<Dashboard, DbError> {
     })
 }
 
-fn sources(connection: &Connection) -> Result<Vec<SourceSummary>, DbError> {
+pub(crate) fn sources(connection: &Connection) -> Result<Vec<SourceSummary>, DbError> {
     // The job subqueries repeat the `jobs_source_progress` index expressions.
     let mut statement = connection.prepare(
         "SELECT s.id, s.display_path, s.availability, s.scan_generation, s.indexing_paused, \
@@ -236,7 +238,8 @@ fn sources(connection: &Connection) -> Result<Vec<SourceSummary>, DbError> {
           AND j.state = 'failed'), \
          EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'source_reconciliation' \
           AND json_extract(j.payload_json, '$.source_id') = s.id \
-          AND j.state IN ('queued', 'running')) \
+          AND j.state IN ('queued', 'running')), \
+         s.volume_label \
          FROM library_sources s ORDER BY s.created_at, s.rowid",
     )?;
     let rows = statement.query_map([], |row| {
@@ -255,12 +258,14 @@ fn sources(connection: &Connection) -> Result<Vec<SourceSummary>, DbError> {
                 row.get::<_, i64>(8)?,
                 row.get::<_, bool>(9)?,
             ),
+            row.get::<_, Option<String>>(10)?,
         ))
     })?;
     rows.map(|row| {
         let (
             (id, display_path, availability, generation, paused),
             (copies, hashed, pending, failed, scanning),
+            volume_label,
         ) = row?;
         let mut indexing = IndexingProgress {
             hashed: count(hashed, "file_locations")?,
@@ -274,6 +279,7 @@ fn sources(connection: &Connection) -> Result<Vec<SourceSummary>, DbError> {
             id: Uuid::parse_str(&id)?,
             display_path,
             online: availability == "online",
+            volume_label,
             file_copies: count(copies, "file_locations")?,
             scan_generation: count(generation, "library_sources.scan_generation")?,
             indexing_paused: paused,

@@ -13,11 +13,15 @@ const MAX_ATTEMPTS: i64 = MAX_JOB_ATTEMPTS as i64;
 /// Stored failure reasons are truncated to this many characters.
 const MAX_ERROR_CHARS: usize = 1000;
 
-/// Claims skip scan and hash jobs of sources whose indexing is paused. Other
-/// kinds keep running for those sources.
+/// Claims skip scan and hash jobs of sources whose indexing is paused, and
+/// hash jobs of offline sources, which wait for the folder to return rather
+/// than fail. Scans of offline sources stay claimable so a rescan can bring
+/// the folder back online. Other kinds keep running for those sources.
 const NOT_PAUSED: &str = "NOT (jobs.kind IN ('source_reconciliation', 'full_file_hashing') \
-     AND EXISTS (SELECT 1 FROM library_sources s WHERE s.indexing_paused = 1 \
-     AND s.id = json_extract(jobs.payload_json, '$.source_id')))";
+     AND EXISTS (SELECT 1 FROM library_sources s \
+     WHERE s.id = json_extract(jobs.payload_json, '$.source_id') \
+     AND (s.indexing_paused = 1 \
+     OR (jobs.kind = 'full_file_hashing' AND s.availability = 'offline'))))";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum JobOrigin {
@@ -744,6 +748,37 @@ mod tests {
             db.set_source_indexing_paused(Uuid::new_v4(), true),
             Err(DbError::UnknownSource)
         ));
+    }
+
+    #[test]
+    fn offline_sources_hold_hash_jobs_but_not_scans() {
+        let mut db = memory_db();
+        let source = db
+            .add_source(&crate::test_support::key("/e/photos"), "/e/photos")
+            .unwrap();
+        let payload = format!(r#"{{"source_id":"{source}"}}"#);
+        db.enqueue_job(JobKind::FullFileHashing, "hash-offline", &payload, 0)
+            .unwrap();
+        db.enqueue_job(JobKind::SourceReconciliation, "scan-offline", &payload, 0)
+            .unwrap();
+        db.mark_source_unreachable(source).unwrap();
+
+        assert!(
+            db.claim_job_of_kind(JobKind::FullFileHashing, 0, 60)
+                .unwrap()
+                .is_none()
+        );
+        let scan = db
+            .claim_job_of_kind(JobKind::SourceReconciliation, 0, 60)
+            .unwrap()
+            .unwrap();
+        db.complete_job(&scan, 1).unwrap();
+        db.begin_source_scan(source).unwrap();
+        assert!(
+            db.claim_job_of_kind(JobKind::FullFileHashing, 0, 60)
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]
