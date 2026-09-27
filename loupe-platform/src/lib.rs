@@ -1,5 +1,5 @@
 //! Platform adapters: application directories, lossless path keys, physical
-//! file identity, capability detection, and supported-configuration matching.
+//! file and volume identity, capability detection, and supported-configuration matching.
 //!
 //! Detection reports what the host exposes; anything it cannot read stays
 //! unknown. Matching a support row only decides whether a device is eligible
@@ -19,6 +19,7 @@ mod paths;
 mod process;
 mod support;
 mod version;
+mod volumes;
 
 pub use capabilities::{
     Architecture, DetectOptions, MemoryInfo, NvidiaProbe, OsFamily, OsInfo, PlatformCapabilities,
@@ -48,3 +49,4 @@ pub use support::{
     SupportStatus, UnverifiedReason, match_row,
 };
 pub use version::{ComputeCapability, DottedVersion, InvalidVersion, PciDeviceId};
+pub use volumes::{VolumeIdentity, mounted_volumes, volume_of};
