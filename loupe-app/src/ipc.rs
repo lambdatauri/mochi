@@ -5,7 +5,11 @@
 //! that the committed bindings are current.
 
 use loupe_core::JobState;
+use loupe_core::annotations::TagOrigin;
 use loupe_core::preview::{PreviewErrorKind, PreviewOrigin, RawMetadata};
+use loupe_core::theme::{
+    AccentPalette, DARK_BACKGROUNDS, LIGHT_BACKGROUNDS, ThemeAccent, pick_accent,
+};
 use loupe_db::{
     AssetAvailability, AssetCursor, AssetDetail, AssetPage, Dashboard, FacetCounts, FacetValue,
     GroupDetail, GroupSummary, IndexingProgress, LibraryAsset, LocationAvailability, PreviewRecord,
@@ -269,6 +273,79 @@ dto! {
         pub display_path: String,
         pub preview: Option<PreviewDto>,
         pub metadata: Option<MetadataDto>,
+        /// Effective description after user edits; `null` until analyzed.
+        pub description: Option<String>,
+        pub description_edited: bool,
+        pub tags: Vec<AssetTagDto>,
+        pub categories: Vec<String>,
+    }
+}
+
+dto! {
+    /// The operating-system accent for each theme; `null` keeps the built-in
+    /// accent (no readable shade, or the platform exposes none).
+    pub struct SystemAccentDto {
+        pub light: Option<ThemeAccentDto>,
+        pub dark: Option<ThemeAccentDto>,
+    }
+}
+
+dto! {
+    pub struct ThemeAccentDto {
+        /// `#rrggbb`.
+        pub accent: String,
+        /// Text color drawn on the accent, `#rrggbb`.
+        pub contrast_text: String,
+    }
+}
+
+impl From<ThemeAccent> for ThemeAccentDto {
+    fn from(accent: ThemeAccent) -> Self {
+        Self {
+            accent: accent.accent.to_hex(),
+            contrast_text: accent.contrast_text.to_hex(),
+        }
+    }
+}
+
+impl SystemAccentDto {
+    #[must_use]
+    pub fn from_palette(palette: Option<&AccentPalette>) -> Self {
+        let pick = |backgrounds: &[_]| {
+            palette
+                .and_then(|palette| pick_accent(palette, backgrounds))
+                .map(Into::into)
+        };
+        Self {
+            light: pick(&LIGHT_BACKGROUNDS),
+            dark: pick(&DARK_BACKGROUNDS),
+        }
+    }
+}
+
+dto! {
+    pub enum TagOriginDto {
+        Ai,
+        User,
+        Lightroom,
+    }
+}
+
+dto! {
+    /// One visible tag and every layer that contributes it.
+    pub struct AssetTagDto {
+        pub display: String,
+        pub origins: Vec<TagOriginDto>,
+    }
+}
+
+impl From<TagOrigin> for TagOriginDto {
+    fn from(origin: TagOrigin) -> Self {
+        match origin {
+            TagOrigin::Ai => Self::Ai,
+            TagOrigin::User => Self::User,
+            TagOrigin::Lightroom => Self::Lightroom,
+        }
     }
 }
 
@@ -486,6 +563,18 @@ impl From<AssetDetail> for AssetDetailDto {
             display_path,
             preview: detail.preview.map(Into::into),
             metadata: detail.metadata.map(Into::into),
+            description: detail.annotations.description,
+            description_edited: detail.annotations.description_edited,
+            tags: detail
+                .annotations
+                .tags
+                .into_iter()
+                .map(|tag| AssetTagDto {
+                    display: tag.display,
+                    origins: tag.origins.into_iter().map(Into::into).collect(),
+                })
+                .collect(),
+            categories: detail.annotations.categories,
         }
     }
 }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -11,7 +11,7 @@ import { Dialog } from "./components/Dialog";
 import { TagInput } from "./components/TagInput";
 import { ToastProvider, useToast } from "./components/Toast";
 import { emptyFilter } from "./filters";
-import { ThemeProvider } from "./useSettings";
+import { ThemeProvider, applySystemAccent } from "./useSettings";
 import { AssetPanel } from "./views/AssetPanel";
 import { LibraryView } from "./views/LibraryView";
 
@@ -192,6 +192,13 @@ it("shows images and their details without exposing file paths to image URLs", a
             make: "Canon", model: "EOS 5D", lens: null, capturedAt: null, iso: 800,
             shutterSeconds: 0.004, aperture: 2.8, focalLengthMm: 35, rawWidth: 5616, rawHeight: 3744,
           },
+          description: "A dog on grass.",
+          descriptionEdited: false,
+          tags: [
+            { display: "buddy", origins: ["user"] },
+            { display: "dog", origins: ["lightroom", "ai"] },
+          ],
+          categories: ["animals"],
         });
       default:
         return Promise.reject(new Error(command));
@@ -206,10 +213,35 @@ it("shows images and their details without exposing file paths to image URLs", a
   expect(screen.getByText("1/250 s")).toBeInTheDocument();
   expect(screen.getByText("f/2.8")).toBeInTheDocument();
   expect(screen.getByText("2 locations")).toBeInTheDocument();
+  expect(screen.getByText("A dog on grass.")).toBeInTheDocument();
+  const tags = within(screen.getByRole("list", { name: "Tags" })).getAllByRole("listitem");
+  expect(tags.map((tag) => tag.textContent)).toEqual(["buddyYou", "dogLightroomAI"]);
+  expect(within(screen.getByRole("list", { name: "Categories" })).getByText("animals")).toBeInTheDocument();
   expect(screen.getByAltText("Preview").getAttribute("src")).toBe(
     "loupe-preview://localhost/preview/a1",
   );
   expect(await screen.findByText(/1 image · 1 duplicate/)).toBeInTheDocument();
+});
+
+it("applies the system accent per theme and keeps the built-in one when absent", async () => {
+  const root = document.documentElement;
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_system_accent") {
+      return Promise.resolve({ light: { accent: "#005a9e", contrastText: "#ffffff" }, dark: null });
+    }
+    if (command === "get_dashboard") return Promise.resolve(dashboard({}));
+    if (command === "list_sources") return Promise.resolve([]);
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await waitFor(() => expect(root.style.getPropertyValue("--sys-accent-light")).toBe("#005a9e"));
+  expect(root.style.getPropertyValue("--sys-accent-contrast-light")).toBe("#ffffff");
+  expect(root.style.getPropertyValue("--sys-accent-dark")).toBe("");
+
+  applySystemAccent({ light: null, dark: null });
+  expect(root.style.getPropertyValue("--sys-accent-light")).toBe("");
+  expect(root.style.getPropertyValue("--sys-accent-contrast-light")).toBe("");
 });
 
 it("searches indexed text and clears results when the query changes", async () => {

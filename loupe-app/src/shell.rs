@@ -27,7 +27,7 @@ use uuid::Uuid;
 use crate::analysis::{AiPaths, AnalysisJobHandler, RuntimeMonitor};
 use crate::ipc::{
     AddedSourceDto, AssetDetailDto, DashboardDto, RelocateOutcomeDto, RemovedSourceDto, SourceDto,
-    SourceRemovalImpactDto,
+    SourceRemovalImpactDto, SystemAccentDto,
 };
 use crate::monitor::{SourceAvailability, SourceMonitor};
 use crate::storage::{Folder, StorageFolders};
@@ -405,6 +405,13 @@ async fn get_asset(
     .await
 }
 
+/// Read once per launch; the interface keeps the built-in accent when a
+/// field is `null`.
+#[tauri::command]
+fn get_system_accent() -> SystemAccentDto {
+    SystemAccentDto::from_palette(loupe_platform::system_accent_palette().as_ref())
+}
+
 /// Serve `thumb/<asset>` or `preview/<asset>` from the cache. Only files
 /// registered for that asset can be returned; the webview never names a path.
 fn serve_preview(app: &AppHandle, path: &str) -> Response<Vec<u8>> {
@@ -744,6 +751,7 @@ pub fn run() {
             get_source_removal_impact,
             remove_source,
             get_asset,
+            get_system_accent,
             commands::list_assets,
             commands::get_library_facets,
             commands::list_keywords,

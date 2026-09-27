@@ -1,6 +1,8 @@
 /* WCAG contrast against surface: dark text 13.65:1, muted 7.86:1,
    accent/focus 11.00:1, line 3.76:1; light text 14.61:1, muted 6.90:1,
-   accent/focus 6.89:1, line 4.28:1. */
+   accent/focus 6.89:1, line 4.28:1. The OS accent replaces accent/focus
+   through --sys-accent-* only when Rust found a shade with 4.5:1 or more on
+   --bg, --surface, and --surface-2 (ADR 0017). */
 :root {
   --radius: 8px;
   font-family: Inter, "Segoe UI", system-ui, sans-serif;
@@ -16,12 +18,12 @@
   --line: #73767e;
   --text: #e6e6e3;
   --muted: #adb0b6;
-  --accent: #f3ca77;
-  --accent-contrast: #241a09;
+  --accent: var(--sys-accent-dark, #f3ca77);
+  --accent-contrast: var(--sys-accent-contrast-dark, #241a09);
   --warn: #f4ac88;
   --danger: #f19b9b;
   --success: #9dd7b5;
-  --focus: #f3ca77;
+  --focus: var(--sys-accent-dark, #f3ca77);
   --image-bg: #0d0e10;
   --hover: #3a3e45;
   --overlay: #000000a6;
@@ -36,12 +38,12 @@
   --line: #777a7c;
   --text: #27282b;
   --muted: #555a60;
-  --accent: #765315;
-  --accent-contrast: #fffefa;
+  --accent: var(--sys-accent-light, #765315);
+  --accent-contrast: var(--sys-accent-contrast-light, #fffefa);
   --warn: #89401d;
   --danger: #a53030;
   --success: #286b44;
-  --focus: #765315;
+  --focus: var(--sys-accent-light, #765315);
   --image-bg: #dedbd4;
   --hover: #d8d4cb;
   --overlay: #20212699;
@@ -53,9 +55,10 @@
     color-scheme: dark;
     --bg: #121315; --surface: #1a1c1f; --surface-2: #282b30;
     --line: #73767e; --text: #e6e6e3; --muted: #adb0b6;
-    --accent: #f3ca77; --accent-contrast: #241a09;
+    --accent: var(--sys-accent-dark, #f3ca77);
+    --accent-contrast: var(--sys-accent-contrast-dark, #241a09);
     --warn: #f4ac88; --danger: #f19b9b; --success: #9dd7b5;
-    --focus: #f3ca77; --image-bg: #0d0e10; --hover: #3a3e45;
+    --focus: var(--sys-accent-dark, #f3ca77); --image-bg: #0d0e10; --hover: #3a3e45;
     --overlay: #000000a6; --shadow: #00000066;
   }
 }
@@ -65,9 +68,10 @@
     color-scheme: light;
     --bg: #f4f2ee; --surface: #fffefa; --surface-2: #ece9e2;
     --line: #777a7c; --text: #27282b; --muted: #555a60;
-    --accent: #765315; --accent-contrast: #fffefa;
+    --accent: var(--sys-accent-light, #765315);
+    --accent-contrast: var(--sys-accent-contrast-light, #fffefa);
     --warn: #89401d; --danger: #a53030; --success: #286b44;
-    --focus: #765315; --image-bg: #dedbd4; --hover: #d8d4cb;
+    --focus: var(--sys-accent-light, #765315); --image-bg: #dedbd4; --hover: #d8d4cb;
     --overlay: #20212699; --shadow: #20212633;
   }
 }
@@ -163,6 +167,10 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .tag-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .tag-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; background: var(--surface-2); border-radius: 4px; }
 .tag-chip button { border: 0; padding: 0 3px; background: transparent; }
+.annotations { margin-bottom: 16px; }
+.annotations .tag-chips { margin: 0; padding: 0; list-style: none; }
+.annotations .description { margin: 12px 0 0; }
+.origin-badge { padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .tag-suggestions { position: absolute; z-index: 2; top: 100%; left: 0; right: 0; margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 12px var(--shadow); }
 .tag-suggestions button { width: 100%; text-align: left; border: 0; background: transparent; }
 .tag-suggestions [aria-selected="true"] button { background: var(--surface-2); }

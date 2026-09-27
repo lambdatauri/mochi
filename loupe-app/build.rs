@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "confirm_locate_source",
     "list_assets",
     "get_asset",
+    "get_system_accent",
     "get_library_facets",
     "list_keywords",
     "list_groups",

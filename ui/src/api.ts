@@ -31,6 +31,7 @@ import type { SourceRemovalImpactDto } from "./bindings/SourceRemovalImpactDto";
 import type { StorageDto } from "./bindings/StorageDto";
 import type { StorageMovePlanDto } from "./bindings/StorageMovePlanDto";
 import type { StorageMoveStatusDto } from "./bindings/StorageMoveStatusDto";
+import type { SystemAccentDto } from "./bindings/SystemAccentDto";
 import type { SystemCapabilitiesDto } from "./bindings/SystemCapabilitiesDto";
 import type { SettingsDto } from "./types/settings";
 
@@ -56,6 +57,7 @@ export const api = {
     invoke<AssetPageDto>("list_assets", { filter, after, limit: PAGE_SIZE }),
   facets: (filter: LibraryFilterDto) => invoke<LibraryFacetsDto>("get_library_facets", { filter }),
   asset: (id: string) => invoke<AssetDetailDto | null>("get_asset", { id }),
+  systemAccent: () => invoke<SystemAccentDto>("get_system_accent"),
   keywords: (prefix: string) => invoke<string[]>("list_keywords", { prefix }),
   groups: (after: GroupCursorDto | null, limit = PAGE_SIZE) =>
     invoke<GroupPageDto>("list_groups", { after, limit }),

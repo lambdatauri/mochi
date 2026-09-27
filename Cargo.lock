@@ -2082,6 +2082,7 @@ dependencies = [
  "thiserror 2.0.21",
  "win32job",
  "winapi-util",
+ "winreg",
 ]
 
 [[package]]

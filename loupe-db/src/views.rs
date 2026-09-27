@@ -2,10 +2,12 @@
 //! connections so browsing never waits on the writer.
 
 use loupe_core::JobKind;
+use loupe_core::annotations::{Projection, project};
 use loupe_core::preview::{PREVIEW_GENERATOR_VERSION, RawMetadata};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
+use crate::annotations::{load_layers, load_vocabulary};
 use crate::previews::{read_preview, read_raw_metadata};
 use crate::{DbError, LibraryCounts, PooledReader, PreviewRecord};
 
@@ -107,6 +109,8 @@ pub struct AssetDetail {
     pub orphan_display_path: Option<String>,
     pub preview: Option<PreviewRecord>,
     pub metadata: Option<RawMetadata>,
+    /// Description, visible tags, and categories after user edits and rules.
+    pub annotations: Projection,
 }
 
 impl PooledReader {
@@ -351,6 +355,9 @@ fn asset_detail(connection: &Connection, asset_id: Uuid) -> Result<Option<AssetD
             })
         })
         .collect::<Result<Vec<_>, DbError>>()?;
+    // Projected from the layers so the panel never lags a dirty projection.
+    let (layers, _) = load_layers(connection, &asset)?;
+    let annotations = project(&layers, &load_vocabulary(connection)?);
     Ok(Some(AssetDetail {
         asset_id,
         content_hash: loupe_core::ContentHash::blake3(digest, byte_length).to_string(),
@@ -361,6 +368,7 @@ fn asset_detail(connection: &Connection, asset_id: Uuid) -> Result<Option<AssetD
         orphan_display_path,
         preview: read_preview(connection, asset_id)?,
         metadata: read_raw_metadata(connection, asset_id)?,
+        annotations,
     }))
 }
 
@@ -369,10 +377,12 @@ mod tests {
     use loupe_core::CacheRelativePath;
     use loupe_core::preview::{EncodedImage, PreviewOrigin, RawMetadata};
 
-    use crate::test_support::{key, register};
+    use loupe_core::annotations::TagOrigin;
+
+    use crate::test_support::{analyze, key, register, strings};
     use crate::{
         Database, LocationAvailability, PreviewRecord, PreviewState, ReadPool, ReadPoolOptions,
-        StoredPreviewImage,
+        StoredPreviewImage, TagEdits,
     };
 
     #[test]
@@ -447,6 +457,51 @@ mod tests {
         assert!(matches!(detail.preview, Some(PreviewRecord::Ready { .. })));
         assert_eq!(detail.metadata.unwrap().model.as_deref(), Some("EOS"));
         assert!(reader.asset_detail(uuid::Uuid::new_v4()).unwrap().is_none());
+        assert!(detail.annotations.tags.is_empty());
+        assert_eq!(detail.annotations.description, None);
+    }
+
+    #[test]
+    fn asset_detail_lists_effective_tags_with_origins() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("library.sqlite");
+        let mut db = Database::open(&path).unwrap();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let asset = register(&mut db, source, "a.cr3", 1, 0);
+        analyze(&mut db, asset, &["dog", "grass"], &["animals"]);
+        db.edit_asset_tags(
+            asset,
+            &TagEdits {
+                add: strings(&["buddy"]),
+                remove: strings(&["grass"]),
+                restore: Vec::new(),
+            },
+        )
+        .unwrap();
+
+        let pool = ReadPool::open(&path, ReadPoolOptions::default()).unwrap();
+        let detail = pool.get().unwrap().asset_detail(asset).unwrap().unwrap();
+        let annotations = detail.annotations;
+        let tags: Vec<_> = annotations
+            .tags
+            .iter()
+            .map(|tag| {
+                (
+                    tag.display.as_str(),
+                    tag.origins.iter().copied().collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            tags,
+            [
+                ("buddy", vec![TagOrigin::User]),
+                ("dog", vec![TagOrigin::Ai])
+            ]
+        );
+        assert_eq!(annotations.categories, ["animals"]);
+        assert_eq!(annotations.description.as_deref(), Some("A dog on grass."));
+        assert!(!annotations.description_edited);
     }
 
     #[test]

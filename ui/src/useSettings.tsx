@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { api } from "./api";
+import type { SystemAccentDto } from "./bindings/SystemAccentDto";
 import type { SettingsDto, Theme } from "./types/settings";
 
 const CACHE_KEY = "loupe.theme";
@@ -26,6 +27,19 @@ function applyTheme(theme: Theme) {
   try { localStorage.setItem(CACHE_KEY, theme); } catch { /* Storage may be disabled. */ }
 }
 
+/** Expose the OS accent to the theme tokens; a `null` theme keeps the built-in accent. */
+export function applySystemAccent(accent: SystemAccentDto, root: HTMLElement = document.documentElement) {
+  for (const [theme, value] of [["light", accent.light], ["dark", accent.dark]] as const) {
+    if (value === null) {
+      root.style.removeProperty(`--sys-accent-${theme}`);
+      root.style.removeProperty(`--sys-accent-contrast-${theme}`);
+    } else {
+      root.style.setProperty(`--sys-accent-${theme}`, value.accent);
+      root.style.setProperty(`--sys-accent-contrast-${theme}`, value.contrastText);
+    }
+  }
+}
+
 type SettingsContextValue = {
   settings: SettingsDto;
   setTheme: (theme: Theme) => void;
@@ -47,6 +61,17 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   };
   const load = useRef<Promise<SettingsDto> | null>(null);
   const revision = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    api.systemAccent().then(
+      (accent) => active && applySystemAccent(accent),
+      () => { /* Keep the built-in accent. */ },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;

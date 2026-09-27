@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { api, errorMessage, imageUrl } from "../api";
 import type { AssetDetailDto } from "../bindings/AssetDetailDto";
+import type { TagOriginDto } from "../bindings/TagOriginDto";
 import { ResizeHandle } from "../components/ResizeHandle";
 import {
   formatAperture,
@@ -28,6 +29,50 @@ const PREVIEW_ERRORS: Record<string, string> = {
   io: "The file could not be read.",
   tooLarge: "The file is too large to preview.",
 };
+
+const ORIGIN_LABELS: Record<TagOriginDto, string> = {
+  ai: "AI",
+  user: "You",
+  lightroom: "Lightroom",
+};
+
+function Annotations({ asset }: { asset: AssetDetailDto }) {
+  return (
+    <section className="annotations" aria-label="Description and tags">
+      {asset.description !== null && (
+        <p className="description">
+          {asset.description}{" "}
+          <span className="origin-badge">{asset.descriptionEdited ? "Edited" : "AI"}</span>
+        </p>
+      )}
+      <h3>Tags</h3>
+      {asset.tags.length === 0 ? (
+        <p className="muted">{asset.description === null ? "Not analyzed yet." : "No tags."}</p>
+      ) : (
+        <ul className="tag-chips" aria-label="Tags">
+          {asset.tags.map((tag) => (
+            <li key={tag.display} className="tag-chip">
+              {tag.display}
+              {tag.origins.map((origin) => (
+                <span key={origin} className="origin-badge">{ORIGIN_LABELS[origin]}</span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      {asset.categories.length > 0 && (
+        <>
+          <h3>Categories</h3>
+          <ul className="tag-chips" aria-label="Categories">
+            {asset.categories.map((category) => (
+              <li key={category} className="tag-chip">{category}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
 
 export function AssetPanel({
   assetId,
@@ -81,6 +126,7 @@ export function AssetPanel({
                 </span>
               )}
             </div>
+            <Annotations asset={asset} />
             <dl className="facts">
               <Row label="Camera" value={camera} />
               <Row label="Lens" value={metadata?.lens} />

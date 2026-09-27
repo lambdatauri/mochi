@@ -11,6 +11,7 @@ mod jobs;
 mod paths;
 pub mod preview;
 mod scan;
+pub mod theme;
 
 pub use identity::{FileIdentity, FileIdentityProvider, FileLocatorFingerprint};
 pub use jobs::{JobClaim, JobRepository, JobState};
