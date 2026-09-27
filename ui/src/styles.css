@@ -130,7 +130,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .badge { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 .badge.offline { color: var(--warn); }
-.panel { width: 380px; flex-shrink: 0; overflow: auto; background: var(--surface); border-left: 1px solid var(--line); padding: 16px 18px; }
+.panel { flex: 1; min-width: 0; overflow: auto; background: var(--surface); border-left: 1px solid var(--line); padding: 16px 18px; }
 .panel-header { display: flex; align-items: center; justify-content: space-between; }
 .panel-header h2 { margin: 0; }
 .panel-image { margin: 12px 0; min-height: 200px; display: flex; align-items: center; justify-content: center; background: var(--image-bg); border-radius: 6px; }
@@ -165,7 +165,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .tag-suggestions [aria-selected="true"] button { background: var(--surface-2); }
 .toast-region { position: fixed; right: 20px; bottom: 20px; z-index: 20; }
 .toast { display: flex; align-items: center; gap: 12px; padding: 10px 12px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 12px var(--shadow); }
-.filter-panel { width: 230px; flex: none; overflow: auto; padding: 24px 14px; border-right: 1px solid var(--line); background: var(--surface); }
+.filter-panel { flex: 1; min-width: 0; overflow: auto; padding: 24px 14px; border-right: 1px solid var(--line); background: var(--surface); }
 .filter-panel summary { cursor: pointer; font-weight: 600; font-size: 16px; }
 .filter-panel h3 { margin: 14px 0 4px; }
 .filter-section-title { color: var(--text); font-size: 14px; }
@@ -265,7 +265,7 @@ label.option-card-header { cursor: pointer; }
 .download-progress-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .download-progress progress { width: 100%; accent-color: var(--accent); }
 .runtime-install { display: grid; gap: 8px; justify-items: start; margin-top: 6px; }
-@media (max-width: 850px) { .filter-panel { width: 180px; } .group-header { flex-direction: column; } }
+@media (max-width: 850px) { .group-header { flex-direction: column; } }
 .source-actions { display: flex; gap: 8px; flex: none; }
 .source-info { flex: 1; min-width: 0; }
 .source-progress { display: block; width: 100%; max-width: 360px; margin-top: 6px; accent-color: var(--accent); }

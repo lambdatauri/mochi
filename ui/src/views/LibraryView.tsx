@@ -8,11 +8,13 @@ import type { LibraryFacetsDto } from "../bindings/LibraryFacetsDto";
 import type { LibraryFilterDto } from "../bindings/LibraryFilterDto";
 import { AssetGrid, type SelectModifiers } from "../components/AssetGrid";
 import { Dialog } from "../components/Dialog";
+import { ResizeHandle } from "../components/ResizeHandle";
 import { TagInput } from "../components/TagInput";
 import { useToast } from "../components/Toast";
 import { useAnalyze } from "../useAnalyze";
 import { emptyFilter, filterChips, isFilterEmpty, toggleFilterValue, type FilterField } from "../filters";
 import { formatCount, plural } from "../format";
+import { FILTER_PANE, usePaneWidth } from "../layout";
 import { useLibrary } from "../useLibrary";
 import { applyClick, emptySelection, type SelectionState } from "../selection";
 import { AssetPanel } from "./AssetPanel";
@@ -138,6 +140,7 @@ export function LibraryView({
   const [groupId, setGroupId] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const filterPane = usePaneWidth(FILTER_PANE);
 
   useEffect(() => {
     const timer = setTimeout(() => setFilter((current) => current.query === (searchText.trim() || null)
@@ -219,8 +222,11 @@ export function LibraryView({
   };
 
   return <div className="library">
-    <FilterPanel filter={filter} facets={facets} error={facetError} busy={facetsPending}
-      onToggle={(field, value) => setFilter((current) => toggleFilterValue(current, field, value))} />
+    <div className="pane-wrap" style={{ width: filterPane.width }}>
+      <FilterPanel filter={filter} facets={facets} error={facetError} busy={facetsPending}
+        onToggle={(field, value) => setFilter((current) => toggleFilterValue(current, field, value))} />
+      <ResizeHandle label="Resize filters" side="end" {...filterPane.handleProps} />
+    </div>
     <div className="library-main">
       <header className="page-header"><h1>Library</h1>{dashboard && <span className="muted">
         {plural(dashboard.uniqueImages, "image")} · {plural(dashboard.duplicateCopies, "duplicate")}</span>}</header>

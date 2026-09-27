@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { api, errorMessage, imageUrl } from "../api";
 import type { AssetDetailDto } from "../bindings/AssetDetailDto";
+import { ResizeHandle } from "../components/ResizeHandle";
 import {
   formatAperture,
   formatBytes,
@@ -9,6 +10,7 @@ import {
   formatFocalLength,
   formatShutter,
 } from "../format";
+import { DETAIL_PANE, usePaneWidth } from "../layout";
 
 function Row({ label, value }: { label: string; value: string | null | undefined }) {
   if (value === null || value === undefined || value === "") return null;
@@ -36,6 +38,7 @@ export function AssetPanel({
   version: unknown;
   onClose: () => void;
 }) {
+  const pane = usePaneWidth(DETAIL_PANE);
   const [asset, setAsset] = useState<AssetDetailDto | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,67 +58,70 @@ export function AssetPanel({
   const preview = asset?.preview ?? null;
 
   return (
-    <aside className="panel" aria-label="Image details">
-      <div className="panel-header">
-        <h2>Details</h2>
-        <button type="button" onClick={onClose} aria-label="Close details">
-          ×
-        </button>
-      </div>
-      {error !== null && <p className="notice">{error}</p>}
-      {asset !== null && (
-        <>
-          <div className="panel-image">
-            {preview?.ready === true ? (
-              <img src={imageUrl("preview", asset.id)} alt="Preview" />
-            ) : (
-              <span className="muted">
-                {preview === null
-                  ? "Preview pending…"
-                  : (PREVIEW_ERRORS[preview.errorKind ?? ""] ?? "Preview unavailable.")}
-              </span>
+    <div className="pane-wrap" style={{ width: pane.width }}>
+      <ResizeHandle label="Resize details" side="start" {...pane.handleProps} />
+      <aside className="panel" aria-label="Image details">
+        <div className="panel-header">
+          <h2>Details</h2>
+          <button type="button" onClick={onClose} aria-label="Close details">
+            ×
+          </button>
+        </div>
+        {error !== null && <p className="notice">{error}</p>}
+        {asset !== null && (
+          <>
+            <div className="panel-image">
+              {preview?.ready === true ? (
+                <img src={imageUrl("preview", asset.id)} alt="Preview" />
+              ) : (
+                <span className="muted">
+                  {preview === null
+                    ? "Preview pending…"
+                    : (PREVIEW_ERRORS[preview.errorKind ?? ""] ?? "Preview unavailable.")}
+                </span>
+              )}
+            </div>
+            <dl className="facts">
+              <Row label="Camera" value={camera} />
+              <Row label="Lens" value={metadata?.lens} />
+              <Row label="Captured" value={formatCaptureTime(metadata?.capturedAt ?? null)} />
+              <Row label="Exposure" value={formatShutter(metadata?.shutterSeconds ?? null)} />
+              <Row label="Aperture" value={formatAperture(metadata?.aperture ?? null)} />
+              <Row label="Focal length" value={formatFocalLength(metadata?.focalLengthMm ?? null)} />
+              <Row label="ISO" value={metadata?.iso ? String(Math.round(metadata.iso)) : null} />
+              <Row
+                label="Sensor"
+                value={metadata ? `${metadata.rawWidth} × ${metadata.rawHeight}` : null}
+              />
+              <Row label="Size" value={formatBytes(asset.byteLength)} />
+            </dl>
+            {asset.orphaned && (
+              <p className="notice warn-notice">
+                Orphaned: the folder this image came from is no longer in Loupe. Its record is kept
+                and reconnects if the same file is indexed again.
+                {asset.locations.length === 0 && asset.displayPath !== "" && <> Last known as{" "}
+                  <span className="location-path">{asset.displayPath}</span>.</>}
+              </p>
             )}
-          </div>
-          <dl className="facts">
-            <Row label="Camera" value={camera} />
-            <Row label="Lens" value={metadata?.lens} />
-            <Row label="Captured" value={formatCaptureTime(metadata?.capturedAt ?? null)} />
-            <Row label="Exposure" value={formatShutter(metadata?.shutterSeconds ?? null)} />
-            <Row label="Aperture" value={formatAperture(metadata?.aperture ?? null)} />
-            <Row label="Focal length" value={formatFocalLength(metadata?.focalLengthMm ?? null)} />
-            <Row label="ISO" value={metadata?.iso ? String(Math.round(metadata.iso)) : null} />
-            <Row
-              label="Sensor"
-              value={metadata ? `${metadata.rawWidth} × ${metadata.rawHeight}` : null}
-            />
-            <Row label="Size" value={formatBytes(asset.byteLength)} />
-          </dl>
-          {asset.orphaned && (
-            <p className="notice warn-notice">
-              Orphaned: the folder this image came from is no longer in Loupe. Its record is kept
-              and reconnects if the same file is indexed again.
-              {asset.locations.length === 0 && asset.displayPath !== "" && <> Last known as{" "}
-                <span className="location-path">{asset.displayPath}</span>.</>}
+            {asset.locations.length > 0 &&
+              <h3>{asset.locations.length === 1 ? "Location" : `${asset.locations.length} locations`}</h3>}
+            <ul className="locations">
+              {asset.locations.map((location) => (
+                <li key={`${location.sourcePath}/${location.relativePath}`}>
+                  <div className="location-path">{location.relativePath}</div>
+                  <div className="muted">
+                    {location.sourcePath}
+                    {location.availability !== "online" && ` · ${location.availability}`}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <p className="hash" title="BLAKE3 of the complete original file">
+              {asset.contentHash}
             </p>
-          )}
-          {asset.locations.length > 0 &&
-            <h3>{asset.locations.length === 1 ? "Location" : `${asset.locations.length} locations`}</h3>}
-          <ul className="locations">
-            {asset.locations.map((location) => (
-              <li key={`${location.sourcePath}/${location.relativePath}`}>
-                <div className="location-path">{location.relativePath}</div>
-                <div className="muted">
-                  {location.sourcePath}
-                  {location.availability !== "online" && ` · ${location.availability}`}
-                </div>
-              </li>
-            ))}
-          </ul>
-          <p className="hash" title="BLAKE3 of the complete original file">
-            {asset.contentHash}
-          </p>
-        </>
-      )}
-    </aside>
+          </>
+        )}
+      </aside>
+    </div>
   );
 }

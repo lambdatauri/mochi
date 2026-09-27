@@ -12,6 +12,7 @@ import { TagInput } from "./components/TagInput";
 import { ToastProvider, useToast } from "./components/Toast";
 import { emptyFilter } from "./filters";
 import { ThemeProvider } from "./useSettings";
+import { AssetPanel } from "./views/AssetPanel";
 import { LibraryView } from "./views/LibraryView";
 
 const invoke = vi.fn();
@@ -651,4 +652,37 @@ it("shows only the selected year when the counts contain nothing else", async ()
   expect(await screen.findByRole("checkbox", { name: /2024/ })).toBeChecked();
   expect(screen.queryByText("2025")).not.toBeInTheDocument();
   expect(screen.queryByText("2026")).not.toBeInTheDocument();
+});
+
+it("restores and stores the filter pane width", async () => {
+  localStorage.setItem("loupe.layout.filterWidth", "300");
+  invoke.mockImplementation((command: string) => {
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><ToastProvider>
+    <LibraryView dashboard={dashboard({ sources: 1, uniqueImages: 2 })}
+      initialFilter={emptyFilter()} onFilterChange={() => undefined}
+      onOpenGroup={() => undefined} onOpenActivity={() => undefined} onOpenFolders={() => undefined} />
+  </ToastProvider></ThemeProvider>);
+  await screen.findByText("EOS 5D");
+  const handle = screen.getByRole("separator", { name: "Resize filters" });
+  expect(handle).toHaveAttribute("aria-valuenow", "300");
+  expect(handle.parentElement).toHaveStyle({ width: "300px" });
+  fireEvent.keyDown(handle, { key: "ArrowRight" });
+  expect(handle.parentElement).toHaveStyle({ width: "316px" });
+  expect(localStorage.getItem("loupe.layout.filterWidth")).toBe("316");
+});
+
+it("grows the detail pane leftward and keeps its width", () => {
+  invoke.mockImplementation(() => new Promise(() => undefined));
+  const { unmount } = render(<AssetPanel assetId="a" version={0} onClose={() => undefined} />);
+  const handle = screen.getByRole("separator", { name: "Resize details" });
+  expect(handle).toHaveAttribute("aria-valuenow", "380");
+  fireEvent.keyDown(handle, { key: "ArrowLeft" });
+  expect(handle.parentElement).toHaveStyle({ width: "396px" });
+  unmount();
+  render(<AssetPanel assetId="b" version={0} onClose={() => undefined} />);
+  expect(screen.getByRole("separator", { name: "Resize details" })).toHaveAttribute("aria-valuenow", "396");
 });
