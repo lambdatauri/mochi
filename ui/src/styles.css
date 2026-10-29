@@ -156,7 +156,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .facts dd { margin: 0; }
 .locations { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .location-path { word-break: break-all; }
-.duplicates-page { padding-right: 20px; }
+.duplicates-page { padding-right: 20px; min-height: 0; overflow: auto; }
 .duplicate-list { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 12px; }
 .duplicate { display: flex; gap: 14px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .duplicate.active { border-color: var(--accent); }
@@ -165,7 +165,6 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .duplicate-body { min-width: 0; flex: 1; }
 .duplicate-body .locations { margin-top: 8px; }
 .hash { font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 20px; }
-.settings-page { max-width: 900px; }
 .settings-section { padding: 18px 0 24px; border-bottom: 1px solid var(--line); }
 .settings-section h2 { margin-top: 0; }
 .theme-segments { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
@@ -241,7 +240,6 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .status-pill.paused { color: var(--warn); border-color: var(--warn); }
 .status-pill.ok { color: var(--success); border-color: var(--success); }
 .warn-notice { border-left-color: var(--warn); }
-.activity-page { max-width: 1100px; }
 .analysis-card { margin-top: 16px; padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); display: grid; gap: 12px; }
 .analysis-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .analysis-header h2 { margin: 0 0 6px; }
