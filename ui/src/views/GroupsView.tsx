@@ -192,7 +192,9 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
           empty={<p className="muted">No images in this group.</p>} />
       </>}
     </div>
-    {activeId && <AssetPanel assetId={activeId} version={group} onClose={() => setActiveId(null)} />}
+    {activeId && <AssetPanel assetId={activeId} version={group} onClose={() => setActiveId(null)}
+      navigation={{ ids: assets.map((asset) => asset.id), total: assetTotal, hasMore: nextAsset !== null,
+        loadMore: () => void loadAssets(), onOpen: setActiveId }} />}
     {confirmDelete && <Dialog title="Delete group?" onClose={() => { if (!pending) setConfirmDelete(false); }}>
       <p>This removes the group. Images stay in Library.</p>
       <div className="dialog-actions"><button type="button" onClick={() => setConfirmDelete(false)} disabled={pending}>Cancel</button>

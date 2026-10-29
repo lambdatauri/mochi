@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api, errorMessage, imageUrl } from "../api";
 import type { AssetDetailDto } from "../bindings/AssetDetailDto";
 import type { TagOriginDto } from "../bindings/TagOriginDto";
+import { ImageViewer, type ViewerNavigation } from "../components/ImageViewer";
 import { ResizeHandle } from "../components/ResizeHandle";
 import {
   formatAperture,
@@ -74,18 +75,27 @@ function Annotations({ asset }: { asset: AssetDetailDto }) {
   );
 }
 
+/** The last path segment, whichever separator the platform uses. */
+function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
 export function AssetPanel({
   assetId,
   version,
   onClose,
+  navigation,
 }: {
   assetId: string;
   version: unknown;
   onClose: () => void;
+  /** The view's images, for moving between them in the full-window viewer. */
+  navigation?: ViewerNavigation | undefined;
 }) {
   const pane = usePaneWidth(DETAIL_PANE);
   const [asset, setAsset] = useState<AssetDetailDto | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [viewing, setViewing] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -117,7 +127,10 @@ export function AssetPanel({
           <>
             <div className="panel-image">
               {preview?.ready === true ? (
-                <img src={imageUrl("preview", asset.id)} alt="Preview" />
+                <button type="button" className="panel-image-open" aria-label="Open full window"
+                  onClick={() => setViewing(true)}>
+                  <img src={imageUrl("preview", asset.id)} alt="Preview" />
+                </button>
               ) : (
                 <span className="muted">
                   {preview === null
@@ -168,6 +181,9 @@ export function AssetPanel({
           </>
         )}
       </aside>
+      {viewing && <ImageViewer assetId={assetId} navigation={navigation}
+        title={asset?.id === assetId ? fileName(asset.displayPath) : null}
+        onClose={() => setViewing(false)} />}
     </div>
   );
 }

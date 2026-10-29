@@ -74,6 +74,8 @@ export function DuplicatesView({ version }: { version: unknown }) {
         </li>)}</ul>}
       {next && <button type="button" disabled={loadingMore} onClick={() => void loadMore()}>Load more</button>}
     </section>
-    {activeId && <AssetPanel assetId={activeId} version={version} onClose={() => setActiveId(null)} />}
+    {activeId && <AssetPanel assetId={activeId} version={version} onClose={() => setActiveId(null)}
+      navigation={{ ids: images.map((image) => image.asset.id), total: summary?.images ?? null,
+        hasMore: next !== null, loadMore: () => void loadMore(), onOpen: setActiveId }} />}
   </div>;
 }

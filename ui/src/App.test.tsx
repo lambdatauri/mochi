@@ -221,6 +221,8 @@ it("shows images and their details without exposing file paths to image URLs", a
           contentHash: "blake3:ab:12",
           byteLength: 12,
           discoveredAt: "2026-09-24T00:00:00.000Z",
+          orphaned: false,
+          displayPath: "/photos/2026/IMG_0001.CR2",
           locations: [
             { sourcePath: "/photos", relativePath: "2026/IMG_0001.CR2", byteLength: 12, availability: "online" },
             { sourcePath: "/photos", relativePath: "copy/IMG_0001.CR2", byteLength: 12, availability: "missing" },
@@ -259,6 +261,14 @@ it("shows images and their details without exposing file paths to image URLs", a
     "mochi-preview://localhost/preview/a1",
   );
   expect(await screen.findByText(/1 image · 1 duplicate/)).toBeInTheDocument();
+
+  // The details image opens the full-window viewer over the Library's images.
+  await userEvent.click(screen.getByRole("button", { name: "Open full window" }));
+  const viewer = screen.getByRole("dialog", { name: "IMG_0001.CR2" });
+  expect(within(viewer).getByText("IMG_0001.CR2 · 1 of 1")).toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByText("Canon EOS 5D")).toBeInTheDocument();
 });
 
 it("applies the system accent per theme and keeps the built-in one when absent", async () => {

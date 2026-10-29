@@ -291,7 +291,8 @@ export function LibraryView({
             </div>
           </div>} />
     </div>
-    {activeId && <AssetPanel assetId={activeId} version={dashboard} onClose={() => setActiveId(null)} />}
+    {activeId && <AssetPanel assetId={activeId} version={dashboard} onClose={() => setActiveId(null)}
+      navigation={{ ids: assets.map((asset) => asset.id), total, hasMore, loadMore, onOpen: setActiveId }} />}
     {dialog && <Dialog title={dialog === "create" ? "Create group" : "Add to group"} onClose={() => { if (!pending) setDialog(null); }}>
       {dialog === "create" ? <><label className="form-field">Name
         <input aria-label="Group name" value={name} maxLength={120} onChange={(event) => setName(event.target.value)} />

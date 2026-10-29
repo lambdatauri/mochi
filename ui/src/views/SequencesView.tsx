@@ -123,7 +123,9 @@ export function SequencesView({ sequenceId, onOpenSequence, onOpenGroup }: {
           empty={<p className="muted">No photos in this sequence.</p>} />
       </>}
     </div>
-    {activeId && <AssetPanel assetId={activeId} version={sequence} onClose={() => setActiveId(null)} />}
+    {activeId && <AssetPanel assetId={activeId} version={sequence} onClose={() => setActiveId(null)}
+      navigation={sequence ? { ids: assets.map((asset) => asset.id), total: sequence.assetIds.length,
+        hasMore: assets.length < sequence.assetIds.length, loadMore, onOpen: setActiveId } : undefined} />}
     {naming && <Dialog title="Create group from sequence" onClose={() => { if (!pending) setNaming(false); }}>
       <label>Group name<input value={name} maxLength={120} disabled={pending} autoFocus
         onChange={(event) => setName(event.target.value)}
