@@ -4,6 +4,7 @@ import { api, errorMessage, onAiSetupProgress, onStorageMoveProgress, type Stora
 import type { AiSetupProgressDto } from "../bindings/AiSetupProgressDto";
 import type { AiSetupResultDto } from "../bindings/AiSetupResultDto";
 import type { BackendOptionDto } from "../bindings/BackendOptionDto";
+import type { HashingSettingsDto } from "../bindings/HashingSettingsDto";
 import type { ModelProfileDto } from "../bindings/ModelProfileDto";
 import type { RequiredFileDto } from "../bindings/RequiredFileDto";
 import type { StorageDto } from "../bindings/StorageDto";
@@ -321,6 +322,52 @@ function HardwareSection({ setup, download }: { setup: AiSetup; download: AiDown
   );
 }
 
+const AUTOMATIC = "automatic";
+
+function IndexingSection() {
+  const [hashing, setHashing] = useState<HashingSettingsDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.hashingSettings().then((loaded) => { if (active) setHashing(loaded); },
+      (reason: unknown) => { if (active) setError(errorMessage(reason)); });
+    return () => { active = false; };
+  }, []);
+
+  const choose = async (value: string) => {
+    setSaving(true);
+    try {
+      setHashing(await api.setHashStreams(value === AUTOMATIC ? null : Number(value)));
+      setError(null);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="settings-section" aria-labelledby="indexing-title">
+      <h2 id="indexing-title">Indexing</h2>
+      <p className="muted">How many photos Mochi reads and fingerprints at once. More is faster on
+        solid-state drives but leaves less of the computer for other work. Spinning and network
+        drives are always read one photo at a time.</p>
+      {error !== null && <p className="form-error" role="alert">{error}</p>}
+      {hashing !== null && <label className="form-field">Files read at once
+        <select value={hashing.streams ?? AUTOMATIC} disabled={saving}
+          onChange={(event) => void choose(event.target.value)}>
+          <option value={AUTOMATIC}>Automatic ({hashing.automatic}, about half the processor)</option>
+          {Array.from({ length: hashing.max }, (_, index) => index + 1).map((streams) =>
+            <option key={streams} value={streams}>{streams}</option>)}
+        </select>
+      </label>}
+      <p className="muted small">Changes apply right away, including to indexing in progress.</p>
+    </section>
+  );
+}
+
 const FOLDER_TEXT: Record<StorageKind, { title: string; description: string }> = {
   cache: {
     title: "Cache folder",
@@ -517,6 +564,7 @@ export function SettingsView() {
     <Appearance />
     <ModelSection setup={setup} download={download} />
     <HardwareSection setup={setup} download={download} />
+    <IndexingSection />
     <StorageSection />
     {download.dialog}
   </section>;

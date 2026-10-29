@@ -27,6 +27,9 @@ pub struct Settings {
     pub backend: BackendPreference,
     pub active_model_profile: Option<String>,
     pub analysis_paused: bool,
+    /// Simultaneous hash streams chosen by the user; `None` sizes them for
+    /// the computer.
+    pub hash_streams: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -35,6 +38,7 @@ pub struct SettingsPatch {
     pub backend: Option<BackendPreference>,
     pub active_model_profile: Option<Option<String>>,
     pub analysis_paused: Option<bool>,
+    pub hash_streams: Option<Option<u32>>,
 }
 
 /// A folder the user may move out of its platform default (plan §5.2).
@@ -123,6 +127,7 @@ pub(crate) fn read_settings(connection: &Connection) -> Result<Settings, DbError
         backend: setting(connection, "backend", BackendPreference::Cpu)?,
         active_model_profile: setting(connection, "active_model_profile", None::<String>)?,
         analysis_paused: setting(connection, "analysis_paused", false)?,
+        hash_streams: setting(connection, "hash_streams", None::<u32>)?,
     })
 }
 
@@ -148,6 +153,9 @@ impl Database {
         }
         if let Some(value) = patch.analysis_paused {
             put("analysis_paused", serde_json::to_value(value)?)?;
+        }
+        if let Some(value) = patch.hash_streams {
+            put("hash_streams", serde_json::to_value(value)?)?;
         }
         transaction.commit()?;
         self.settings()
@@ -238,6 +246,7 @@ mod tests {
             backend: Some(BackendPreference::Cuda),
             active_model_profile: Some(Some("bonsai".into())),
             analysis_paused: Some(true),
+            hash_streams: Some(Some(6)),
         })
         .unwrap();
         assert_eq!(
@@ -246,9 +255,16 @@ mod tests {
                 theme: Theme::Dark,
                 backend: BackendPreference::Cuda,
                 active_model_profile: Some("bonsai".into()),
-                analysis_paused: true
+                analysis_paused: true,
+                hash_streams: Some(6),
             }
         );
+        db.update_settings(SettingsPatch {
+            hash_streams: Some(None),
+            ..SettingsPatch::default()
+        })
+        .unwrap();
+        assert_eq!(db.settings().unwrap().hash_streams, None);
         db.connection
             .execute(
                 "UPDATE settings SET value = 'invalid' WHERE key = 'theme'",

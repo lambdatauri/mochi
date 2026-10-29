@@ -878,6 +878,19 @@ dto! {
 }
 
 dto! {
+    /// Simultaneous hash streams as the Settings screen offers them. Rust
+    /// decides the automatic value and the allowed range.
+    pub struct HashingSettingsDto {
+        /// The user's choice; `null` follows `automatic`.
+        pub streams: Option<u32>,
+        /// Streams used when no choice is made: half the logical CPUs.
+        pub automatic: u32,
+        /// The most streams allowed: one per logical CPU.
+        pub max: u32,
+    }
+}
+
+dto! {
     pub struct GpuDto {
         pub name: Option<String>,
         #[ts(type = "number | null")]

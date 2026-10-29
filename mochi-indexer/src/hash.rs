@@ -3,12 +3,17 @@
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::Path;
+use std::sync::mpsc::sync_channel;
+use std::thread;
 use std::time::SystemTime;
 
 use mochi_core::{ContentHash, ContentHasher};
 use thiserror::Error;
 
 const BUFFER_SIZE: usize = 1024 * 1024;
+/// One buffer is hashed while the next is read, so a stream keeps a read in
+/// flight instead of alternating between the disk and the CPU.
+const BUFFERS: usize = 2;
 
 #[derive(Debug, Error)]
 pub enum HashError {
@@ -43,19 +48,7 @@ impl ContentHasher for StreamingContentHasher {
             return Err(HashError::NotRegularFile);
         }
         let before_modified = before.modified()?;
-        let mut hasher = blake3::Hasher::new();
-        let mut buffer = [0_u8; BUFFER_SIZE];
-        let mut bytes_read = 0_u64;
-
-        loop {
-            let count = file.read(&mut buffer)?;
-            if count == 0 {
-                break;
-            }
-            hasher.update(&buffer[..count]);
-            bytes_read += count as u64;
-            progress(bytes_read);
-        }
+        let (hasher, bytes_read) = read_and_hash(&mut file, progress)?;
 
         // Check both the open handle and the location: either can change during a scan.
         let after_handle = file.metadata()?;
@@ -72,6 +65,54 @@ impl ContentHasher for StreamingContentHasher {
             bytes_read,
         ))
     }
+}
+
+/// Read on the calling thread and hash on a second one, passing filled
+/// buffers forward and empty ones back.
+fn read_and_hash(
+    file: &mut File,
+    progress: &mut dyn FnMut(u64),
+) -> io::Result<(blake3::Hasher, u64)> {
+    let (filled_tx, filled_rx) = sync_channel::<(Vec<u8>, usize)>(BUFFERS);
+    let (empty_tx, empty_rx) = sync_channel::<Vec<u8>>(BUFFERS);
+    for _ in 0..BUFFERS {
+        empty_tx
+            .send(vec![0_u8; BUFFER_SIZE])
+            .expect("the receiver is alive");
+    }
+    thread::scope(|scope| {
+        let hashing = scope.spawn(move || {
+            let mut hasher = blake3::Hasher::new();
+            for (buffer, count) in filled_rx {
+                hasher.update(&buffer[..count]);
+                // The reader stops taking buffers once it reaches the end.
+                let _ = empty_tx.send(buffer);
+            }
+            hasher
+        });
+        let mut bytes_read = 0_u64;
+        let read = loop {
+            let Ok(mut buffer) = empty_rx.recv() else {
+                // The hashing thread panicked; joining below resumes it.
+                break Ok(());
+            };
+            let count = match file.read(&mut buffer) {
+                Ok(0) => break Ok(()),
+                Ok(count) => count,
+                Err(error) => break Err(error),
+            };
+            if filled_tx.send((buffer, count)).is_err() {
+                break Ok(());
+            }
+            bytes_read += count as u64;
+            progress(bytes_read);
+        };
+        drop(filled_tx);
+        let hasher = hashing
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        read.map(|()| (hasher, bytes_read))
+    })
 }
 
 fn changed(before: &Metadata, before_modified: SystemTime, after: &Metadata) -> io::Result<bool> {
@@ -109,6 +150,29 @@ mod tests {
 
         fs::rename(&first, &renamed).unwrap();
         assert_eq!(original, hasher.hash_path(&renamed, &mut |_| {}).unwrap());
+    }
+
+    #[test]
+    fn pipelined_reads_hash_chunks_in_order() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("varied.raw");
+        let bytes = (0..5 * 1024 * 1024 + 3)
+            .map(|index: usize| (index % 251) as u8)
+            .collect::<Vec<_>>();
+        fs::write(&path, &bytes).unwrap();
+
+        let hash = StreamingContentHasher
+            .hash_path(&path, &mut |_| {})
+            .unwrap();
+        assert_eq!(hash.digest, *blake3::hash(&bytes).as_bytes());
+
+        let empty = directory.path().join("empty.raw");
+        fs::write(&empty, []).unwrap();
+        let hash = StreamingContentHasher
+            .hash_path(&empty, &mut |_| {})
+            .unwrap();
+        assert_eq!(hash.digest, *blake3::hash(&[]).as_bytes());
+        assert_eq!(hash.byte_length, 0);
     }
 
     #[test]

@@ -297,9 +297,10 @@ Before its hash is known, a discovered location is shown in the UI as a provisio
 
 Use a bounded buffer with source-aware concurrency:
 
-- At most four simultaneous hash streams globally.
-- At most one hash stream per physical volume that is rotational or whose medium the platform does not report, and up to four on a solid-state volume (ADR 0016).
-- Configurable concurrency for SSD-heavy systems.
+- Simultaneous hash streams scale with the computer: by default one per two logical CPUs, rounded up and at least two, so hashing alone uses about half the processor (ADR 0022).
+- At most one hash stream per physical volume that is rotational or whose medium the platform does not report; a solid-state volume may use every stream (ADR 0016, ADR 0022).
+- The stream count is configurable in Settings from one up to the number of logical CPUs, and a change applies to hashing in progress.
+- Each stream reads the next buffer while the previous one is hashed.
 - Progress reported per folder as files hashed out of files found, with a percentage (ADR 0012); byte progress is future work.
 - Pause/resume per folder, persisted across restarts, with every completed hash persisted immediately (ADR 0012).
 

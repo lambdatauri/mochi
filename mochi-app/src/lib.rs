@@ -20,7 +20,7 @@ pub mod shell;
 mod sources;
 mod storage;
 
-pub use hashing::HashJobHandler;
+pub use hashing::{HashJobHandler, hash_limits};
 pub use preview::{
     ConversionJobHandler, PreviewJobHandler, ProcessPreviewGenerator, WorkerCommand,
 };
@@ -36,29 +36,37 @@ use mochi_cache::PreviewCache;
 use mochi_core::JobKind;
 use mochi_core::preview::PreviewGenerator;
 use mochi_db::DatabaseWriter;
-use mochi_indexer::{HashLimiter, HashLimits};
+use mochi_indexer::{HashLimiter, HashLimits, host_parallelism};
 use mochi_jobs::{Clock, JobRunner, RunnerConfig, RunnerError};
 
 /// Worker counts for the indexing job kinds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct IndexingConcurrency {
     /// Sources reconciled at once.
     pub scans: usize,
-    /// Hashing workers; streams are further bounded by [`HashLimits`].
+    /// Hashing workers; streams are further bounded by `hash_limiter`.
     pub hashes: usize,
-    pub hash_limits: HashLimits,
+    /// Shared with the settings commands so a new limit applies at once.
+    pub hash_limiter: Arc<HashLimiter>,
+}
+
+impl IndexingConcurrency {
+    #[must_use]
+    pub fn with_hash_limits(limits: HashLimits) -> Self {
+        Self {
+            scans: 1,
+            // Enough workers for the most streams a user can choose, since the
+            // limit can rise while running. A worker blocked on a busy volume
+            // holds no stream, so one extra worker keeps another volume busy.
+            hashes: HashLimits::max_streams(host_parallelism()).max(limits.global) + 1,
+            hash_limiter: Arc::new(HashLimiter::new(limits)),
+        }
+    }
 }
 
 impl Default for IndexingConcurrency {
     fn default() -> Self {
-        let hash_limits = HashLimits::default();
-        Self {
-            scans: 1,
-            // A worker blocked on a busy volume holds no stream, so one extra
-            // worker keeps another volume busy.
-            hashes: hash_limits.global + 1,
-            hash_limits,
-        }
+        Self::with_hash_limits(HashLimits::default())
     }
 }
 
@@ -86,7 +94,7 @@ pub fn indexing_runner(
         concurrency.hashes,
         Arc::new(HashJobHandler::new(
             writer.clone(),
-            Arc::new(HashLimiter::new(concurrency.hash_limits)),
+            concurrency.hash_limiter,
         )),
     )?;
     Ok((runner, SourceService::new(writer, clock, waker)))

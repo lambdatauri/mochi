@@ -10,7 +10,7 @@ mod reconcile;
 mod walk;
 
 pub use hash::{HashError, StreamingContentHasher};
-pub use limiter::{HashLimiter, HashLimits, HashPermit};
+pub use limiter::{HashLimiter, HashLimits, HashPermit, host_parallelism};
 pub use reconcile::{
     HashJobError, HashOutcome, ReconcileCounts, ReconcileError, ReconcileOutcome, SourceScan,
     hash_location, reconcile_source,

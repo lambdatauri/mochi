@@ -33,6 +33,8 @@ const COMMANDS: &[&str] = &[
     "list_jobs",
     "get_settings",
     "update_settings",
+    "get_hashing_settings",
+    "set_hash_streams",
     "get_system_capabilities",
     "list_model_profiles",
     "activate_model",

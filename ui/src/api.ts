@@ -18,6 +18,7 @@ import type { ExportedDatabaseDto } from "./bindings/ExportedDatabaseDto";
 import type { GroupCursorDto } from "./bindings/GroupCursorDto";
 import type { GroupDetailDto } from "./bindings/GroupDetailDto";
 import type { GroupPageDto } from "./bindings/GroupPageDto";
+import type { HashingSettingsDto } from "./bindings/HashingSettingsDto";
 import type { AssetTileDto } from "./bindings/AssetTileDto";
 import type { DuplicatePageDto } from "./bindings/DuplicatePageDto";
 import type { LegacyFoldersDto } from "./bindings/LegacyFoldersDto";
@@ -86,6 +87,9 @@ export const api = {
   assetsById: (ids: string[]) => invoke<AssetTileDto[]>("list_assets_by_id", { ids }),
   getSettings: () => invoke<SettingsDto>("get_settings"),
   updateSettings: (settings: SettingsDto) => invoke<SettingsDto>("update_settings", { settings }),
+  hashingSettings: () => invoke<HashingSettingsDto>("get_hashing_settings"),
+  /** `null` sizes hashing for this computer. */
+  setHashStreams: (streams: number | null) => invoke<HashingSettingsDto>("set_hash_streams", { streams }),
   capabilities: () => invoke<SystemCapabilitiesDto>("get_system_capabilities"),
   modelProfiles: () => invoke<ModelProfileDto[]>("list_model_profiles"),
   activateModel: (id: string) => invoke<null>("activate_model", { id }),

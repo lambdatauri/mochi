@@ -10,6 +10,7 @@ use mochi_db::{
     AnalysisProgress, BackendPreference, DatabaseWriter, DbError, JobOrigin, LibraryFilter,
     ModelProfileRecord, PooledReader, RuntimeRecord, SettingsPatch, Theme,
 };
+use mochi_indexer::{HashLimits, host_parallelism};
 use mochi_inference::artifacts::{ArtifactKind, BONSAI_MODEL_IDENTITY};
 use mochi_inference::{
     Backend, CATALOG, PROMPT_VERSION, RuntimeStatus, RuntimeTarget, catalog_for, setup,
@@ -21,8 +22,8 @@ use tauri_plugin_dialog::DialogExt;
 use crate::analysis::{BONSAI_PROFILE_ID, RuntimeMonitor, active_model_identity, files_json};
 use crate::ipc::{
     AiSetupProgressDto, AiSetupResultDto, AnalysisRequestDto, AnalysisScopeDto, AnalysisStatusDto,
-    BackendDto, BackendOptionDto, GpuDto, ModelProfileDto, ModelStateDto, RequiredFileDto,
-    RuntimeStateDto, SettingsDto, SystemCapabilitiesDto, ThemeDto,
+    BackendDto, BackendOptionDto, GpuDto, HashingSettingsDto, ModelProfileDto, ModelStateDto,
+    RequiredFileDto, RuntimeStateDto, SettingsDto, SystemCapabilitiesDto, ThemeDto,
 };
 use crate::shell::{AppState, CommandResult, parse_id, read};
 
@@ -337,6 +338,48 @@ pub async fn update_settings(
         restart_runtime(&state).await;
     }
     Ok(settings_dto(saved))
+}
+
+/// Hashing streams for Settings, with the range this computer allows.
+#[tauri::command]
+pub async fn get_hashing_settings(state: State<'_, AppState>) -> CommandResult<HashingSettingsDto> {
+    read(&state, |reader| reader.settings())
+        .await
+        .map(|settings| hashing_settings_dto(settings.hash_streams))
+}
+
+/// Save the number of simultaneous hash streams, or `None` to size them for
+/// this computer. The new limit applies to hashing already in progress.
+#[tauri::command]
+pub async fn set_hash_streams(
+    state: State<'_, AppState>,
+    streams: Option<u32>,
+) -> CommandResult<HashingSettingsDto> {
+    let max = HashLimits::max_streams(host_parallelism());
+    if streams.is_some_and(|streams| streams == 0 || streams as usize > max) {
+        return Err("invalid number of hashing streams".to_owned());
+    }
+    let saved = write(&state, move |db| {
+        db.update_settings(SettingsPatch {
+            hash_streams: Some(streams),
+            ..SettingsPatch::default()
+        })
+    })
+    .await?;
+    state
+        .hash_limiter
+        .set_limits(crate::hash_limits(saved.hash_streams));
+    Ok(hashing_settings_dto(saved.hash_streams))
+}
+
+fn hashing_settings_dto(streams: Option<u32>) -> HashingSettingsDto {
+    let parallelism = host_parallelism();
+    let count = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
+    HashingSettingsDto {
+        streams,
+        automatic: count(HashLimits::automatic(parallelism).global),
+        max: count(HashLimits::max_streams(parallelism)),
+    }
 }
 
 /// The detected hardware, probed once per launch (`nvidia-smi` can take

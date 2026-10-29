@@ -237,6 +237,26 @@ it("keeps a saved backend when the theme changes afterwards", async () => {
   }));
 });
 
+it("sizes hashing automatically and saves a chosen number of files read at once", async () => {
+  respond({
+    get_settings: () => settings,
+    get_system_capabilities: () => capabilities,
+    list_model_profiles: () => [],
+    get_hashing_settings: () => ({ streams: null, automatic: 4, max: 8 }),
+    set_hash_streams: (args) => ({ streams: (args as { streams: number | null }).streams, automatic: 4, max: 8 }),
+  });
+  render(<ThemeProvider><ToastProvider><SettingsView /></ToastProvider></ThemeProvider>);
+  const select = await screen.findByRole("combobox", { name: /Files read at once/ });
+  expect(select).toHaveValue("automatic");
+  expect(within(select).getAllByRole("option")).toHaveLength(9);
+  const user = userEvent.setup();
+  await user.selectOptions(select, "8");
+  expect(invoke).toHaveBeenCalledWith("set_hash_streams", { streams: 8 });
+  await waitFor(() => expect(select).toHaveValue("8"));
+  await user.selectOptions(select, "automatic");
+  expect(invoke).toHaveBeenLastCalledWith("set_hash_streams", { streams: null });
+});
+
 it("installs a missing CUDA runtime from the hardware card and lists what was not found", async () => {
   const withGpu: SystemCapabilitiesDto = {
     ...capabilities,

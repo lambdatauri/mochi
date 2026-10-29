@@ -1,6 +1,7 @@
 //! Source-aware bound on simultaneous hash streams (implementation plan §3.2).
 
 use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -20,19 +21,71 @@ pub struct HashLimits {
 }
 
 impl Default for HashLimits {
-    /// Spinning and unknown disks are read one file at a time so they never
-    /// seek between streams. Solid-state disks need several reads in flight
-    /// to approach their bandwidth, especially behind a USB bridge.
+    /// Sized for this computer; see [`HashLimits::automatic`].
     fn default() -> Self {
-        Self {
-            global: 4,
-            per_volume: 1,
-            per_solid_state_volume: 4,
-        }
+        Self::automatic(host_parallelism())
     }
 }
 
+/// Logical CPUs available to the process, or one if the platform cannot say.
+#[must_use]
+pub fn host_parallelism() -> usize {
+    std::thread::available_parallelism().map_or(1, NonZeroUsize::get)
+}
+
 impl HashLimits {
+    /// The fewest streams Mochi uses, so reading one file overlaps another
+    /// even on a single-core machine.
+    pub const MIN_STREAMS: usize = 2;
+
+    /// `streams` in total and on one solid-state volume. Spinning and unknown
+    /// disks are still read one file at a time so they never seek between
+    /// streams; solid-state disks need several reads in flight to approach
+    /// their bandwidth, especially behind a USB bridge.
+    #[must_use]
+    pub const fn with_streams(streams: usize) -> Self {
+        Self {
+            global: streams,
+            per_volume: 1,
+            per_solid_state_volume: streams,
+        }
+    }
+
+    /// One stream per two logical CPUs, rounded up. Each stream hashes on at
+    /// most one core while its reads overlap, so hashing alone keeps about
+    /// half the machine busy and leaves the rest responsive.
+    #[must_use]
+    pub const fn automatic(parallelism: usize) -> Self {
+        let streams = parallelism.div_ceil(2);
+        Self::with_streams(if streams < Self::MIN_STREAMS {
+            Self::MIN_STREAMS
+        } else {
+            streams
+        })
+    }
+
+    /// The most streams a user may configure: one per logical CPU.
+    #[must_use]
+    pub const fn max_streams(parallelism: usize) -> usize {
+        if parallelism < Self::MIN_STREAMS {
+            Self::MIN_STREAMS
+        } else {
+            parallelism
+        }
+    }
+
+    /// Limits below one are raised to one so progress is always possible.
+    const fn normalized(self) -> Self {
+        const fn at_least_one(value: usize) -> usize {
+            if value == 0 { 1 } else { value }
+        }
+        Self {
+            global: at_least_one(self.global),
+            per_volume: at_least_one(self.per_volume),
+            per_solid_state_volume: at_least_one(self.per_solid_state_volume),
+        }
+    }
+
     #[must_use]
     pub const fn for_medium(&self, medium: StorageMedium) -> usize {
         match medium {
@@ -42,8 +95,9 @@ impl HashLimits {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Active {
+    limits: HashLimits,
     total: usize,
     per_volume: HashMap<u64, usize>,
 }
@@ -51,7 +105,6 @@ struct Active {
 /// Grants permits to hash; a permit is released when dropped.
 #[derive(Debug)]
 pub struct HashLimiter {
-    limits: HashLimits,
     active: Mutex<Active>,
     released: Condvar,
 }
@@ -61,19 +114,25 @@ impl HashLimiter {
     #[must_use]
     pub fn new(limits: HashLimits) -> Self {
         Self {
-            limits: HashLimits {
-                global: limits.global.max(1),
-                per_volume: limits.per_volume.max(1),
-                per_solid_state_volume: limits.per_solid_state_volume.max(1),
-            },
-            active: Mutex::new(Active::default()),
+            active: Mutex::new(Active {
+                limits: limits.normalized(),
+                total: 0,
+                per_volume: HashMap::new(),
+            }),
             released: Condvar::new(),
         }
     }
 
     #[must_use]
     pub fn limits(&self) -> HashLimits {
-        self.limits
+        self.lock().limits
+    }
+
+    /// Apply new limits without a restart. Raising them wakes blocked
+    /// callers; lowering them lets streams already running finish.
+    pub fn set_limits(&self, limits: HashLimits) {
+        self.lock().limits = limits.normalized();
+        self.released.notify_all();
     }
 
     pub fn try_acquire(&self, volume: u64, medium: StorageMedium) -> Option<HashPermit<'_>> {
@@ -112,7 +171,7 @@ impl HashLimiter {
         medium: StorageMedium,
     ) -> Option<HashPermit<'_>> {
         let on_volume = active.per_volume.get(&volume).copied().unwrap_or(0);
-        if active.total >= self.limits.global || on_volume >= self.limits.for_medium(medium) {
+        if active.total >= active.limits.global || on_volume >= active.limits.for_medium(medium) {
             return None;
         }
         active.total += 1;
@@ -274,8 +333,47 @@ mod tests {
     }
 
     #[test]
+    fn automatic_limits_use_half_the_logical_cpus() {
+        assert_eq!(HashLimits::automatic(1).global, 2);
+        assert_eq!(HashLimits::automatic(4).global, 2);
+        assert_eq!(HashLimits::automatic(7).global, 4);
+        let limits = HashLimits::automatic(16);
+        assert_eq!(limits, HashLimits::with_streams(8));
+        assert_eq!(limits.per_solid_state_volume, 8);
+        assert_eq!(limits.per_volume, 1, "spinning disks stay sequential");
+        assert_eq!(HashLimits::max_streams(1), 2);
+        assert_eq!(HashLimits::max_streams(16), 16);
+    }
+
+    #[test]
+    fn raising_limits_wakes_blocked_callers() {
+        let limiter = HashLimiter::new(HashLimits::with_streams(1));
+        let _held = limiter.try_acquire(1, SolidState).unwrap();
+        let cancel = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let waiter = scope.spawn(|| limiter.acquire(1, SolidState, &cancel).is_some());
+            thread::sleep(Duration::from_millis(20));
+            limiter.set_limits(HashLimits::with_streams(2));
+            assert!(waiter.join().unwrap());
+        });
+    }
+
+    #[test]
+    fn lowering_limits_lets_running_streams_finish() {
+        let limiter = HashLimiter::new(HashLimits::with_streams(3));
+        let first = limiter.try_acquire(1, SolidState).unwrap();
+        let second = limiter.try_acquire(1, SolidState).unwrap();
+        limiter.set_limits(HashLimits::with_streams(1));
+        assert!(limiter.try_acquire(1, SolidState).is_none());
+        drop(first);
+        assert!(limiter.try_acquire(1, SolidState).is_none());
+        drop(second);
+        assert!(limiter.try_acquire(1, SolidState).is_some());
+    }
+
+    #[test]
     fn blocked_acquire_returns_when_cancelled() {
-        let limiter = HashLimiter::new(HashLimits::default());
+        let limiter = HashLimiter::new(HashLimits::with_streams(4));
         let _held = limiter.try_acquire(1, Rotational).unwrap();
         let cancel = AtomicBool::new(false);
         thread::scope(|scope| {

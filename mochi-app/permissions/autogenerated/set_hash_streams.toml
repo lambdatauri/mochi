@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-hash-streams"
+description = "Enables the set_hash_streams command without any pre-configured scope."
+commands.allow = ["set_hash_streams"]
+
+[[permission]]
+identifier = "deny-set-hash-streams"
+description = "Denies the set_hash_streams command without any pre-configured scope."
+commands.deny = ["set_hash_streams"]

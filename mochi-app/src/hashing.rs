@@ -8,13 +8,29 @@ use std::sync::{Arc, Mutex, PoisonError};
 use mochi_core::{PathCodec, StorageMedium};
 use mochi_db::{DatabaseWriter, DbError, SourceRecord, WriterError, hash_request_from_payload};
 use mochi_indexer::{
-    HashJobError, HashLimiter, HashOutcome, StreamingContentHasher, hash_location,
+    HashJobError, HashLimiter, HashLimits, HashOutcome, StreamingContentHasher, hash_location,
+    host_parallelism,
 };
 use mochi_jobs::{JobContext, JobHandler, JobOutcome};
 use mochi_platform::{
     NativeFileIdentityProvider, NativePathCodec, path_from_key, storage_medium, volume_key,
 };
 use uuid::Uuid;
+
+/// Limits for the streams chosen in Settings, or sized for this computer when
+/// none were chosen. A stored choice above this computer's maximum, such as
+/// one carried over from a larger machine, is lowered to it.
+#[must_use]
+pub fn hash_limits(streams: Option<u32>) -> HashLimits {
+    match streams {
+        None => HashLimits::default(),
+        Some(streams) => HashLimits::with_streams(
+            usize::try_from(streams)
+                .unwrap_or(usize::MAX)
+                .clamp(1, HashLimits::max_streams(host_parallelism())),
+        ),
+    }
+}
 
 /// Hashes one location per job, bounded per physical volume by a shared
 /// [`HashLimiter`]. Outcome messages are persisted, so they never name a path.
@@ -138,5 +154,21 @@ impl JobHandler for HashJobHandler {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mochi_indexer::{HashLimits, host_parallelism};
+
+    use super::hash_limits;
+
+    #[test]
+    fn stored_streams_are_kept_within_this_computer() {
+        let max = HashLimits::max_streams(host_parallelism());
+        assert_eq!(hash_limits(None), HashLimits::default());
+        assert_eq!(hash_limits(Some(1)), HashLimits::with_streams(1));
+        assert_eq!(hash_limits(Some(0)), HashLimits::with_streams(1));
+        assert_eq!(hash_limits(Some(u32::MAX)), HashLimits::with_streams(max));
     }
 }

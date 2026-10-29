@@ -14,6 +14,7 @@ use mochi_db::{
     Database, DatabaseWriter, DbError, FacetIndex, PreviewRecord, ReadPool, ReadPoolOptions,
     SourceRemovalMode, WriterError,
 };
+use mochi_indexer::HashLimiter;
 use mochi_inference::InferenceService;
 use mochi_jobs::{
     Clock, JobWaker, RunnerConfig, RunnerControl, ShutdownTrigger, SystemClock, shutdown_channel,
@@ -61,6 +62,8 @@ pub struct AppState {
     pub(crate) storage: StorageFolders,
     pub(crate) storage_control: Arc<crate::storage::StorageControl>,
     pub(crate) legacy_folders: crate::legacy_folders::LegacyStatus,
+    /// Bounds hashing; Settings changes it while jobs run.
+    pub(crate) hash_limiter: Arc<HashLimiter>,
     sources: SourceService,
     /// Offline reasons and re-attach candidates from the source monitor.
     availability: SourceAvailability,
@@ -573,6 +576,9 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     let legacy_folders = legacy.status;
     let storage = storage_folders(&database, &paths);
     std::fs::create_dir_all(&storage.cache.path)?;
+    let hash_streams = database
+        .settings()
+        .map_or(None, |settings| settings.hash_streams);
     let (writer, _thread) = DatabaseWriter::spawn(database)?;
     let reads = ReadPool::open(&database_path, ReadPoolOptions::default())?;
     let ready = app.clone();
@@ -591,11 +597,13 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         models_dir: storage.models.path.clone(),
     };
 
+    let concurrency = IndexingConcurrency::with_hash_limits(crate::hash_limits(hash_streams));
+    let hash_limiter = concurrency.hash_limiter.clone();
     let (mut runner, sources) = indexing_runner(
         writer.clone(),
         RunnerConfig::default(),
         Arc::new(SystemClock),
-        IndexingConcurrency::default(),
+        concurrency,
     )?;
     let worker = worker_path();
     if !worker.is_file() {
@@ -689,6 +697,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         downloads: Arc::default(),
         storage,
         storage_control: Arc::default(),
+        hash_limiter,
         legacy_folders,
         sources,
         availability,
@@ -778,6 +787,8 @@ pub fn run() {
             commands::list_jobs,
             ai_commands::get_settings,
             ai_commands::update_settings,
+            ai_commands::get_hashing_settings,
+            ai_commands::set_hash_streams,
             ai_commands::get_system_capabilities,
             ai_commands::list_model_profiles,
             ai_commands::activate_model,
