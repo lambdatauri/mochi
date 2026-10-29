@@ -1,8 +1,8 @@
-# Loupe
+# Mochi
 
 **Find and organize your RAW photos with local AI.**
 
-Loupe is a desktop photography library manager built with Rust, Tauri, and React. It indexes RAW and DNG files, generates previews, and uses local image analysis to make your library searchable without changing your original photos.
+Mochi is a desktop photography library manager built with Rust, Tauri, and React. It indexes RAW and DNG files, generates previews, and uses local image analysis to make your library searchable without changing your original photos.
 
 ## Features
 
@@ -16,7 +16,7 @@ Loupe is a desktop photography library manager built with Rust, Tauri, and React
 
 ## Project status
 
-Loupe is under active development. The current application version is **0.5.0**, and Windows 11 x64 is the first release target. Native Windows installer scripts are included; macOS and Linux packaging remain later milestones.
+Mochi is under active development. The current application version is **0.5.0**, and Windows 11 x64 is the first release target. Native Windows installer scripts are included; macOS and Linux packaging remain later milestones.
 
 Packaging and end-to-end smoke tests are required before a platform or inference backend is certified. CUDA feasibility results apply to the tested configuration; CPU remains a quality-unverified fallback. The original inference quality gate used JPEG previews, so the newer WebP pipeline needs a quality recheck before release certification.
 
@@ -26,9 +26,9 @@ The MVP focuses on proprietary RAW and DNG files. JPEG, HEIC, and TIFF indexing,
 
 - Image analysis runs locally. Photo content is not sent to a cloud inference service.
 - Application, model, and runtime downloads require user approval.
-- Original image bytes are never modified. Loupe keeps its index, previews, and analysis separately.
-- Loupe does not access Lightroom `.lrcat` databases or embed metadata into original images.
-- The XMP write-back design permits only opt-in, conflict-aware sidecar updates for proprietary RAW files, preserving metadata Loupe did not write. DNG synchronization is import-only.
+- Original image bytes are never modified. Mochi keeps its index, previews, and analysis separately.
+- Mochi does not access Lightroom `.lrcat` databases or embed metadata into original images.
+- The XMP write-back design permits only opt-in, conflict-aware sidecar updates for proprietary RAW files, preserving metadata Mochi did not write. DNG synchronization is import-only.
 
 ## Build on Windows
 
@@ -44,8 +44,8 @@ Prerequisites:
 Clone with the LibRaw submodule:
 
 ```sh
-git clone --recurse-submodules https://github.com/jparadasb/loupe.git
-cd loupe
+git clone --recurse-submodules https://github.com/jparadasb/loupe.git mochi
+cd mochi
 ```
 
 For an existing checkout, run `git submodule update --init --recursive`.
@@ -103,12 +103,12 @@ Rust owns domain rules, persistence, background jobs, filesystem access, and inf
 
 | Area | Workspace packages |
 | --- | --- |
-| Desktop shell and presentation | `loupe-app`, `ui` |
-| Domain types and platform adapters | `loupe-core`, `loupe-platform` |
-| Persistence and background work | `loupe-db`, `loupe-jobs` |
-| Discovery, hashing, and previews | `loupe-indexer`, `loupe-cache`, `loupe-preview-worker` |
-| Local inference and artifacts | `loupe-inference` |
-| XMP interoperability | `loupe-xmp` |
+| Desktop shell and presentation | `mochi-app`, `ui` |
+| Domain types and platform adapters | `mochi-core`, `mochi-platform` |
+| Persistence and background work | `mochi-db`, `mochi-jobs` |
+| Discovery, hashing, and previews | `mochi-indexer`, `mochi-cache`, `mochi-preview-worker` |
+| Local inference and artifacts | `mochi-inference` |
+| XMP interoperability | `mochi-xmp` |
 
 ## Documentation
 

@@ -4,7 +4,7 @@ Status: accepted for implementation.
 
 **Writer.** One OS thread owns the SQLite write connection and runs commands in arrival order. Commands arrive over a bounded Tokio channel of 256 entries. Async callers await a oneshot reply. Blocking callers use `call_blocking`, for example hashing handlers on the blocking pool. A panicking command is caught: its caller sees `Stopped`, its open transaction rolls back, and the writer keeps running. The read-connection pool is not built yet.
 
-**Queue contract.** `JobRepository` lives in `loupe-core` and has async methods that return `impl Future + Send`, so `loupe-jobs` does not depend on `loupe-db`.
+**Queue contract.** `JobRepository` lives in `mochi-core` and has async methods that return `impl Future + Send`, so `mochi-jobs` does not depend on `mochi-db`.
 
 - Each kind claims separately, so each kind has its own concurrency bound.
 - Ready jobs are claimed FIFO by insertion `rowid`. The random UUID primary key made tie order nondeterministic before.
@@ -19,4 +19,4 @@ Status: accepted for implementation.
 
 Expired leases are recovered at startup and periodically. Idle workers poll, and `JobWaker` wakes them right after new jobs are persisted. Workers register for the wake-up before claiming, so a wake-up cannot be lost. Handlers must be idempotent.
 
-**Not yet done.** The full-file hashing handler combines `loupe-db`, `loupe-platform` and `loupe-indexer`, so it will be assembled in `loupe-app`. That is where the per-volume `HashLimiter` gets applied inside the hashing pool.
+**Not yet done.** The full-file hashing handler combines `mochi-db`, `mochi-platform` and `mochi-indexer`, so it will be assembled in `mochi-app`. That is where the per-volume `HashLimiter` gets applied inside the hashing pool.

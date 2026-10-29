@@ -4,7 +4,7 @@
 
 **Goal:** Let users edit descriptions, tags, and categories per image and in bulk, and administer a tag vocabulary. Edits live in a layer over immutable AI analyses and are projected into keywords, categories, and full-text search.
 
-**Architecture:** Pure layering rules live in `loupe-core::annotations`: normalization, vocabulary rules, and the projection. `loupe-db` stores the layers in a new migration. It recomputes the derived `asset_keywords`, `asset_categories`, and `search_documents` rows inside the transaction of every per-image edit. Vocabulary rules and large bulk edits instead mark assets for a persisted `search_projection` job. `loupe-app` adds that job's handler, a small `AnnotationService`, and narrow Tauri commands. The React UI adds an editor in the detail panel, multi-select with a bulk bar, and a Tags screen.
+**Architecture:** Pure layering rules live in `mochi-core::annotations`: normalization, vocabulary rules, and the projection. `mochi-db` stores the layers in a new migration. It recomputes the derived `asset_keywords`, `asset_categories`, and `search_documents` rows inside the transaction of every per-image edit. Vocabulary rules and large bulk edits instead mark assets for a persisted `search_projection` job. `mochi-app` adds that job's handler, a small `AnnotationService`, and narrow Tauri commands. The React UI adds an editor in the detail panel, multi-select with a bulk bar, and a Tags screen.
 
 **Tech Stack:** Rust 2024 (rusqlite 0.32 with bundled SQLite/FTS5, serde, thiserror, uuid, proptest for property tests), Tauri 2 with ts-rs bindings, React 19 and TypeScript 5.9 strict, Vitest and Testing Library.
 
@@ -20,7 +20,7 @@ In scope, per the spec:
 
 Deferred, because the subsystem it depends on does not exist yet. The next plan for that subsystem owns it:
 
-- Writing analyses from inference. There is no `loupe-inference` yet. `Database::record_analysis` is the entry point that the inference plan calls.
+- Writing analyses from inference. There is no `mochi-inference` yet. `Database::record_analysis` is the entry point that the inference plan calls.
 - Filling `location_keywords` from XMP. XMP import is not wired into indexing (`docs/status.md`, next step 4). The table and its projection rules are built here.
 - **Analyze missing**, **Re-analyze**, the Processing screen, and folder/source/search scopes for bulk edits. These arrive with the §7.4 analysis-scope controls.
 - The XMP write ledger and sync diff (§4.2). These arrive with the XMP write-back plan.
@@ -31,7 +31,7 @@ Deferred, because the subsystem it depends on does not exist yet. The next plan 
 
 - Stable Rust, edition 2024, `rust-version = "1.85"`. Do not use `unsafe`.
 - Typed errors with `thiserror` in libraries. Messages shown to users contain no paths, model output, or credentials.
-- Never edit an existing migration. Add `loupe-db/migrations/0008_annotations.sql` and bump `SCHEMA_VERSION` to 8.
+- Never edit an existing migration. Add `mochi-db/migrations/0008_annotations.sql` and bump `SCHEMA_VERSION` to 8.
 - SQLite is authoritative, and all writes go through `DatabaseWriter`. Reads in Tauri commands use `ReadPool`.
 - Rust owns every rule. The frontend sends edit commands and renders what Rust returns.
 - Tag normalization (plan §6.4): trim, lowercase, turn underscores into spaces, collapse whitespace, and deduplicate. The limit is 64 characters.
@@ -52,18 +52,18 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
 
 | File | Responsibility |
 |---|---|
-| `loupe-core/src/annotations.rs` (create) | Constants, `AnnotationError`, tag/category/description validation, `TagOrigin`, `EditOp`, `RuleKind`, `BulkOperation` |
-| `loupe-core/src/annotations/vocabulary.rs` (create) | `Vocabulary`, `VocabularyRule`: map chains, cycle rejection, the affected-keyword set |
-| `loupe-core/src/annotations/projection.rs` (create) | `AnnotationLayers`, `project`, `Projection`, category helpers |
-| `loupe-db/migrations/0008_annotations.sql` (create) | All new tables |
-| `loupe-db/src/annotations.rs` (create) | Loading layers, writing the projection, `record_analysis`, per-image edits |
-| `loupe-db/src/projection_queue.rs` (create) | `ProjectionJob` payload, dirty set, vocabulary rule writes, drain |
-| `loupe-db/src/bulk_edit.rs` (create) | Starting, chunking, and undoing bulk edits |
-| `loupe-db/src/annotation_views.rs` (create) | Read models: annotations, keywords, rules, impact, latest bulk edit |
-| `loupe-db/src/{lib,search,views}.rs` (modify) | Migration, errors, re-exports, search writer, projection on registration, detail |
-| `loupe-app/src/annotations.rs` (create) | `ProjectionJobHandler`, `AnnotationService` |
-| `loupe-app/src/annotation_commands.rs` (create) | Tauri commands for editing |
-| `loupe-app/src/{lib,ipc,shell}.rs`, `build.rs`, `capabilities/main.json` (modify) | Wiring, DTOs, permissions |
+| `mochi-core/src/annotations.rs` (create) | Constants, `AnnotationError`, tag/category/description validation, `TagOrigin`, `EditOp`, `RuleKind`, `BulkOperation` |
+| `mochi-core/src/annotations/vocabulary.rs` (create) | `Vocabulary`, `VocabularyRule`: map chains, cycle rejection, the affected-keyword set |
+| `mochi-core/src/annotations/projection.rs` (create) | `AnnotationLayers`, `project`, `Projection`, category helpers |
+| `mochi-db/migrations/0008_annotations.sql` (create) | All new tables |
+| `mochi-db/src/annotations.rs` (create) | Loading layers, writing the projection, `record_analysis`, per-image edits |
+| `mochi-db/src/projection_queue.rs` (create) | `ProjectionJob` payload, dirty set, vocabulary rule writes, drain |
+| `mochi-db/src/bulk_edit.rs` (create) | Starting, chunking, and undoing bulk edits |
+| `mochi-db/src/annotation_views.rs` (create) | Read models: annotations, keywords, rules, impact, latest bulk edit |
+| `mochi-db/src/{lib,search,views}.rs` (modify) | Migration, errors, re-exports, search writer, projection on registration, detail |
+| `mochi-app/src/annotations.rs` (create) | `ProjectionJobHandler`, `AnnotationService` |
+| `mochi-app/src/annotation_commands.rs` (create) | Tauri commands for editing |
+| `mochi-app/src/{lib,ipc,shell}.rs`, `build.rs`, `capabilities/main.json` (modify) | Wiring, DTOs, permissions |
 | `ui/src/labels.ts` (create) | Display labels for origins, hidden reasons, rules |
 | `ui/src/views/AnnotationsEditor.tsx` (create) | Detail-panel editor |
 | `ui/src/views/BulkBar.tsx` (create) | Bulk actions for a selection |
@@ -72,15 +72,15 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
 
 ---
 
-### Task 1: Annotation primitives in `loupe-core`
+### Task 1: Annotation primitives in `mochi-core`
 
 **Files:**
-- Create: `loupe-core/src/annotations.rs`
-- Create (empty for now): `loupe-core/src/annotations/vocabulary.rs`, `loupe-core/src/annotations/projection.rs`
-- Modify: `loupe-core/src/lib.rs` (add `pub mod annotations;` after `pub mod preview;`)
+- Create: `mochi-core/src/annotations.rs`
+- Create (empty for now): `mochi-core/src/annotations/vocabulary.rs`, `mochi-core/src/annotations/projection.rs`
+- Modify: `mochi-core/src/lib.rs` (add `pub mod annotations;` after `pub mod preview;`)
 
 **Interfaces:**
-- Produces: `loupe_core::annotations::{CATEGORIES, MAX_TAG_CHARS, MAX_CATEGORIES, MAX_DESCRIPTION_CHARS, AnnotationError, normalize_tag, normalize_tags, category_rank, check_category, check_description, TagOrigin, EditOp, RuleKind, BulkOperation}`.
+- Produces: `mochi_core::annotations::{CATEGORIES, MAX_TAG_CHARS, MAX_CATEGORIES, MAX_DESCRIPTION_CHARS, AnnotationError, normalize_tag, normalize_tags, category_rank, check_category, check_description, TagOrigin, EditOp, RuleKind, BulkOperation}`.
 - `TagOrigin::{Lightroom, Ai, User}` with `as_str()` returning `"lightroom_xmp" | "loupe_ai" | "loupe_user"` and `from_stored(&str) -> Option<Self>`.
 - `EditOp::{Add, Remove}` with `as_str()` returning `"add" | "remove"` and `from_stored`.
 - `RuleKind::{Map, Block, Hide}` with `as_str()` returning `"map" | "block" | "hide"` and `from_stored`.
@@ -88,7 +88,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
 
 - [ ] **Step 1: Write the failing tests**
 
-Create `loupe-core/src/annotations/vocabulary.rs` and `loupe-core/src/annotations/projection.rs` as empty files. Create `loupe-core/src/annotations.rs` with only the module header and tests:
+Create `mochi-core/src/annotations/vocabulary.rs` and `mochi-core/src/annotations/projection.rs` as empty files. Create `mochi-core/src/annotations.rs` with only the module header and tests:
 
 ```rust
 //! Editable analysis results (implementation plan §6.5).
@@ -170,16 +170,16 @@ mod tests {
 }
 ```
 
-Add `pub mod annotations;` to `loupe-core/src/lib.rs` directly below `pub mod preview;`.
+Add `pub mod annotations;` to `mochi-core/src/lib.rs` directly below `pub mod preview;`.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `cargo test -p loupe-core annotations`
+Run: `cargo test -p mochi-core annotations`
 Expected: FAIL to compile with `unresolved imports` for `AnnotationError`, `normalize_tag`, and the others.
 
 - [ ] **Step 3: Implement the primitives**
 
-Insert this between the module header and `#[cfg(test)]` in `loupe-core/src/annotations.rs`:
+Insert this between the module header and `#[cfg(test)]` in `mochi-core/src/annotations.rs`:
 
 ```rust
 mod projection;
@@ -354,11 +354,11 @@ impl EditOp {
 /// Library-wide vocabulary rule kinds (plan §6.5).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub enum RuleKind {
-    /// Rename or merge a Loupe tag into another.
+    /// Rename or merge a Mochi tag into another.
     Map,
     /// Drop a keyword from AI output.
     Block,
-    /// Hide a Lightroom keyword in Loupe; XMP is never changed.
+    /// Hide a Lightroom keyword in Mochi; XMP is never changed.
     Hide,
 }
 
@@ -432,13 +432,13 @@ The two `pub use` lines refer to items that Tasks 2 and 3 add. Keep the two `mod
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `cargo test -p loupe-core annotations`
+Run: `cargo test -p mochi-core annotations`
 Expected: PASS (5 tests).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add loupe-core/src/lib.rs loupe-core/src/annotations.rs loupe-core/src/annotations/
+git add mochi-core/src/lib.rs mochi-core/src/annotations.rs mochi-core/src/annotations/
 git commit -m "feat(core): add annotation validation and edit primitives
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
@@ -446,11 +446,11 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 ---
 
-### Task 2: Vocabulary rules in `loupe-core`
+### Task 2: Vocabulary rules in `mochi-core`
 
 **Files:**
-- Modify: `loupe-core/src/annotations/vocabulary.rs`
-- Modify: `loupe-core/src/annotations.rs` (uncomment `pub use vocabulary::{Vocabulary, VocabularyRule};`)
+- Modify: `mochi-core/src/annotations/vocabulary.rs`
+- Modify: `mochi-core/src/annotations.rs` (uncomment `pub use vocabulary::{Vocabulary, VocabularyRule};`)
 
 **Interfaces:**
 - Consumes: `AnnotationError`, `RuleKind` (Task 1).
@@ -466,7 +466,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 - [ ] **Step 1: Write the failing tests**
 
-Write `loupe-core/src/annotations/vocabulary.rs`:
+Write `mochi-core/src/annotations/vocabulary.rs`:
 
 ```rust
 //! Library-wide vocabulary rules (plan §6.5).
@@ -563,11 +563,11 @@ mod tests {
 }
 ```
 
-In `loupe-core/src/annotations.rs`, uncomment `pub use vocabulary::{Vocabulary, VocabularyRule};`.
+In `mochi-core/src/annotations.rs`, uncomment `pub use vocabulary::{Vocabulary, VocabularyRule};`.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `cargo test -p loupe-core vocabulary`
+Run: `cargo test -p mochi-core vocabulary`
 Expected: FAIL to compile with `cannot find type Vocabulary`.
 
 - [ ] **Step 3: Implement `Vocabulary`**
@@ -587,7 +587,7 @@ pub struct VocabularyRule {
     pub target: Option<String>,
 }
 
-/// `map` renames or merges Loupe tags, `block` drops a keyword from AI
+/// `map` renames or merges Mochi tags, `block` drops a keyword from AI
 /// output, and `hide` hides a Lightroom keyword. Map chains resolve
 /// transitively and can never form a cycle.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -691,13 +691,13 @@ impl Vocabulary {
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `cargo test -p loupe-core vocabulary`
+Run: `cargo test -p mochi-core vocabulary`
 Expected: PASS (5 tests).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add loupe-core/src/annotations.rs loupe-core/src/annotations/vocabulary.rs
+git add mochi-core/src/annotations.rs mochi-core/src/annotations/vocabulary.rs
 git commit -m "feat(core): add vocabulary rules with cycle-free map chains
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
@@ -705,12 +705,12 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 ---
 
-### Task 3: The projection in `loupe-core`
+### Task 3: The projection in `mochi-core`
 
 **Files:**
-- Modify: `loupe-core/src/annotations/projection.rs`
-- Modify: `loupe-core/src/annotations.rs` (uncomment the `pub use projection::{…};` line)
-- Modify: `loupe-core/Cargo.toml` (`[dev-dependencies]` add `proptest = "1.7"`)
+- Modify: `mochi-core/src/annotations/projection.rs`
+- Modify: `mochi-core/src/annotations.rs` (uncomment the `pub use projection::{…};` line)
+- Modify: `mochi-core/Cargo.toml` (`[dev-dependencies]` add `proptest = "1.7"`)
 
 **Interfaces:**
 - Consumes: `Vocabulary`, `EditOp`, `TagOrigin`, `category_rank`, `check_category`, `MAX_CATEGORIES`, `AnnotationError`.
@@ -728,7 +728,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 - [ ] **Step 1: Write the failing tests**
 
-Add `proptest = "1.7"` under `[dev-dependencies]` in `loupe-core/Cargo.toml`. Uncomment the projection `pub use` in `annotations.rs`. Write `projection.rs`:
+Add `proptest = "1.7"` under `[dev-dependencies]` in `mochi-core/Cargo.toml`. Uncomment the projection `pub use` in `annotations.rs`. Write `projection.rs`:
 
 ```rust
 //! Combine Lightroom keywords, the current analysis, user edits, and
@@ -822,7 +822,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_rename_loupe_tags_but_never_lightroom_keywords() {
+    fn maps_rename_mochi_tags_but_never_lightroom_keywords() {
         let mut layers = ai(&["pup"]);
         layers.lightroom = vec![LightroomKeyword { normalized: "pup".into(), display: "Pup".into() }];
         layers.tag_edits.insert("pup".to_owned(), EditOp::Add);
@@ -949,7 +949,7 @@ mod tests {
         }
 
         #[test]
-        fn hide_rules_never_change_loupe_tags(layers in layers(), vocabulary in rules(RuleKind::Hide)) {
+        fn hide_rules_never_change_mochi_tags(layers in layers(), vocabulary in rules(RuleKind::Hide)) {
             for origin in [TagOrigin::Ai, TagOrigin::User] {
                 prop_assert_eq!(
                     with_origin(&project(&layers, &vocabulary), origin),
@@ -991,7 +991,7 @@ mod tests {
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `cargo test -p loupe-core projection`
+Run: `cargo test -p mochi-core projection`
 Expected: FAIL to compile with `cannot find struct AnnotationLayers`.
 
 - [ ] **Step 3: Implement the projection**
@@ -1211,16 +1211,16 @@ pub fn category_edits_for(
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `cargo test -p loupe-core`
-Expected: PASS (every earlier `loupe-core` test plus 6 unit tests and 5 property tests).
+Run: `cargo test -p mochi-core`
+Expected: PASS (every earlier `mochi-core` test plus 6 unit tests and 5 property tests).
 
 - [ ] **Step 5: Lint and commit**
 
-Run: `cargo clippy -p loupe-core --all-targets -- -D warnings`
+Run: `cargo clippy -p mochi-core --all-targets -- -D warnings`
 Expected: no warnings.
 
 ```bash
-git add loupe-core/Cargo.toml Cargo.lock loupe-core/src/annotations.rs loupe-core/src/annotations/projection.rs
+git add mochi-core/Cargo.toml Cargo.lock mochi-core/src/annotations.rs mochi-core/src/annotations/projection.rs
 git commit -m "feat(core): project annotation layers into visible tags and categories
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
@@ -1228,16 +1228,16 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 ---
 
-### Task 4: Storage, analyses, and the projection writer in `loupe-db`
+### Task 4: Storage, analyses, and the projection writer in `mochi-db`
 
 **Files:**
-- Create: `loupe-db/migrations/0008_annotations.sql`
-- Create: `loupe-db/src/annotations.rs`
-- Modify: `loupe-db/src/lib.rs` (migration list, `SCHEMA_VERSION`, `DbError`, module and re-exports, `register_hashed_location`, the `browse_index_migration_upgrades_existing_database` test, `test_support`)
-- Modify: `loupe-db/src/search.rs` (extract `write_search_document`)
+- Create: `mochi-db/migrations/0008_annotations.sql`
+- Create: `mochi-db/src/annotations.rs`
+- Modify: `mochi-db/src/lib.rs` (migration list, `SCHEMA_VERSION`, `DbError`, module and re-exports, `register_hashed_location`, the `browse_index_migration_upgrades_existing_database` test, `test_support`)
+- Modify: `mochi-db/src/search.rs` (extract `write_search_document`)
 
 **Interfaces:**
-- Consumes: everything in `loupe_core::annotations`.
+- Consumes: everything in `mochi_core::annotations`.
 - Produces:
   - `pub struct NewAnalysis<'a> { pub model_identity: &'a str, pub prompt_version: &'a str, pub preview_sha256: Option<&'a str>, pub description: &'a str, pub tags: &'a [String], pub categories: &'a [String], pub duration_ms: u64 }`
   - `Database::record_analysis(&mut self, Uuid, &NewAnalysis<'_>) -> Result<Uuid, DbError>`
@@ -1254,7 +1254,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 - [ ] **Step 1: Write the migration**
 
-Create `loupe-db/migrations/0008_annotations.sql`:
+Create `mochi-db/migrations/0008_annotations.sql`:
 
 ```sql
 -- Editable analysis results (plan §6.5, ADR 0007).
@@ -1396,7 +1396,7 @@ CREATE TABLE bulk_edit_prior_rows (
 
 - [ ] **Step 2: Wire the migration and errors**
 
-In `loupe-db/src/lib.rs`:
+In `mochi-db/src/lib.rs`:
 - Add `const ANNOTATIONS_MIGRATION: &str = include_str!("../migrations/0008_annotations.sql");` after `PREVIEWS_MIGRATION`.
 - Set `const SCHEMA_VERSION: i64 = 8;`.
 - Append `(8, ANNOTATIONS_MIGRATION),` to the migration array in `migrate`.
@@ -1405,7 +1405,7 @@ In `loupe-db/src/lib.rs`:
 
 ```rust
     #[error(transparent)]
-    Annotation(#[from] loupe_core::annotations::AnnotationError),
+    Annotation(#[from] mochi_core::annotations::AnnotationError),
     #[error("the image does not exist")]
     UnknownAsset,
     #[error("a bulk edit is limited to 10,000 images")]
@@ -1471,7 +1471,7 @@ Add these to `test_support` in `lib.rs`. `analysis` is used by Tasks 4–8:
 
 - [ ] **Step 3: Write the failing tests**
 
-Create `loupe-db/src/annotations.rs` with the module header and tests:
+Create `mochi-db/src/annotations.rs` with the module header and tests:
 
 ```rust
 //! Editable analysis results (plan §6.5): analyses, the user edit layer, and
@@ -1588,12 +1588,12 @@ mod tests {
 
 - [ ] **Step 4: Run the tests to verify they fail**
 
-Run: `cargo test -p loupe-db annotations`
+Run: `cargo test -p mochi-db annotations`
 Expected: FAIL to compile with `cannot find struct NewAnalysis` and `no method named record_analysis`.
 
 - [ ] **Step 5: Extract the search writer**
 
-In `loupe-db/src/search.rs`, add this free function above `impl Database`. Make `Database::upsert_search_document` delegate to it:
+In `mochi-db/src/search.rs`, add this free function above `impl Database`. Make `Database::upsert_search_document` delegate to it:
 
 ```rust
 /// Upsert the search row for `asset_id`; FTS follows through triggers.
@@ -1634,10 +1634,10 @@ pub(crate) fn write_search_document(
 
 - [ ] **Step 6: Implement analyses and the projection writer**
 
-Insert this above `#[cfg(test)]` in `loupe-db/src/annotations.rs`:
+Insert this above `#[cfg(test)]` in `mochi-db/src/annotations.rs`:
 
 ```rust
-use loupe_core::annotations::{
+use mochi_core::annotations::{
     AnnotationLayers, EditOp, LightroomKeyword, Projection, RuleKind, Vocabulary, VocabularyRule,
     check_category, normalize_tags, project,
 };
@@ -2012,15 +2012,15 @@ In `Database::register_hashed_location` in `lib.rs`, replace the block from `pre
 
 - [ ] **Step 8: Run the tests to verify they pass**
 
-Run: `cargo test -p loupe-db`
+Run: `cargo test -p mochi-db`
 Expected: PASS, including the 5 new tests and the updated migration test. If `search.rs::fts_tracks_insert_update_delete_and_keyset_pages` fails, check whether its `register` call now rewrites the manually upserted document. Its final assertions (`search_document_id(first).is_some()`, and no result for `desert`) must still hold, because the relinked asset's document is rewritten with no retained location.
 
 - [ ] **Step 9: Lint and commit**
 
-Run: `cargo clippy -p loupe-db --all-targets -- -D warnings`
+Run: `cargo clippy -p mochi-db --all-targets -- -D warnings`
 
 ```bash
-git add loupe-db/migrations/0008_annotations.sql loupe-db/src/annotations.rs loupe-db/src/lib.rs loupe-db/src/search.rs
+git add mochi-db/migrations/0008_annotations.sql mochi-db/src/annotations.rs mochi-db/src/lib.rs mochi-db/src/search.rs
 git commit -m "feat(db): store analyses and project keywords, categories, and search
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
@@ -2028,11 +2028,11 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 ---
 
-### Task 5: Per-image edits in `loupe-db`
+### Task 5: Per-image edits in `mochi-db`
 
 **Files:**
-- Modify: `loupe-db/src/annotations.rs`
-- Modify: `loupe-db/src/lib.rs` (`pub use annotations::{NewAnalysis, TagEdits};`)
+- Modify: `mochi-db/src/annotations.rs`
+- Modify: `mochi-db/src/lib.rs` (`pub use annotations::{NewAnalysis, TagEdits};`)
 
 **Interfaces:**
 - Consumes: Task 4 helpers, plus `category_edits_for`, `check_description`, and `normalize_tags` from core.
@@ -2045,7 +2045,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 - [ ] **Step 1: Write the failing tests**
 
-Append these to `mod tests` in `loupe-db/src/annotations.rs`:
+Append these to `mod tests` in `mochi-db/src/annotations.rs`:
 
 ```rust
     use crate::test_support::strings;
@@ -2144,12 +2144,12 @@ Append these to `mod tests` in `loupe-db/src/annotations.rs`:
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `cargo test -p loupe-db annotations`
+Run: `cargo test -p mochi-db annotations`
 Expected: FAIL to compile with `no method named edit_asset_tags` and `cannot find struct TagEdits`.
 
 - [ ] **Step 3: Implement the edits**
 
-Add `category_edits_for` and `check_description` to the `loupe_core::annotations` import. Then add:
+Add `category_edits_for` and `check_description` to the `mochi_core::annotations` import. Then add:
 
 ```rust
 /// One per-image tag change. `restore` deletes the edit row, returning the
@@ -2256,13 +2256,13 @@ Update `lib.rs` to `pub use annotations::{NewAnalysis, TagEdits};`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `cargo test -p loupe-db annotations`
+Run: `cargo test -p mochi-db annotations`
 Expected: PASS (9 tests).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add loupe-db/src/annotations.rs loupe-db/src/lib.rs
+git add mochi-db/src/annotations.rs mochi-db/src/lib.rs
 git commit -m "feat(db): add per-image description, tag, and category edits
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
@@ -2270,11 +2270,11 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 ---
 
-### Task 6: Vocabulary rules and the projection queue in `loupe-db`
+### Task 6: Vocabulary rules and the projection queue in `mochi-db`
 
 **Files:**
-- Create: `loupe-db/src/projection_queue.rs`
-- Modify: `loupe-db/src/lib.rs` (`mod projection_queue; pub use projection_queue::{ProjectionJob, projection_job_from_payload};`)
+- Create: `mochi-db/src/projection_queue.rs`
+- Modify: `mochi-db/src/lib.rs` (`mod projection_queue; pub use projection_queue::{ProjectionJob, projection_job_from_payload};`)
 
 **Interfaces:**
 - Consumes: `load_vocabulary`, `keyword_id`, and `write_projection` (Task 4); `Vocabulary::feeding` (Task 2).
@@ -2289,7 +2289,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 - [ ] **Step 1: Write the failing tests**
 
-Create `loupe-db/src/projection_queue.rs`:
+Create `mochi-db/src/projection_queue.rs`:
 
 ```rust
 //! Vocabulary rule changes and the `search_projection` job that rebuilds
@@ -2297,8 +2297,8 @@ Create `loupe-db/src/projection_queue.rs`:
 
 #[cfg(test)]
 mod tests {
-    use loupe_core::JobKind;
-    use loupe_core::annotations::RuleKind;
+    use mochi_core::JobKind;
+    use mochi_core::annotations::RuleKind;
 
     use crate::test_support::{analyze, key, register};
     use crate::{Database, DbError, ProjectionJob, projection_job_from_payload};
@@ -2395,7 +2395,7 @@ Add `mod projection_queue;` and `pub use projection_queue::{ProjectionJob, proje
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `cargo test -p loupe-db projection_queue`
+Run: `cargo test -p mochi-db projection_queue`
 Expected: FAIL to compile with `cannot find type ProjectionJob`.
 
 - [ ] **Step 3: Implement rules and the queue**
@@ -2405,8 +2405,8 @@ Insert this above `#[cfg(test)]` in `projection_queue.rs`:
 ```rust
 use std::collections::BTreeSet;
 
-use loupe_core::JobKind;
-use loupe_core::annotations::{RuleKind, VocabularyRule, normalize_tag};
+use mochi_core::JobKind;
+use mochi_core::annotations::{RuleKind, VocabularyRule, normalize_tag};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -2600,13 +2600,13 @@ impl Database {
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `cargo test -p loupe-db projection_queue`
+Run: `cargo test -p mochi-db projection_queue`
 Expected: PASS (4 tests).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add loupe-db/src/projection_queue.rs loupe-db/src/lib.rs
+git add mochi-db/src/projection_queue.rs mochi-db/src/lib.rs
 git commit -m "feat(db): add vocabulary rules and a resumable projection queue
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
@@ -2614,11 +2614,11 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 ---
 
-### Task 7: Bulk edits with exact undo in `loupe-db`
+### Task 7: Bulk edits with exact undo in `mochi-db`
 
 **Files:**
-- Create: `loupe-db/src/bulk_edit.rs`
-- Modify: `loupe-db/src/lib.rs` (`mod bulk_edit; pub use bulk_edit::{BULK_INLINE_LIMIT, BulkEditState, BulkEditSummary, MAX_BULK_SELECTION};`)
+- Create: `mochi-db/src/bulk_edit.rs`
+- Modify: `mochi-db/src/lib.rs` (`mod bulk_edit; pub use bulk_edit::{BULK_INLINE_LIMIT, BulkEditState, BulkEditSummary, MAX_BULK_SELECTION};`)
 
 **Interfaces:**
 - Consumes: `keyword_id`, `set_tag_edit`, `load_layers`, `load_vocabulary`, and `write_projection` (Task 4); `enqueue_job_row` and `ProjectionJob` (Task 6); `BulkOperation`, `categories_fit`, and `EditOp` (core).
@@ -2633,15 +2633,15 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 - [ ] **Step 1: Write the failing tests**
 
-Create `loupe-db/src/bulk_edit.rs`:
+Create `mochi-db/src/bulk_edit.rs`:
 
 ```rust
 //! Bulk edits over a selection, with one level of exact undo (plan §6.5).
 
 #[cfg(test)]
 mod tests {
-    use loupe_core::JobKind;
-    use loupe_core::annotations::BulkOperation;
+    use mochi_core::JobKind;
+    use mochi_core::annotations::BulkOperation;
 
     use crate::test_support::{analyze, key, register, strings};
     use crate::{BulkEditState, Database, DbError, ProjectionJob, TagEdits, projection_job_from_payload};
@@ -2707,7 +2707,7 @@ mod tests {
         let mut assets = Vec::new();
         for index in 0..501u32 {
             let digest = index.to_le_bytes();
-            let hash = loupe_core::ContentHash::blake3(
+            let hash = mochi_core::ContentHash::blake3(
                 std::array::from_fn(|byte| digest[byte % 4]),
                 12,
             );
@@ -2758,7 +2758,7 @@ Add the `mod` and `pub use` lines to `lib.rs`.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `cargo test -p loupe-db bulk_edit`
+Run: `cargo test -p mochi-db bulk_edit`
 Expected: FAIL to compile with `no method named start_bulk_edit`.
 
 - [ ] **Step 3: Implement bulk edits**
@@ -2766,7 +2766,7 @@ Expected: FAIL to compile with `no method named start_bulk_edit`.
 Insert this above `#[cfg(test)]` in `bulk_edit.rs`:
 
 ```rust
-use loupe_core::annotations::{BulkOperation, EditOp, categories_fit};
+use mochi_core::annotations::{BulkOperation, EditOp, categories_fit};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
@@ -3145,13 +3145,13 @@ In `test_support`, `register_with`, `fingerprint`, and `time` are already `pub`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `cargo test -p loupe-db bulk_edit`
+Run: `cargo test -p mochi-db bulk_edit`
 Expected: PASS (4 tests).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add loupe-db/src/bulk_edit.rs loupe-db/src/lib.rs
+git add mochi-db/src/bulk_edit.rs mochi-db/src/lib.rs
 git commit -m "feat(db): add bulk tag, category, and description edits with undo
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
@@ -3159,12 +3159,12 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 ---
 
-### Task 8: Read models in `loupe-db`
+### Task 8: Read models in `mochi-db`
 
 **Files:**
-- Create: `loupe-db/src/annotation_views.rs`
-- Modify: `loupe-db/src/views.rs` (`AssetDetail` gains `annotations`)
-- Modify: `loupe-db/src/lib.rs` (`mod annotation_views; pub use annotation_views::{AnalysisInfo, Annotations, KeywordSummary, MAX_KEYWORD_PAGE, RuleSummary};`)
+- Create: `mochi-db/src/annotation_views.rs`
+- Modify: `mochi-db/src/views.rs` (`AssetDetail` gains `annotations`)
+- Modify: `mochi-db/src/lib.rs` (`mod annotation_views; pub use annotation_views::{AnalysisInfo, Annotations, KeywordSummary, MAX_KEYWORD_PAGE, RuleSummary};`)
 
 **Interfaces:**
 - Consumes: `load_layers`, `load_vocabulary`, `affected_assets`, `bulk_summary`, and `project`.
@@ -3181,7 +3181,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 - [ ] **Step 1: Write the failing tests**
 
-Create `loupe-db/src/annotation_views.rs`:
+Create `mochi-db/src/annotation_views.rs`:
 
 ```rust
 //! Read models for editing (plan §7.3): per-image annotations, the tag
@@ -3189,7 +3189,7 @@ Create `loupe-db/src/annotation_views.rs`:
 
 #[cfg(test)]
 mod tests {
-    use loupe_core::annotations::{BulkOperation, HiddenReason, RuleKind, TagOrigin};
+    use mochi_core::annotations::{BulkOperation, HiddenReason, RuleKind, TagOrigin};
 
     use crate::test_support::{analyze, key, register, strings};
     use crate::{Database, ReadPool, ReadPoolOptions, TagEdits};
@@ -3240,7 +3240,7 @@ Add the `mod`/`pub use` lines to `lib.rs`.
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cargo test -p loupe-db annotation_views`
+Run: `cargo test -p mochi-db annotation_views`
 Expected: FAIL to compile with `no field annotations on type AssetDetail`.
 
 - [ ] **Step 3: Implement the read models**
@@ -3248,7 +3248,7 @@ Expected: FAIL to compile with `no field annotations on type AssetDetail`.
 Insert this above `#[cfg(test)]` in `annotation_views.rs`:
 
 ```rust
-use loupe_core::annotations::{
+use mochi_core::annotations::{
     Projection, RuleKind, TagOrigin, VocabularyRule, normalize_tag, project,
 };
 use rusqlite::{Connection, params};
@@ -3431,7 +3431,7 @@ impl PooledReader {
 }
 ```
 
-In `loupe-db/src/views.rs`:
+In `mochi-db/src/views.rs`:
 - Add `use crate::annotation_views::{Annotations, annotations};`.
 - Add `pub annotations: Annotations,` as the last field of `AssetDetail`.
 - In `asset_detail`, add `annotations: annotations(connection, &asset)?,` to the returned struct.
@@ -3440,15 +3440,15 @@ In `loupe-db/src/views.rs`:
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `cargo test -p loupe-db`
-Expected: PASS (all `loupe-db` tests).
+Run: `cargo test -p mochi-db`
+Expected: PASS (all `mochi-db` tests).
 
 - [ ] **Step 5: Lint and commit**
 
-Run: `cargo clippy -p loupe-db --all-targets -- -D warnings`
+Run: `cargo clippy -p mochi-db --all-targets -- -D warnings`
 
 ```bash
-git add loupe-db/src/annotation_views.rs loupe-db/src/views.rs loupe-db/src/lib.rs
+git add mochi-db/src/annotation_views.rs mochi-db/src/views.rs mochi-db/src/lib.rs
 git commit -m "feat(db): read annotations, the tag vocabulary, and rule impact
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
@@ -3456,15 +3456,15 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 ---
 
-### Task 9: The projection job and editing service in `loupe-app`
+### Task 9: The projection job and editing service in `mochi-app`
 
 **Files:**
-- Create: `loupe-app/src/annotations.rs`
-- Modify: `loupe-app/src/lib.rs`
-- Create: `loupe-app/tests/annotations.rs`
+- Create: `mochi-app/src/annotations.rs`
+- Modify: `mochi-app/src/lib.rs`
+- Create: `mochi-app/tests/annotations.rs`
 
 **Interfaces:**
-- Consumes: the `Database` editing methods, `ProjectionJob`, and `projection_job_from_payload` (Tasks 4–7); `JobHandler`, `JobContext`, `JobOutcome`, `JobWaker`, and `JobRunner` (`loupe-jobs`).
+- Consumes: the `Database` editing methods, `ProjectionJob`, and `projection_job_from_payload` (Tasks 4–7); `JobHandler`, `JobContext`, `JobOutcome`, `JobWaker`, and `JobRunner` (`mochi-jobs`).
 - Produces:
   - `pub struct ProjectionJobHandler` with `new(DatabaseWriter)`
   - `pub fn register_annotations(&mut JobRunner<DatabaseWriter>, DatabaseWriter) -> Result<(), RunnerError>`
@@ -3480,7 +3480,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 - [ ] **Step 1: Write the failing integration test**
 
-Create `loupe-app/tests/annotations.rs`:
+Create `mochi-app/tests/annotations.rs`:
 
 ```rust
 //! Vocabulary rules and large bulk edits through the real job runner.
@@ -3488,11 +3488,11 @@ Create `loupe-app/tests/annotations.rs`:
 use std::sync::Arc;
 use std::time::Duration;
 
-use loupe_app::{AnnotationService, register_annotations};
-use loupe_core::annotations::{BulkOperation, RuleKind};
-use loupe_core::{ContentHash, FileLocatorFingerprint, HashedLocation, PathKey};
-use loupe_db::{BulkEditState, Database, DatabaseWriter, NewAnalysis};
-use loupe_jobs::{JobRunner, RunnerConfig, SystemClock, shutdown_channel};
+use mochi_app::{AnnotationService, register_annotations};
+use mochi_core::annotations::{BulkOperation, RuleKind};
+use mochi_core::{ContentHash, FileLocatorFingerprint, HashedLocation, PathKey};
+use mochi_db::{BulkEditState, Database, DatabaseWriter, NewAnalysis};
+use mochi_jobs::{JobRunner, RunnerConfig, SystemClock, shutdown_channel};
 
 async fn eventually(writer: &DatabaseWriter, query: &'static str, expected: usize) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
@@ -3563,7 +3563,7 @@ async fn rules_and_large_bulk_edits_are_applied_in_the_background() {
                 )?;
                 assets.push(asset);
             }
-            Ok::<_, loupe_db::DbError>(assets)
+            Ok::<_, mochi_db::DbError>(assets)
         })
         .await
         .unwrap()
@@ -3591,23 +3591,23 @@ async fn rules_and_large_bulk_edits_are_applied_in_the_background() {
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `cargo test -p loupe-app --test annotations`
-Expected: FAIL to compile with `unresolved imports loupe_app::AnnotationService`.
+Run: `cargo test -p mochi-app --test annotations`
+Expected: FAIL to compile with `unresolved imports mochi_app::AnnotationService`.
 
 - [ ] **Step 3: Implement the handler and service**
 
-Create `loupe-app/src/annotations.rs`:
+Create `mochi-app/src/annotations.rs`:
 
 ```rust
 //! Background projection work and the editing service behind the Tauri
 //! commands (plan §6.5).
 
-use loupe_core::annotations::{BulkOperation, RuleKind};
-use loupe_db::{
+use mochi_core::annotations::{BulkOperation, RuleKind};
+use mochi_db::{
     BulkEditSummary, Database, DatabaseWriter, DbError, ProjectionJob, TagEdits, WriterError,
     projection_job_from_payload,
 };
-use loupe_jobs::{JobContext, JobHandler, JobOutcome, JobWaker};
+use mochi_jobs::{JobContext, JobHandler, JobOutcome, JobWaker};
 use uuid::Uuid;
 
 /// Assets rebuilt or edited per writer command.
@@ -3728,9 +3728,9 @@ impl AnnotationService {
 }
 ```
 
-`DbError` is not re-exported from `loupe-db` yet. `loupe_db::DbError` is already public (`pub enum DbError` in `lib.rs`), so use it directly. Check that `WriterError` implements `From<DbError>`: it does, through `#[from]`. So `self.writer.call(command).await??` works: the first `?` handles `WriterError`, and the second converts `DbError` into `WriterError`.
+`DbError` is not re-exported from `mochi-db` yet. `mochi_db::DbError` is already public (`pub enum DbError` in `lib.rs`), so use it directly. Check that `WriterError` implements `From<DbError>`: it does, through `#[from]`. So `self.writer.call(command).await??` works: the first `?` handles `WriterError`, and the second converts `DbError` into `WriterError`.
 
-In `loupe-app/src/lib.rs`:
+In `mochi-app/src/lib.rs`:
 - Add `mod annotations;` and `pub use annotations::{AnnotationService, ProjectionJobHandler};`.
 - Add:
 
@@ -3751,13 +3751,13 @@ pub fn register_annotations(
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `cargo test -p loupe-app --test annotations`
+Run: `cargo test -p mochi-app --test annotations`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add loupe-app/src/annotations.rs loupe-app/src/lib.rs loupe-app/tests/annotations.rs
+git add mochi-app/src/annotations.rs mochi-app/src/lib.rs mochi-app/tests/annotations.rs
 git commit -m "feat(app): run projection jobs and expose an annotation service
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
@@ -3768,12 +3768,12 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 ### Task 10: IPC DTOs and Tauri commands
 
 **Files:**
-- Modify: `loupe-app/src/ipc.rs` (new DTOs, and `AssetDetailDto.annotations`)
-- Create: `loupe-app/src/annotation_commands.rs`
-- Modify: `loupe-app/src/shell.rs` (`AppState` field, `pub(crate)` helpers, `start`, `generate_handler!`)
-- Modify: `loupe-app/src/lib.rs` (`mod annotation_commands;`)
-- Modify: `loupe-app/build.rs`, `loupe-app/capabilities/main.json`
-- Generated: `loupe-app/permissions/autogenerated/*.toml`, `ui/src/bindings/*.ts`
+- Modify: `mochi-app/src/ipc.rs` (new DTOs, and `AssetDetailDto.annotations`)
+- Create: `mochi-app/src/annotation_commands.rs`
+- Modify: `mochi-app/src/shell.rs` (`AppState` field, `pub(crate)` helpers, `start`, `generate_handler!`)
+- Modify: `mochi-app/src/lib.rs` (`mod annotation_commands;`)
+- Modify: `mochi-app/build.rs`, `mochi-app/capabilities/main.json`
+- Generated: `mochi-app/permissions/autogenerated/*.toml`, `ui/src/bindings/*.ts`
 
 **Interfaces:**
 - Consumes: `AnnotationService` (Task 9); the `PooledReader` read models (Task 8).
@@ -3807,10 +3807,10 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
 
 - [ ] **Step 1: Write the failing DTO conversion test**
 
-Append to `mod tests` in `loupe-app/src/ipc.rs`:
+Append to `mod tests` in `mochi-app/src/ipc.rs`:
 
 ```rust
-    use loupe_core::annotations::{BulkOperation, TagOrigin};
+    use mochi_core::annotations::{BulkOperation, TagOrigin};
 
     use super::{BulkOperationDto, TagOriginDto};
 
@@ -3828,15 +3828,15 @@ Append to `mod tests` in `loupe-app/src/ipc.rs`:
     }
 ```
 
-Run: `cargo test -p loupe-app --lib ipc`
+Run: `cargo test -p mochi-app --lib ipc`
 Expected: FAIL to compile with `cannot find type BulkOperationDto`.
 
 - [ ] **Step 2: Add the DTOs**
 
-Append this to `loupe-app/src/ipc.rs` above `#[cfg(test)]`. Add these imports at the top:
+Append this to `mochi-app/src/ipc.rs` above `#[cfg(test)]`. Add these imports at the top:
 
-- `use loupe_core::annotations::{BulkOperation, HiddenReason, HiddenTag, ProjectedTag, RuleKind, TagOrigin};`
-- `use loupe_db::{AnalysisInfo, Annotations, BulkEditState, BulkEditSummary, KeywordSummary, RuleSummary};`
+- `use mochi_core::annotations::{BulkOperation, HiddenReason, HiddenTag, ProjectedTag, RuleKind, TagOrigin};`
+- `use mochi_db::{AnalysisInfo, Annotations, BulkEditState, BulkEditSummary, KeywordSummary, RuleSummary};`
 
 ```rust
 dto! {
@@ -4102,21 +4102,21 @@ impl From<KeywordSummary> for KeywordDto {
 
 In `AssetDetailDto`, add `pub annotations: AnnotationsDto,` as the last field. In `From<AssetDetail> for AssetDetailDto`, add `annotations: detail.annotations.into(),`.
 
-All of these `loupe_db` names are already exported: Task 7 exports `BulkEditState` and `BulkEditSummary`, and Task 8 exports the rest.
+All of these `mochi_db` names are already exported: Task 7 exports `BulkEditState` and `BulkEditSummary`, and Task 8 exports the rest.
 
-Run: `cargo test -p loupe-app --lib ipc`
+Run: `cargo test -p mochi-app --lib ipc`
 Expected: PASS. This also regenerates `ui/src/bindings/*.ts`.
 
 - [ ] **Step 3: Add the commands**
 
-Create `loupe-app/src/annotation_commands.rs`:
+Create `mochi-app/src/annotation_commands.rs`:
 
 ```rust
 //! Tauri commands for editing annotations (plan §2.4, §6.5). Validation
 //! messages come from Rust; other failures become short, path-free text.
 
-use loupe_core::annotations::{BulkOperation, CATEGORIES};
-use loupe_db::{DbError, MAX_KEYWORD_PAGE, TagEdits, WriterError};
+use mochi_core::annotations::{BulkOperation, CATEGORIES};
+use mochi_db::{DbError, MAX_KEYWORD_PAGE, TagEdits, WriterError};
 use tauri::State;
 
 use crate::ipc::{BulkEditDto, BulkOperationDto, KeywordDto, RuleKindDto, TagEditsDto};
@@ -4269,7 +4269,7 @@ pub async fn delete_vocabulary_rule(state: State<'_, AppState>, id: String) -> C
 }
 ```
 
-In `loupe-app/src/shell.rs`:
+In `mochi-app/src/shell.rs`:
 - Make `AppState` `pub(crate) struct AppState` with `pub(crate)` fields. Add a field `annotations: crate::AnnotationService`.
 - Make `type CommandResult`, `async fn read`, and `fn parse_id` `pub(crate)`.
 - In `start`, after `register_previews(...)`:
@@ -4292,9 +4292,9 @@ In `loupe-app/src/shell.rs`:
   `register_previews(&mut runner, writer, …)` currently moves `writer`, so pass `writer.clone()` there instead. Add `annotations` to the returned `AppState`.
 - Add the 12 commands to `generate_handler!` as `crate::annotation_commands::set_description`, `crate::annotation_commands::revert_description`, and so on.
 
-In `loupe-app/src/lib.rs`, add `mod annotation_commands;`.
+In `mochi-app/src/lib.rs`, add `mod annotation_commands;`.
 
-In `loupe-app/build.rs`, extend `COMMANDS` with:
+In `mochi-app/build.rs`, extend `COMMANDS` with:
 
 ```rust
     "set_description",
@@ -4311,16 +4311,16 @@ In `loupe-app/build.rs`, extend `COMMANDS` with:
     "delete_vocabulary_rule",
 ```
 
-In `loupe-app/capabilities/main.json`:
+In `mochi-app/capabilities/main.json`:
 - Change the description to "The library window: read and edit the library, add and rescan sources, and receive refresh events. No filesystem, shell, or network access."
 - Append the matching `allow-*` permissions: `allow-set-description`, `allow-revert-description`, `allow-edit-asset-tags`, `allow-edit-asset-categories`, `allow-bulk-edit`, `allow-undo-bulk-edit`, `allow-latest-bulk-edit`, `allow-list-keywords`, `allow-list-categories`, `allow-preview-rule-impact`, `allow-create-vocabulary-rule`, `allow-delete-vocabulary-rule`.
 
 - [ ] **Step 4: Build, generate, and test**
 
-Run: `cargo build -p loupe-app`
-Expected: success. `loupe-app/permissions/autogenerated/` gains 12 new `.toml` files.
+Run: `cargo build -p mochi-app`
+Expected: success. `mochi-app/permissions/autogenerated/` gains 12 new `.toml` files.
 
-Run: `cargo test -p loupe-app`
+Run: `cargo test -p mochi-app`
 Expected: PASS. `ui/src/bindings/` gains the new DTO files, and `AssetDetailDto.ts` gains `annotations`.
 
 Check `ui/src/bindings/BulkOperationDto.ts`. It must contain `{ "op": "clearDescriptions" }` for the variant without values. If ts-rs renders it differently, update the UI literal in Task 12 to match the generated type. The Rust test from Step 1 pins the JSON form.
@@ -4330,7 +4330,7 @@ Run: `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - [ ] **Step 5: Commit**
 
 ```bash
-git add loupe-app/src loupe-app/build.rs loupe-app/capabilities/main.json loupe-app/permissions/autogenerated ui/src/bindings
+git add mochi-app/src mochi-app/build.rs mochi-app/capabilities/main.json mochi-app/permissions/autogenerated ui/src/bindings
 git commit -m "feat(app): add typed editing commands and permissions
 
 Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
@@ -4550,7 +4550,7 @@ export const HIDDEN_LABELS: Record<HiddenReasonDto, string> = {
 /** How a rule reads on the row of `keyword`. */
 export function describeRule(rule: RuleDto, keyword: string): string {
   if (rule.kind === "block") return "Blocked in AI tags";
-  if (rule.kind === "hide") return "Hidden in Loupe";
+  if (rule.kind === "hide") return "Hidden in Mochi";
   return rule.source === keyword ? `Renamed to ${rule.target ?? ""}` : `Merged from ${rule.source}`;
 }
 ```
@@ -5337,7 +5337,7 @@ import { ORIGIN_LABELS, describeRule } from "../labels";
 type ProposedRule = { kind: RuleKindDto; source: string; target: string | null };
 type Proposal = { title: string; rules: ProposedRule[]; images: number };
 
-const isLoupeTag = (keyword: KeywordDto) =>
+const isMochiTag = (keyword: KeywordDto) =>
   keyword.origins.includes("ai") || keyword.origins.includes("user");
 
 /** The library-wide tag vocabulary: rename, merge, block, and hide. */
@@ -5475,7 +5475,7 @@ export function TagsView() {
           {keywords.map((keyword) => (
             <tr key={keyword.normalized}>
               <td>
-                {isLoupeTag(keyword) && (
+                {isMochiTag(keyword) && (
                   <input
                     type="checkbox"
                     aria-label={`Select ${keyword.display} for merge`}
@@ -5514,7 +5514,7 @@ export function TagsView() {
                     />
                   </form>
                 ) : (
-                  isLoupeTag(keyword) && (
+                  isMochiTag(keyword) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -5614,7 +5614,7 @@ Append to `docs/decisions/0007-editable-analysis-results.md`:
 
 In `docs/implementation-plan.md` §2.4, add `latest_bulk_edit` and `list_categories` to the command list after `delete_vocabulary_rule`.
 
-In `docs/status.md`, update the "4. Application integration" row: "Editing phase 1 (per-image and bulk edits, Tags screen, projection into search) is implemented; analysis writes, XMP keyword import, and analysis actions remain." Update the `loupe-db` and `loupe-app` rows in the crate table to mention annotations, and update the verification section with the new test counts from Step 2.
+In `docs/status.md`, update the "4. Application integration" row: "Editing phase 1 (per-image and bulk edits, Tags screen, projection into search) is implemented; analysis writes, XMP keyword import, and analysis actions remain." Update the `mochi-db` and `mochi-app` rows in the crate table to mention annotations, and update the verification section with the new test counts from Step 2.
 
 - [ ] **Step 2: Run the full verification**
 

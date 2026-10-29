@@ -1,8 +1,8 @@
-# Loupe Rust-First Cross-Platform Implementation Plan
+# Mochi Rust-First Cross-Platform Implementation Plan
 
 ## 1. Product and technology decisions
 
-Loupe will be a local-first desktop application for indexing, previewing, searching, and AI-categorizing RAW photography libraries without modifying original image files.
+Mochi will be a local-first desktop application for indexing, previewing, searching, and AI-categorizing RAW photography libraries without modifying original image files.
 
 The MVP indexes proprietary RAW and DNG files only. JPEG, HEIC, and TIFF indexing is deferred until after the MVP.
 
@@ -46,18 +46,18 @@ The filename, folder, volume, timestamps, extension, and XMP sidecar are not par
 
 ### 1.2 Lightroom interoperability policy
 
-Loupe will interoperate with **Lightroom Classic through XMP**, not through Lightroom's undocumented `.lrcat` database.
+Mochi will interoperate with **Lightroom Classic through XMP**, not through Lightroom's undocumented `.lrcat` database.
 
 - Automatically read Lightroom-compatible keywords from existing XMP sidecars.
 - Read embedded XMP from DNG files where LibRaw exposes it.
 - Offer source-level, opt-in write-back to XMP sidecars for proprietary RAW files.
 - Preserve all existing XMP properties and keywords.
-- Add Loupe tags. Deletions and renames made in Loupe propagate only to entries Loupe itself wrote (§4.2); Lightroom keywords are never removed or renamed.
+- Add Mochi tags. Deletions and renames made in Mochi propagate only to entries Mochi itself wrote (§4.2); Lightroom keywords are never removed or renamed.
 - Never edit RAW, DNG, JPEG, TIFF, or PSD contents.
 - Treat DNG keyword synchronization as import-only in the MVP because Lightroom normally embeds metadata into the DNG.
 - Do not support Lightroom Cloud synchronization in the MVP.
 
-Users whose keywords exist only in the Lightroom catalog must enable **Automatically Write Changes Into XMP** or invoke **Save Metadata to File** before Loupe can import them. Lightroom may require **Read Metadata from File** after Loupe writes new sidecar keywords.
+Users whose keywords exist only in the Lightroom catalog must enable **Automatically Write Changes Into XMP** or invoke **Save Metadata to File** before Mochi can import them. Lightroom may require **Read Metadata from File** after Mochi writes new sidecar keywords.
 
 ## 2. Application architecture
 
@@ -65,16 +65,16 @@ Users whose keywords exist only in the Lightroom catalog must enable **Automatic
 
 Use a Cargo workspace containing:
 
-- `loupe-app`: Tauri entry point, command registration, window lifecycle, and dependency composition.
-- `loupe-core`: platform-independent domain types, traits, policies, and invalidation rules.
-- `loupe-db`: SQLite repositories, migrations, FTS projection, and read models.
-- `loupe-indexer`: discovery, hashing, reconciliation, and metadata extraction.
-- `loupe-xmp`: secure XMP parsing, keyword mapping, merging, and backups.
-- `loupe-jobs`: persistent queue, scheduling, retries, cancellation, and progress.
-- `loupe-cache`: preview and artifact storage.
-- `loupe-inference`: runtime/model manifests and inference providers.
-- `loupe-platform`: Windows, macOS, and Linux adapters.
-- `loupe-preview-worker`: isolated LibRaw executable.
+- `mochi-app`: Tauri entry point, command registration, window lifecycle, and dependency composition.
+- `mochi-core`: platform-independent domain types, traits, policies, and invalidation rules.
+- `mochi-db`: SQLite repositories, migrations, FTS projection, and read models.
+- `mochi-indexer`: discovery, hashing, reconciliation, and metadata extraction.
+- `mochi-xmp`: secure XMP parsing, keyword mapping, merging, and backups.
+- `mochi-jobs`: persistent queue, scheduling, retries, cancellation, and progress.
+- `mochi-cache`: preview and artifact storage.
+- `mochi-inference`: runtime/model manifests and inference providers.
+- `mochi-platform`: Windows, macOS, and Linux adapters.
+- `mochi-preview-worker`: isolated LibRaw executable.
 - `ui`: React and TypeScript frontend.
 
 Use these primary dependencies:
@@ -125,7 +125,7 @@ Principal shared types include:
 
 Introduce each trait and crate when the active milestone needs it. `ApplicationUpdater` and `CredentialStore` are deferred until updates or authenticated endpoints are implemented.
 
-Avoid platform conditionals in domain crates. Windows, macOS, and Linux behavior belongs behind traits in `loupe-platform`. Unsafe Rust is forbidden throughout the workspace except in the isolated LibRaw FFI module.
+Avoid platform conditionals in domain crates. Windows, macOS, and Linux behavior belongs behind traits in `mochi-platform`. Unsafe Rust is forbidden throughout the workspace except in the isolated LibRaw FFI module.
 
 ### 2.3 Platform adapters
 
@@ -140,17 +140,19 @@ Avoid platform conditionals in domain crates. Windows, macOS, and Linux behavior
 
 Maintain a versioned supported-configuration matrix in the signed runtime manifest, with a bundled snapshot for offline startup. This is also the Linux distribution/backend matrix; do not maintain a second conflicting list. Each row names model and projector revisions, prompt version, OS/build and architecture, runtime/backend and artifact ID, tested CPU feature or GPU architecture/compute capability, minimum driver, RAM/VRAM or unified memory, disk requirement, run configuration, native test evidence, measured throughput, and status (`candidate`, `certified`, or `withdrawn`). Only a row with completed native package and inference smoke tests is `certified`. A matching device is eligible for a local probe, not automatically certified; unknown devices are shown as unverified. Do not claim a GPU or backend supported from its marketing name alone. Default Bonsai support rows cover its tested Prism ML runtime backends; Vulkan for Custom GGUF on upstream `llama.cpp` is a separate, unverified path until tested.
 
-At startup, `loupe-platform` reports `PlatformCapabilities`: OS/build and architecture, CPU feature flags and total/available RAM, every GPU's vendor/device ID, driver, compute capability or API level, available VRAM or unified-memory budget, power state, and free artifact/cache space where the OS exposes them. Unknown values stay unknown, never silently pass a minimum. Rust compares these capabilities with signed rows. An unverified device may be probed only after explicit opt-in; a known device below a minimum is disabled with a reason. After download consent and disk preflight, verify the manifest and artifacts, then run bounded health, model-list, backend-offload, and bundled licensed-image probes before activation. Store probe results in SQLite keyed by capability fingerprint, matrix version, artifact, model/projector, prompt, and app version. Re-probe after any of those inputs changes or repeated runtime failures. A separately verified CPU runtime must be installed before activating a GPU profile so CPU fallback stays available. External servers undergo health/model/vision probes but remain labeled unverified. Show the measured local processing rate, updated with sustained processing data, and estimated time for the pending library so users can choose a backend.
+At startup, `mochi-platform` reports `PlatformCapabilities`: OS/build and architecture, CPU feature flags and total/available RAM, every GPU's vendor/device ID, driver, compute capability or API level, available VRAM or unified-memory budget, power state, and free artifact/cache space where the OS exposes them. Unknown values stay unknown, never silently pass a minimum. Rust compares these capabilities with signed rows. An unverified device may be probed only after explicit opt-in; a known device below a minimum is disabled with a reason. After download consent and disk preflight, verify the manifest and artifacts, then run bounded health, model-list, backend-offload, and bundled licensed-image probes before activation. Store probe results in SQLite keyed by capability fingerprint, matrix version, artifact, model/projector, prompt, and app version. Re-probe after any of those inputs changes or repeated runtime failures. A separately verified CPU runtime must be installed before activating a GPU profile so CPU fallback stays available. External servers undergo health/model/vision probes but remain labeled unverified. Show the measured local processing rate, updated with sustained processing data, and estimated time for the pending library so users can choose a backend.
 
 Resolve application paths through `PlatformPaths`:
 
 | Data | Windows | macOS | Linux |
 |---|---|---|---|
-| Database/settings | `%LOCALAPPDATA%\Loupe\Data` | `~/Library/Application Support/Loupe` | `$XDG_DATA_HOME/loupe` |
-| Cache | `%LOCALAPPDATA%\Loupe\Cache` | `~/Library/Caches/Loupe` | `$XDG_CACHE_HOME/loupe` |
-| Logs | `%LOCALAPPDATA%\Loupe\Logs` | `~/Library/Logs/Loupe` | `$XDG_STATE_HOME/loupe` |
+| Database/settings | `%LOCALAPPDATA%\Mochi\Data` | `~/Library/Application Support/Mochi` | `$XDG_DATA_HOME/mochi` |
+| Cache | `%LOCALAPPDATA%\Mochi\Cache` | `~/Library/Caches/Mochi` | `$XDG_CACHE_HOME/mochi` |
+| Logs | `%LOCALAPPDATA%\Mochi\Logs` | `~/Library/Logs/Mochi` | `$XDG_STATE_HOME/mochi` |
 
 Use documented home-directory fallbacks when XDG variables are unset. Persist cache-relative paths rather than native absolute cache paths.
+
+Mochi was previously named Loupe. When the Mochi data folder does not exist but the Loupe one (`Loupe` / `loupe` in the same locations) does, use the whole Loupe layout so an existing library, its caches, and recorded model paths keep working. While it does, offer once per launch to rename the Loupe folders: the next launch renames each folder in place before opening any of them, puts every folder back if one rename fails, and repoints model profiles that lived in the data folder (ADR 0021).
 
 ### 2.4 Tauri IPC and frontend security
 
@@ -202,7 +204,7 @@ Generate matching TypeScript request/response definitions from Rust IPC types or
 
 Publish throttled Tauri events for progress, source availability, download progress, and runtime state. Events tell the frontend to refresh; SQLite remains authoritative.
 
-Serve previews through a custom `loupe-preview://<asset-id>` protocol. Rust resolves the asset ID through SQLite and returns only the registered preview, so the webview never receives arbitrary local paths.
+Serve previews through a custom `mochi-preview://<asset-id>` protocol. Rust resolves the asset ID through SQLite and returns only the registered preview, so the webview never receives arbitrary local paths.
 
 Apply a strict Content Security Policy:
 
@@ -220,7 +222,7 @@ Use React and TypeScript in strict mode, Vite for builds, TanStack Virtual for t
 
 Use one serialized writer actor, WAL mode, foreign keys, busy timeouts, embedded SQL migrations, batched writes, and a small read-connection pool with keyset pagination.
 
-Store lossless native path keys produced by `loupe-platform` as BLOBs for source/location identity, plus separate display strings for the UI. Never identify a path by lossy UTF-8 conversion; path comparison and case behavior belong in platform adapters.
+Store lossless native path keys produced by `mochi-platform` as BLOBs for source/location identity, plus separate display strings for the UI. Never identify a path by lossy UTF-8 conversion; path comparison and case behavior belong in platform adapters.
 
 Principal tables:
 
@@ -255,7 +257,7 @@ Principal tables:
 - `xmp_states`
   - Location, last-read hash, modification time, last-write hash, status, and conflict/error.
 - `xmp_write_ledger`
-  - Per location: each entry Loupe wrote, whether the value pre-existed, and whether it is externally removed or externally re-added (§4.2).
+  - Per location: each entry Mochi wrote, whether the value pre-existed, and whether it is externally removed or externally re-added (§4.2).
 - `search_documents` plus an external-content FTS5 index.
 - `jobs`, `artifact_installations`, `settings`, and `schema_migrations`.
 - `capability_probes`, keyed by capability fingerprint, signed matrix version, artifact/model/projector identity, prompt version, app version, and backend; retain outcome, timing, timestamp, and diagnostic.
@@ -361,19 +363,19 @@ XMP write-back is disabled by default and enabled per source. For every online p
 - Preserve existing namespaces, develop settings, ratings, labels, copyright, and keywords.
 - Never touch `.acr` sidecars.
 - Write only the `IMG.xmp` (Lightroom convention) sidecar.
-- Add hierarchical entries as `Loupe|AI|<tag>`, `Loupe|User|<tag>`, and `Loupe|Category|<category>`, plus only the minimum flat entries Lightroom requires to display them. A per-source setting can also add Loupe tags to the flat `dc:subject` list.
-- Record every entry Loupe writes per location in `xmp_write_ledger`, including whether the value already existed before Loupe wrote it.
-- Each sync compares the desired Loupe entries (from the §6.5 projection) with the sidecar:
+- Add hierarchical entries as `Mochi|AI|<tag>`, `Mochi|User|<tag>`, and `Mochi|Category|<category>`, plus only the minimum flat entries Lightroom requires to display them. A per-source setting can also add Mochi tags to the flat `dc:subject` list.
+- Record every entry Mochi writes per location in `xmp_write_ledger`, including whether the value already existed before Mochi wrote it.
+- Each sync compares the desired Mochi entries (from the §6.5 projection) with the sidecar:
   - **Add** desired entries that are absent and not marked externally removed.
-  - **Remove** ledger entries that are still present, no longer desired, and did not pre-exist. Only `Loupe|` hierarchical entries and flat values Loupe added are removable.
-  - **Flat-value guard:** never remove a flat value if any non-Loupe hierarchical keyword or any pre-existing value has the same text.
-  - **Externally removed:** if a Loupe entry disappears from the sidecar (user removal, or Lightroom's automatic XMP write), never re-add it. An explicit user "add tag" in Loupe clears the mark.
-  - **Externally re-added:** if an entry Loupe removed reappears (for example, Lightroom's catalog restored it), stop managing it: drop it from the ledger, never remove it again, and show it as "kept by Lightroom". Together with the previous rule, this prevents write loops with Lightroom's **Automatically Write Changes Into XMP**.
-- Never remove or rename existing Lightroom keywords. Hiding a Lightroom keyword in Loupe never changes XMP.
+  - **Remove** ledger entries that are still present, no longer desired, and did not pre-exist. Only `Mochi|` hierarchical entries and flat values Mochi added are removable.
+  - **Flat-value guard:** never remove a flat value if any non-Mochi hierarchical keyword or any pre-existing value has the same text.
+  - **Externally removed:** if a Mochi entry disappears from the sidecar (user removal, or Lightroom's automatic XMP write), never re-add it. An explicit user "add tag" in Mochi clears the mark.
+  - **Externally re-added:** if an entry Mochi removed reappears (for example, Lightroom's catalog restored it), stop managing it: drop it from the ledger, never remove it again, and show it as "kept by Lightroom". Together with the previous rule, this prevents write loops with Lightroom's **Automatically Write Changes Into XMP**.
+- Never remove or rename existing Lightroom keywords. Hiding a Lightroom keyword in Mochi never changes XMP.
 - Coalesce per-image edits per location with a 5-second debounce. Bulk edits and vocabulary rules queue per-location writes in chunks and show the number of affected sidecars before confirmation.
-- Lightroom applies Loupe's removals and renames only after **Read Metadata from File**, as with additions; say so in the XMP settings.
-- Do not write Loupe's generated description into Lightroom metadata in the MVP.
-- If no sidecar exists, create a minimal valid XMP sidecar containing only required namespaces and Loupe keywords.
+- Lightroom applies Mochi's removals and renames only after **Read Metadata from File**, as with additions; say so in the XMP settings.
+- Do not write Mochi's generated description into Lightroom metadata in the MVP.
+- If no sidecar exists, create a minimal valid XMP sidecar containing only required namespaces and Mochi keywords.
 - If a source is read-only, mark export pending/error without affecting indexing.
 - Refuse write-back on network sources, cloud placeholders, symbolic links, and filesystems where safe same-directory replacement and verified backup cannot be established. Import remains available.
 
@@ -383,13 +385,13 @@ Candidate safe-write sequence for an existing sidecar:
 
 1. Read and hash the current sidecar.
 2. Parse and create the merged document while preserving unknown semantic content.
-3. Copy the previous sidecar into Loupe's application-data backup store and verify the copy.
+3. Copy the previous sidecar into Mochi's application-data backup store and verify the copy.
 4. Write and flush a temporary file in the same directory.
 5. Immediately before replacement, verify that hash, timestamp, and file identity still match. If any value changed, discard the merge and re-read.
 6. Atomically replace the sidecar and flush its containing directory where supported. Refuse the write if the filesystem cannot provide a safe replacement; do not fall back to delete-then-create.
 7. Keep the last three versions per location for 30 days and expose an undo action.
 
-If no sidecar exists, create it without overwriting a sidecar another process created in the meantime. The sequence above is only optimistic conflict detection: an external writer can race after the final check, and the backup may not contain that writer's new edit. Atomic [Windows replacement](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilea) or [POSIX rename](https://man7.org/linux/man-pages/man2/rename.2.html) does not by itself provide a compare-and-swap of the old content. Require native, platform-specific tests proving no lost update with supported Lightroom behavior before enabling write-back. If an enforceable protocol is unavailable, ship import-only on that platform; do not use the optimistic sequence as a fallback. Tell users to close Lightroom and other metadata writers during Loupe export even on platforms where write-back passes the gate.
+If no sidecar exists, create it without overwriting a sidecar another process created in the meantime. The sequence above is only optimistic conflict detection: an external writer can race after the final check, and the backup may not contain that writer's new edit. Atomic [Windows replacement](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilea) or [POSIX rename](https://man7.org/linux/man-pages/man2/rename.2.html) does not by itself provide a compare-and-swap of the old content. Require native, platform-specific tests proving no lost update with supported Lightroom behavior before enabling write-back. If an enforceable protocol is unavailable, ship import-only on that platform; do not use the optimistic sequence as a fallback. Tell users to close Lightroom and other metadata writers during Mochi export even on platforms where write-back passes the gate.
 
 If XMP is malformed or cannot be merged safely, import any readable keywords but refuse write-back and surface a diagnostic. Never replace malformed XMP with a newly generated file.
 
@@ -443,14 +445,14 @@ Defaults:
 
 ## 6. Local inference and model management
 
-Use a Loupe-managed `llama-server` sidecar downloaded on demand. Do not link `llama.cpp` into the Tauri process.
+Use a Mochi-managed `llama-server` sidecar downloaded on demand. Do not link `llama.cpp` into the Tauri process.
 
 | Runtime | Windows x64 | macOS arm64 | Linux x64 |
 |---|---|---|---|
 | Bonsai fork | CUDA, CPU | Metal, CPU | CUDA, CPU |
 | Upstream `llama.cpp` | CUDA, Vulkan, CPU | Metal, CPU | CUDA, Vulkan, CPU |
 
-On Linux the pinned Bonsai CUDA build ships no CUDA libraries and loads the system CUDA toolkit. Loupe offers it only when the loader can find the libraries that pin names (ADR 0018).
+On Linux the pinned Bonsai CUDA build ships no CUDA libraries and loads the system CUDA toolkit. Mochi offers it only when the loader can find the libraries that pin names (ADR 0018).
 
 ### 6.1 Model profiles
 
@@ -486,7 +488,7 @@ Do not silently substitute another model if Bonsai's required vision path fails.
 - Launch in a Windows Job Object or Unix process group.
 - Load one model and process one image at a time.
 - Send preview bytes as a data URL. The runtime cannot decode WebP, so a WebP preview is decoded in Rust and sent as lossless PNG; a not-yet-converted JPEG is sent unchanged (ADR 0011).
-- Terminate the sidecar with Loupe.
+- Terminate the sidecar with Mochi.
 - Retry one failed GPU initialization using CPU, and show a persistent banner stating the fallback and its reason.
 - Install and probe the separate CPU runtime artifact before enabling a GPU profile; a CUDA binary started with zero GPU layers is not assumed to be the tested CPU fallback.
 - Pause inference on battery power by default. Prevent system sleep while processing only when the user opts in.
@@ -507,7 +509,7 @@ Use a signed manifest containing:
 - Known-good rollback version.
 - The versioned supported-configuration rows and their native release evidence, including the tested model/projector and run settings.
 
-Loupe CI builds each `llama-server` runtime from its pinned source commit, signs it with the Loupe code-signing certificate, and hosts it on GitHub Releases. CUDA runtime libraries are bundled in the CUDA artifact after confirming NVIDIA redistribution licence terms.
+Mochi CI builds each `llama-server` runtime from its pinned source commit, signs it with the Mochi code-signing certificate, and hosts it on GitHub Releases. CUDA runtime libraries are bundled in the CUDA artifact after confirming NVIDIA redistribution licence terms.
 
 Sign the manifest with an offline ed25519 (minisign) key whose public key is compiled into the application. Rotate by shipping an application version that trusts both the old and new keys.
 
@@ -533,7 +535,7 @@ travel, events, sports, food, product, vehicles, art-abstract,
 documents, other
 ```
 
-The prompt defines each category in one line (for example, `interiors` is indoor spaces only, and `nature` counts the sky only as a main subject). It asks for tags naming distinct visible things, and names a species, celestial object, or season only when it is unmistakable. The exact text lives with the harness in `scripts/feasibility_gate.py` until `loupe-inference` owns it.
+The prompt defines each category in one line (for example, `interiors` is indoor spaces only, and `nature` counts the sky only as a main subject). It asks for tags naming distinct visible things, and names a species, celestial object, or season only when it is unmistakable. The exact text lives with the harness in `scripts/feasibility_gate.py` until `mochi-inference` owns it.
 
 Use temperature `0.1`, a 256-token output limit, and direct/non-thinking mode when supported. Validate in Rust. Trim and lowercase tags, turn underscores into spaces, collapse whitespace, and deduplicate them. Reject unknown categories, deduplicate the rest, and drop `other` whenever another category is present. Retry malformed output once.
 
@@ -556,7 +558,7 @@ Users can edit AI results per image and in bulk, generate analysis on demand (§
 - `asset_description_overrides`: when present, replaces the AI description. **Revert to AI** deletes it.
 - `asset_tag_edits (asset, keyword, op)`, where `op` is `add` or `remove`, one row per asset and keyword. `remove` on an AI tag drops it; `remove` on a Lightroom keyword hides it locally and never touches XMP.
 - `asset_category_edits (asset, category, op)`, restricted to the controlled categories. The effective set must contain 1–3 categories.
-- `vocabulary_rules (kind, source, target)`: `map` renames or merges a Loupe tag into another (Loupe AI and user tags only), `block` drops a keyword from AI output, and `hide` hides a Lightroom keyword library-wide. `map` chains resolve transitively; cycles are rejected.
+- `vocabulary_rules (kind, source, target)`: `map` renames or merges a Mochi tag into another (Mochi AI and user tags only), `block` drops a keyword from AI output, and `hide` hides a Lightroom keyword library-wide. `map` chains resolve transitively; cycles are rejected.
 
 **Projection.** `asset_keywords`, `asset_categories`, and `search_documents` are derived:
 
@@ -591,11 +593,11 @@ Persist these job types:
 
 Persist jobs before execution. Use bounded Tokio channels while SQLite remains authoritative. Recover expired running leases after crashes, propagate cancellation, and retry transient failures up to three times with exponential backoff.
 
-Within each asset, hashing and XMP import precede preview and inference so duplicate content is collapsed before expensive work. The MVP processes only while Loupe is running; it does not install a service or login agent.
+Within each asset, hashing and XMP import precede preview and inference so duplicate content is collapsed before expensive work. The MVP processes only while Mochi is running; it does not install a service or login agent.
 
 ### 7.2 Operations
 
-- Enforce a single running Loupe instance per user.
+- Enforce a single running Mochi instance per user.
 - Keep two automatic local snapshots of the SQLite database next to it using `VACUUM INTO`. Snapshots never leave the local disk.
 - Removing a source removes its locations. Assets still referenced by other locations are kept. The user chooses, in a confirmation that lists the affected, analyzed, edited, and grouped images, what happens to assets left without any location: **Keep as orphaned files** (the default) retains them as orphans (§1.1); **Delete the folder index** purges them with their previews, analyses, edits, and group memberships. Queued jobs for the source and purged assets are cancelled. Originals and sidecars are never touched (ADR 0010).
 - The user can export the whole library database from Settings as a `VACUUM INTO` snapshot written beside the chosen file and renamed into place, never inside the data folder. It contains folder paths and file names, so it is shown as private.
@@ -639,7 +641,7 @@ Library:
 Tags screen:
 
 - Searchable table of every keyword with origin, image count, and active rules.
-- **Rename** and **Merge** for Loupe tags, **Block** for AI tags, **Hide** for Lightroom keywords, and **Remove rule**.
+- **Rename** and **Merge** for Mochi tags, **Block** for AI tags, **Hide** for Lightroom keywords, and **Remove rule**.
 - `preview_rule_impact` shows affected images and sidecars before confirmation; recompute progress is shown while a rule applies.
 
 Groups screen (ADR 0008):
@@ -651,7 +653,7 @@ Groups screen (ADR 0008):
 Duplicates screen (ADR 0020):
 
 - Logical images with more than one retained location, each with every copy's library folder, relative path, availability, and whether it is a hard link. A summary gives duplicated images, extra copies, and the disk space they take; hard links take none.
-- Read-only: Loupe never deletes or moves a file. The user removes copies in the file manager and rescans.
+- Read-only: Mochi never deletes or moves a file. The user removes copies in the file manager and rescans.
 
 Sequences screen (ADR 0019):
 
@@ -728,13 +730,13 @@ Keep application updates separate from model/runtime updates.
 - Test sidecar atomic replacement, conflict refusal, backup, and restoration.
 - Test sidecar creation races, replacement failure, and competing edits before and after the final recheck on each native platform. Disable write-back wherever no-lost-update behavior cannot be demonstrated.
 - Test model timeouts, crashes, malformed JSON, missing vision support, wrong projectors, and backend fallback.
-- Property-test the §6.5 projection: layer precedence across all origins, `map` chains and cycle rejection, `map` never touching Lightroom keywords, `hide` never touching Loupe tags, and applying then deleting a rule restoring the prior projection.
+- Property-test the §6.5 projection: layer precedence across all origins, `map` chains and cycle rejection, `map` never touching Lightroom keywords, `hide` never touching Mochi tags, and applying then deleting a rule restoring the prior projection.
 - Verify re-analysis with the same and a different model preserves every user edit; per-image edits update projection and FTS in one transaction; rule recompute jobs are idempotent and crash-resumable; bulk undo restores exact prior rows; frozen scopes exclude later arrivals; duplicates share edits.
-- Unit-test the XMP sync diff: add and remove sets, externally removed, externally re-added handover, and the flat-value guard (Lightroom `dog` next to Loupe `dog`). Simulate Lightroom restoring a removed entry across several sync cycles and verify the sidecar converges.
+- Unit-test the XMP sync diff: add and remove sets, externally removed, externally re-added handover, and the flat-value guard (Lightroom `dog` next to Mochi `dog`). Simulate Lightroom restoring a removed entry across several sync cycles and verify the sidecar converges.
 - Verify rapid per-image edits coalesce into one sidecar write, and a conflict during a bulk write refuses only that location.
 - Component-test origin badges, per-origin removal, **Show hidden**/**Restore**, and confirmation counts; add a packaged-app Playwright flow for edit, re-analyze, rename, search, sidecar update, and bulk undo.
 - Run end-to-end tests for add source, hash, deduplicate, preview, analyze, search, restart, disconnect, and reconnect.
-- Hash originals before and after processing to prove Loupe never modifies them.
+- Hash originals before and after processing to prove Mochi never modifies them.
 - Performance-test 100,000 logical assets, virtualized scrolling, and representative FTS/filter queries under 200 ms.
 - Test Windows WebView2, macOS WKWebView, and Linux WebKitGTK separately.
 
@@ -743,13 +745,13 @@ Keep application updates separate from model/runtime updates.
 - Renaming or copying a RAW never causes a second preview or AI analysis after its full hash is known.
 - Two byte-identical files appear as one image with two locations.
 - Statistics distinguish unique images from file copies.
-- Lightroom-exported XMP keywords become searchable in Loupe.
-- Opt-in write-back adds Loupe keywords without removing or changing existing Lightroom metadata.
+- Lightroom-exported XMP keywords become searchable in Mochi.
+- Opt-in write-back adds Mochi keywords without removing or changing existing Lightroom metadata.
 - Manual edits survive every re-analysis.
-- Renaming or merging a tag updates search and Loupe-owned sidecar entries and never changes Lightroom keywords.
+- Renaming or merging a tag updates search and Mochi-owned sidecar entries and never changes Lightroom keywords.
 - An entry restored by Lightroom never causes a write loop.
 - XMP write-back is enabled on a platform only after native tests demonstrate no lost Lightroom edits across the read, merge, and replacement window. Otherwise that platform remains import-only.
-- Originals remain byte-identical after every Loupe operation.
+- Originals remain byte-identical after every Mochi operation.
 - A stopped or crashed application resumes without repeating valid completed work.
 - The shared core contains no Windows-only filesystem, process, path, or credential assumptions.
 - The same application/core code compiles for `win-x64`, `osx-arm64`, and `linux-x64`; only adapters and packaging differ.
@@ -782,7 +784,7 @@ Keep application updates separate from model/runtime updates.
 - Direct `.lrcat` database access.
 - Lightroom Cloud APIs.
 - Embedded DNG/JPEG/TIFF metadata writes.
-- Destructive two-way keyword deletion. Loupe removes only entries it wrote (§4.2) and never deletes Lightroom keywords.
+- Destructive two-way keyword deletion. Mochi removes only entries it wrote (§4.2) and never deletes Lightroom keywords.
 - Lightroom ratings, flags, and color-label synchronization.
 - Semantic/vector search.
 - Face recognition.
@@ -790,7 +792,7 @@ Keep application updates separate from model/runtime updates.
 - RAW editing or XMP develop-setting changes.
 - Cloud inference.
 - JPEG, HEIC, and TIFF indexing.
-- Loupe-generated alternative model profiles.
-- Processing after Loupe exits.
+- Mochi-generated alternative model profiles.
+- Processing after Mochi exits.
 - Intel macOS, Windows ARM64, and Linux ARM64.
 - Sandboxed Flatpak or app-store distribution.

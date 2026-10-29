@@ -46,7 +46,7 @@ export function DuplicatesView({ version }: { version: unknown }) {
   return <div className="library group-detail">
     <section className="library-main duplicates-page">
       <h1>Duplicates</h1>
-      <p className="muted">Photos with identical content stored in more than one place. Loupe keeps one
+      <p className="muted">Photos with identical content stored in more than one place. Mochi keeps one
         preview and analysis for them and never deletes files; remove copies you do not need in your
         file manager, then rescan the folder.</p>
       {summary && summary.images > 0 && <p><strong>{duplicateSummaryText(summary)}</strong></p>}

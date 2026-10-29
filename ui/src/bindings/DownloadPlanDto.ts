@@ -2,7 +2,7 @@
 import type { DownloadItemDto } from "./DownloadItemDto";
 
 /**
- * What Loupe would download to set itself up, shown for approval.
+ * What Mochi would download to set itself up, shown for approval.
  */
 export type DownloadPlanDto = { items: Array<DownloadItemDto>, totalBytes: number, 
 /**

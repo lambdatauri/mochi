@@ -36,7 +36,7 @@ PROMPT_V3 = "loupe-photo-v3"
 PROMPT_VERSION = PROMPT_V3
 # Most tags each prompt version allows; v3 lowered it to stop padding.
 MAX_TAGS = {PROMPT_V1: 20, PROMPT_V2: 20, PROMPT_V3: 12}
-MODEL_ALIAS = "loupe-bonsai-gate"
+MODEL_ALIAS = "mochi-bonsai-gate"
 SEED = 1234
 MIN_GATE_IMAGES = 50
 CATEGORY_DEFINITIONS = {
@@ -138,7 +138,7 @@ def normalize_result(
     else:
         cleaned = (tag.strip().lower() for tag in tags)
         if prompt_version == PROMPT_V3:
-            # Loupe stores words separated by spaces, as users type them.
+            # Mochi stores words separated by spaces, as users type them.
             cleaned = (" ".join(tag.replace("_", " ").split()) for tag in cleaned)
         normalized_tags = list(dict.fromkeys(tag for tag in cleaned if tag))
         maximum = MAX_TAGS[prompt_version]
@@ -152,7 +152,7 @@ def normalize_result(
         normalized_categories = []
     else:
         normalized_categories = list(dict.fromkeys(categories))
-        # v2 treats `other` as "nothing else applies", as Loupe will store it.
+        # v2 treats `other` as "nothing else applies", as Mochi will store it.
         if prompt_version != PROMPT_V1 and len(normalized_categories) > 1:
             normalized_categories = [c for c in normalized_categories if c != "other"]
         if not 1 <= len(normalized_categories) <= 3:
@@ -425,7 +425,7 @@ def run(args: argparse.Namespace) -> tuple[dict, list[dict]]:
                     elapsed = round(time.monotonic() - before, 3)
                     cases.append({"case": index, "seconds": elapsed, "attempts": attempts,
                                   "valid": not errors, "errors": errors})
-                    # Review what Loupe would store; keep the raw output beside it.
+                    # Review what Mochi would store; keep the raw output beside it.
                     shown = json.dumps(normalized) if normalized is not None else content
                     reviews.append({"case": index, "image": path.name, "response": shown,
                                     "raw_response": content})

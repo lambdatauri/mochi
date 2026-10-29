@@ -22,7 +22,7 @@ Out of scope:
 
 - Tailwind migration (next milestone).
 - Rust, Tauri command, DTO, or migration changes.
-- Larger generated thumbnails. `THUMBNAIL_MAX_EDGE` stays 320 px (`loupe-core/src/preview.rs`).
+- Larger generated thumbnails. `THUMBNAIL_MAX_EDGE` stays 320 px (`mochi-core/src/preview.rs`).
 - Resizing panes in Folders, Activity, or Settings. (The detail pane is resizable in Groups too, since Groups reuses the same panel.)
 
 ## Persistence
@@ -31,11 +31,11 @@ Layout preferences are per-machine presentation state, not domain data, so they 
 
 | Key | Type | Default | Range |
 | --- | --- | --- | --- |
-| `loupe.layout.navWidth` | number (px) | 200 | 160–320 |
-| `loupe.layout.navCollapsed` | boolean | false | — |
-| `loupe.layout.filterWidth` | number (px) | 230 | 180–400 |
-| `loupe.layout.panelWidth` | number (px) | 380 | 300–640 |
-| `loupe.layout.tileSize` | number (px) | 188 | 120–320, step 8 |
+| `mochi.layout.navWidth` | number (px) | 200 | 160–320 |
+| `mochi.layout.navCollapsed` | boolean | false | — |
+| `mochi.layout.filterWidth` | number (px) | 230 | 180–400 |
+| `mochi.layout.panelWidth` | number (px) | 380 | 300–640 |
+| `mochi.layout.tileSize` | number (px) | 188 | 120–320, step 8 |
 
 Every read and write is wrapped in try/catch. Missing, unparsable, non-finite, or wrong-type values fall back to the default; out-of-range numbers are clamped. The UI renders correctly when storage is disabled or throws. An ADR records this decision.
 

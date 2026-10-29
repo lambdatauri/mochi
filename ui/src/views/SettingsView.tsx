@@ -35,7 +35,7 @@ function Appearance() {
   return (
     <section className="settings-section" aria-labelledby="appearance-title">
       <h2 id="appearance-title">Appearance</h2>
-      <p className="muted">Choose how Loupe looks. System follows your operating system.</p>
+      <p className="muted">Choose how Mochi looks. System follows your operating system.</p>
       <div className="theme-segments" role="radiogroup" aria-label="Theme">
         {themes.map(({ value, label }) => <label key={value} className="theme-segment">
           <input type="radio" name="theme" value={value} checked={settings.theme === value}
@@ -208,7 +208,7 @@ function ModelSection({ setup, download }: { setup: AiSetup; download: AiDownloa
           {setup.busy ? "Checking files…" : "Use files I already have…"}
         </button>
         <span className="muted">
-          Loupe downloads the pinned model and the runtimes this computer can use, checks each
+          Mochi downloads the pinned model and the runtimes this computer can use, checks each
           file against its expected checksum, and sets everything up. Already downloaded? Choose
           the folder that holds the files instead.
         </span>
@@ -328,7 +328,7 @@ const FOLDER_TEXT: Record<StorageKind, { title: string; description: string }> =
   },
   models: {
     title: "AI models folder",
-    description: "Where Loupe keeps the AI models it downloads. Models you set up from your own folder stay there.",
+    description: "Where Mochi keeps the AI models it downloads. Models you set up from your own folder stay there.",
   },
 };
 
@@ -336,7 +336,7 @@ const MOVE_STAGES: Record<string, string> = {
   waiting: "Waiting for the current preview or image to finish…",
   copying: "Copying and checking files…",
   switching: "Switching to the new folder…",
-  restarting: "Restarting Loupe…",
+  restarting: "Restarting Mochi…",
 };
 
 function FolderRow({ folder, busy, onChange }: {
@@ -351,9 +351,9 @@ function FolderRow({ folder, busy, onChange }: {
       <code className="folder-path">{folder.path}</code>
       <p className="muted small">{text.description}</p>
       {folder.unavailable && <p className="notice warn-notice" role="alert">
-        The folder you chose is unavailable, so Loupe is using the default for now and has
+        The folder you chose is unavailable, so Mochi is using the default for now and has
         paused {kind === "cache" ? "previews and categorization" : "categorization"}. Reconnect
-        its drive and restart Loupe.
+        its drive and restart Mochi.
       </p>}
     </div>
     <div className="card-actions">
@@ -412,7 +412,7 @@ function MoveDialog({ plan, onClose, onStarted }: {
     </dl>
     {plan.warnings.map((warning) => <p key={warning} className="notice warn-notice">{warning}</p>)}
     <p>
-      Loupe pauses previews and categorization, copies every file, checks each copy against its
+      Mochi pauses previews and categorization, copies every file, checks each copy against its
       original, and then restarts using the new folder. If anything fails or you cancel, nothing
       changes.
     </p>
@@ -477,7 +477,7 @@ function StorageSection() {
   return <>
     <section className="settings-section" aria-labelledby="storage-title">
       <h2 id="storage-title">Storage</h2>
-      <p className="muted">Where Loupe keeps its files on this computer. Your photos are never moved.</p>
+      <p className="muted">Where Mochi keeps its files on this computer. Your photos are never moved.</p>
       {error !== null && <p className="form-error" role="alert">{error}</p>}
       {storage === null ? error === null && <p className="muted">Loading…</p> : <div className="folder-rows">
         <FolderRow folder={storage.cache} busy={busy} onChange={(useDefault) => void choose("cache", useDefault)} />
@@ -495,7 +495,7 @@ function StorageSection() {
     <section className="settings-section" aria-labelledby="export-title">
       <h2 id="export-title">Library data</h2>
       <p className="muted">
-        Save a copy of Loupe's database: every indexed file and folder path, camera metadata, AI
+        Save a copy of Mochi's database: every indexed file and folder path, camera metadata, AI
         results, your edits and tags, groups, and settings. Previews and AI models are not
         included. Keep the copy private; it lists your folders and file names.
       </p>

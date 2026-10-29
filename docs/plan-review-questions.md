@@ -13,7 +13,7 @@ Items that are plain fixes with no product choice (backup before replace in §4.
 
 **Answer:** a. Previews are disposable and keyed by the RAW content hash; the index lives in a local database.
 
-**A2. DNG and in-place metadata edits.** Lightroom writing keywords into a DNG changes its full-file hash, creating a new logical asset and re-running inference. How should Loupe reuse work?
+**A2. DNG and in-place metadata edits.** Lightroom writing keywords into a DNG changes its full-file hash, creating a new logical asset and re-running inference. How should Mochi reuse work?
 - a) Reuse analysis when the same location path's new content yields an identical preview hash (cheap, catches most metadata-only edits).
 - b) Add a secondary "image-data hash" that excludes the embedded XMP packet, used only for analysis reuse (more robust, more parsing work).
 - c) Accept re-analysis on every DNG edit.
@@ -38,7 +38,7 @@ Items that are plain fixes with no product choice (backup before replace in §4.
 
 ## B. Lightroom / XMP write-back
 
-**B1. Tags removed externally.** If Loupe wrote a tag and it later disappears from the sidecar (user removal, or Lightroom auto-write overwriting from catalog), what should Loupe do?
+**B1. Tags removed externally.** If Mochi wrote a tag and it later disappears from the sidecar (user removal, or Lightroom auto-write overwriting from catalog), what should Mochi do?
 - a) Treat it as the user's decision: record it as externally removed and never re-add it.
 - b) Re-add on next sync (risks a write loop with Lightroom auto-write).
 - c) Re-add only after an explicit user "re-sync" action.
@@ -46,15 +46,15 @@ Items that are plain fixes with no product choice (backup before replace in §4.
 
 **Answer:** a (rec).
 
-**B2. Flat vs hierarchical keywords.** Where should Loupe tags go?
-- a) Hierarchical only (`Loupe|AI|<tag>`), plus the minimum flat entries Lightroom requires to display them.
+**B2. Flat vs hierarchical keywords.** Where should Mochi tags go?
+- a) Hierarchical only (`Mochi|AI|<tag>`), plus the minimum flat entries Lightroom requires to display them.
 - b) Both flat `dc:subject` and hierarchical (current plan, L310–311); may clutter the Lightroom keyword list.
 - c) User setting per source, default a.
 - Rec: c.
 
 **Answer:** c, default a (rec).
 
-**B3. Sidecar naming.** Which sidecar conventions should Loupe read and write?
+**B3. Sidecar naming.** Which sidecar conventions should Mochi read and write?
 - a) Read `IMG.xmp` and `IMG.EXT.xmp`; write only `IMG.xmp` (Lightroom convention).
 - b) Lightroom convention only for both read and write.
 - Rec: a.
@@ -70,7 +70,7 @@ Items that are plain fixes with no product choice (backup before replace in §4.
 
 ## C. Scope
 
-**C1. File types.** What does Loupe index?
+**C1. File types.** What does Mochi index?
 - a) Proprietary RAW and DNG only.
 - b) Also JPEG, HEIC, TIFF (index and analyze, never write).
 - c) RAW/DNG in MVP, others post-MVP.
@@ -86,7 +86,7 @@ Items that are plain fixes with no product choice (backup before replace in §4.
 
 **Answer:** b (rec).
 
-**C3. Photos inside a cloud-sync folder (OneDrive, Dropbox, iCloud).** This is not about Loupe backing anything up. If a user adds a source folder that a sync client manages, some RAWs may be online-only placeholders. Reading one to hash it makes the sync client download the whole file.
+**C3. Photos inside a cloud-sync folder (OneDrive, Dropbox, iCloud).** This is not about Mochi backing anything up. If a user adds a source folder that a sync client manages, some RAWs may be online-only placeholders. Reading one to hash it makes the sync client download the whole file.
 - a) Skip placeholders by default, show count, allow an explicit per-source "download and index" opt-in.
 - b) Always skip.
 - c) Hash anyway.
@@ -94,14 +94,14 @@ Items that are plain fixes with no product choice (backup before replace in §4.
 
 **Answer:** a (rec).
 
-**C4. Cameras LibRaw does not support yet.** Should Loupe still index them from their embedded preview?
+**C4. Cameras LibRaw does not support yet.** Should Mochi still index them from their embedded preview?
 - a) Yes: preview-only fallback outside LibRaw, marked "limited support".
 - b) No: reject until LibRaw supports the camera.
 - Rec: a if embedded-preview extraction is cheap to add; otherwise b for MVP.
 
 **Answer:** a if embedded-preview extraction is cheap to add; otherwise b for MVP (rec). Decide during the preview-worker milestone.
 
-**C5. Qwen alternative profile (L391).** Loupe generating and hosting its own quantized GGUFs is significant work.
+**C5. Qwen alternative profile (L391).** Mochi generating and hosting its own quantized GGUFs is significant work.
 - a) Drop from MVP; ship Bonsai + Custom GGUF + External server.
 - b) Use a pinned third-party/publisher GGUF instead of generating one.
 - c) Keep as planned.
@@ -180,10 +180,10 @@ Items that are plain fixes with no product choice (backup before replace in §4.
 
 **E4. Preview storage location.** Previews are disposable files named by RAW content hash. Where do they live?
 - a) Real OS temp directory (`%TEMP%`, `/tmp`). The OS or Windows Storage Sense may delete them at any time, and `/tmp` is often cleared on reboot.
-- b) App cache directory (`%LOCALAPPDATA%\Loupe\Cache`, `~/Library/Caches/Loupe`, `$XDG_CACHE_HOME/loupe`). Still disposable and safe to delete, but the OS does not purge it on its own. This is what the plan currently says (L140).
+- b) App cache directory (`%LOCALAPPDATA%\Mochi\Cache`, `~/Library/Caches/Mochi`, `$XDG_CACHE_HOME/mochi`). Still disposable and safe to delete, but the OS does not purge it on its own. This is what the plan currently says (L140).
 - Rec: b. Under a, images on a disconnected drive lose their thumbnails whenever temp is cleaned, and they can't be regenerated until the drive returns.
 
-**Answer:** b by default. Users can choose another preview folder in Settings, using the relocation flow the plan already specifies (copy, verify, atomic switch, optional removal of the old folder; L375). Loupe refuses a folder inside or overlapping a library source, and warns if the chosen folder is an OS temp directory or on removable media.
+**Answer:** b by default. Users can choose another preview folder in Settings, using the relocation flow the plan already specifies (copy, verify, atomic switch, optional removal of the old folder; L375). Mochi refuses a folder inside or overlapping a library source, and warns if the chosen folder is an OS temp directory or on removable media.
 
 **E4b. Preview cache size.** 100k previews at 1536 px are roughly 30–60 GB against the planned 20 GB default.
 - New default limit:
@@ -209,7 +209,7 @@ Items that are plain fixes with no product choice (backup before replace in §4.
 ## F. Operations and distribution
 
 **F1. Runtime binaries.** Who builds, signs, and hosts the `llama-server` builds (fork CPU/CUDA)?
-- a) Loupe CI builds from the pinned commit, signs with the Loupe certificate, hosts on GitHub Releases.
+- a) Mochi CI builds from the pinned commit, signs with the Mochi certificate, hosts on GitHub Releases.
 - b) Use the fork publisher's binaries as-is, verified by SHA-256.
 - Rec: a (b fails SmartScreen and the signing requirement).
 
@@ -227,7 +227,7 @@ Items that are plain fixes with no product choice (backup before replace in §4.
 
 **Answer:** Bundle, after confirming NVIDIA redistribution licence terms (rec).
 
-**F4. Single instance.** Enforce a single running Loupe instance per user? Rec: yes.
+**F4. Single instance.** Enforce a single running Mochi instance per user? Rec: yes.
 
 **Answer:** Yes (rec).
 

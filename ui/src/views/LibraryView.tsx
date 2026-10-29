@@ -282,7 +282,7 @@ export function LibraryView({
           : error ? "Images could not be loaded." : "No images match your filters."}</p>
           : <div className="empty">
             <h2>Your library is empty</h2>
-            <p>Add a photo folder and Loupe will index its images here.</p>
+            <p>Add a photo folder and Mochi will index its images here.</p>
             <div className="empty-actions">
               <button type="button" onClick={onOpenFolders}>Add folder</button>
               {dashboard && dashboard.orphanedImages > 0 && <button type="button"

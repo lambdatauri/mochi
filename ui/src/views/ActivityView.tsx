@@ -133,7 +133,7 @@ function AnalysisCard({ analysis, onOpenLibrary }: {
 
       {analysis.runtime === "fellBack" && (
         <p className="notice warn-notice" role="alert">
-          The GPU could not be used, so Loupe switched to the CPU, which is much slower.
+          The GPU could not be used, so Mochi switched to the CPU, which is much slower.
           {analysis.runtimeReason !== null && <> Reason: {analysis.runtimeReason}.</>}
         </p>
       )}
@@ -323,7 +323,7 @@ export function ActivityView({ dashboard, onOpenLibrary }: {
           <Queue label="Converting previews to WebP" queue={dashboard.conversions} />
         </tbody>
       </table>
-      <p className="muted">Loupe never modifies your original files.</p>
+      <p className="muted">Mochi never modifies your original files.</p>
     </section>
   );
 }

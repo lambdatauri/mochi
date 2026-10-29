@@ -69,10 +69,10 @@ function RemoveSourceDialog({ source, onClose, onRemoved }: {
     impact.inGroupsOnlyHere > 0 ? plural(impact.inGroupsOnlyHere, "image") + " in groups" : null,
   ].filter((part) => part !== null);
 
-  return <Dialog title="Remove folder from Loupe?" onClose={() => { if (!pending) onClose(); }}>
+  return <Dialog title="Remove folder from Mochi?" onClose={() => { if (!pending) onClose(); }}>
     <p className="source-path">{source.displayPath}</p>
     <p className="muted">
-      Only Loupe's index changes. Your photos and XMP sidecars on disk are never touched.
+      Only Mochi's index changes. Your photos and XMP sidecars on disk are never touched.
     </p>
     {impact === null && error === null && <p className="muted">Counting what this folder holds…</p>}
     {impact !== null && <div className="removal-impact" aria-live="polite">
@@ -145,7 +145,7 @@ function ConfirmLocateDialog({ source, outcome, onClose, onConfirmed }: {
   return <Dialog title="Use this folder anyway?" onClose={() => { if (!pending) onClose(); }}>
     <p className="source-path">{outcome.displayPath}</p>
     <p>
-      None of the {plural(outcome.sampled, "file")} Loupe checked from {source.displayPath} are in this
+      None of the {plural(outcome.sampled, "file")} Mochi checked from {source.displayPath} are in this
       folder. If it is the right folder, files that are not found become missing after the next scan.
     </p>
     <p className="muted">Your photos and XMP sidecars on disk are never touched.</p>
@@ -234,7 +234,7 @@ export function SourcesView({ dashboard, onShowOrphans }: {
         <div className="empty">
           <h2>Add your photo folders</h2>
           <p>
-            Loupe indexes RAW and DNG files in the folders you choose. It reads your originals but
+            Mochi indexes RAW and DNG files in the folders you choose. It reads your originals but
             never changes them, and everything stays on this computer.
           </p>
           <p className="muted">
@@ -312,7 +312,7 @@ export function SourcesView({ dashboard, onShowOrphans }: {
           showToast(mode === "keepOrphans" && orphans > 0
             ? { message: `Folder removed. ${plural(orphans, "image")} kept as orphaned files.`,
               action: { label: "Show orphaned files", onClick: onShowOrphans } }
-            : { message: "Folder removed from Loupe." });
+            : { message: "Folder removed from Mochi." });
         }} />}
     </section>
   );

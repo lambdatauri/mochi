@@ -1,0 +1,23 @@
+[package]
+name = "mochi-platform"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mochi-core = { path = "../mochi-core" }
+minisign-verify = "0.2"
+serde.workspace = true
+serde_json = "1.0"
+sysinfo = "0.32.1"
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+win32job = "2.0.3"
+# Safe registry reads for the system accent color (ADR 0017).
+winreg = "0.55"
+
+[dev-dependencies]
+minisign = "0.7"
+tempfile = "3.27"

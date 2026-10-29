@@ -35,7 +35,7 @@ The cost is the query shape, not SQLite. The grid is fast enough and stays on SQ
 
 ### Location
 
-A new module `loupe-db/src/facet_index.rs`. It is a read-only projection of SQLite; it adds no crate and no migration. `loupe-app` holds one shared `FacetIndex` in application state.
+A new module `mochi-db/src/facet_index.rs`. It is a read-only projection of SQLite; it adds no crate and no migration. `mochi-app` holds one shared `FacetIndex` in application state.
 
 ### Snapshot
 
@@ -101,7 +101,7 @@ Output: the existing `LibraryFacets` shape, sorted by count descending then id, 
 
 ## Testing
 
-`loupe-db`:
+`mochi-db`:
 
 - Counting-pass unit tests: other facets narrow; a facet keeps its own alternatives; selected values survive at 0; orphans are included only with `include_orphaned`; tags are OR-ed within the facet; a text query and a group narrow every facet; unknown ids match nothing.
 - The rebuild is triggered by a generation change and not otherwise.
@@ -109,7 +109,7 @@ Output: the existing `LibraryFacets` shape, sorted by count descending then id, 
 - Bucket `matches` agrees with the SQL `condition`.
 - The ignored 100k performance test is retargeted to the index: build time reported, facet query under 50 ms in release.
 
-`loupe-app`: the command returns `stale`, and the event is emitted after a rebuild.
+`mochi-app`: the command returns `stale`, and the event is emitted after a rebuild.
 
 UI: the panel is busy and dimmed while stale; `facets-ready` triggers a re-fetch.
 

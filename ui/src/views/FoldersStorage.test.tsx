@@ -89,7 +89,7 @@ it("explains what removing a folder does and keeps its records by default", asyn
   const onShowOrphans = renderFolders();
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Remove D:\\Photos" }));
-  const dialog = await screen.findByRole("dialog", { name: "Remove folder from Loupe?" });
+  const dialog = await screen.findByRole("dialog", { name: "Remove folder from Mochi?" });
   expect(await within(dialog).findByText(/5 indexed files: 4 images only in this folder/)).toBeInTheDocument();
   expect(within(dialog).getByText(/never touched/)).toBeInTheDocument();
   expect(within(dialog).getByRole("radio", { name: /Keep the indexed records/ })).toBeChecked();
@@ -136,14 +136,14 @@ it("labels deleting a folder index as permanent before doing it", async () => {
   renderFolders();
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Remove D:\\Photos" }));
-  const dialog = await screen.findByRole("dialog", { name: "Remove folder from Loupe?" });
+  const dialog = await screen.findByRole("dialog", { name: "Remove folder from Mochi?" });
   await user.click(await within(dialog).findByRole("radio", { name: /Delete the folder index/ }));
   expect(within(dialog).getByText(/cannot be undone/)).toBeInTheDocument();
   const confirm = within(dialog).getByRole("button", { name: "Remove and delete index" });
   expect(confirm).toHaveClass("danger");
   await user.click(confirm);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("remove_source", { id: "s1", mode: "deleteIndex" }));
-  expect(await screen.findByText("Folder removed from Loupe.")).toBeInTheDocument();
+  expect(await screen.findByText("Folder removed from Mochi.")).toBeInTheDocument();
 });
 
 it("hides orphaned files until the user asks to see them", async () => {
@@ -172,7 +172,7 @@ it("hides orphaned files until the user asks to see them", async () => {
 });
 
 const storage = {
-  dataFolder: "C:\\Users\\me\\AppData\\Local\\Loupe\\Data",
+  dataFolder: "C:\\Users\\me\\AppData\\Local\\Mochi\\Data",
   cache: { kind: "cache", path: "C:\\Cache", defaultPath: "C:\\Cache", isDefault: true, unavailable: false },
   models: { kind: "models", path: "E:\\Models", defaultPath: "C:\\Data\\models", isDefault: false, unavailable: false },
   moving: null,
@@ -182,7 +182,7 @@ function renderSettings() {
   render(<ThemeProvider><ToastProvider><SettingsView /></ToastProvider></ThemeProvider>);
 }
 
-it("shows Loupe's folders and moves the cache after the user approves", async () => {
+it("shows Mochi's folders and moves the cache after the user approves", async () => {
   respond({
     get_settings: () => settings, get_storage: () => storage,
     get_system_capabilities: () => Promise.reject(new Error("skip")),
@@ -193,7 +193,7 @@ it("shows Loupe's folders and moves the cache after the user approves", async ()
   });
   renderSettings();
   expect(await screen.findByText("E:\\Models")).toBeInTheDocument();
-  expect(screen.getByText("C:\\Users\\me\\AppData\\Local\\Loupe\\Data")).toBeInTheDocument();
+  expect(screen.getByText("C:\\Users\\me\\AppData\\Local\\Mochi\\Data")).toBeInTheDocument();
   expect(screen.getByText("Custom")).toBeInTheDocument();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Change cache folder" }));
@@ -217,11 +217,11 @@ it("exports the library database and says where it went", async () => {
     get_settings: () => settings, get_storage: () => storage,
     get_system_capabilities: () => Promise.reject(new Error("skip")),
     list_model_profiles: () => [],
-    export_database: () => ({ path: "D:\\Backups\\loupe-library.sqlite", sizeBytes: 3 * 2 ** 20 }),
+    export_database: () => ({ path: "D:\\Backups\\mochi-library.sqlite", sizeBytes: 3 * 2 ** 20 }),
   });
   renderSettings();
   await userEvent.setup().click(await screen.findByRole("button", { name: "Export library…" }));
-  expect(await screen.findByText("Library exported to D:\\Backups\\loupe-library.sqlite (3.0 MB).")).toBeInTheDocument();
+  expect(await screen.findByText("Library exported to D:\\Backups\\mochi-library.sqlite (3.0 MB).")).toBeInTheDocument();
 });
 
 it("shows a disconnected folder and re-attaches it where its disk returned", async () => {

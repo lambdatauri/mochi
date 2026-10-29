@@ -4,7 +4,7 @@ import { api } from "./api";
 import type { SystemAccentDto } from "./bindings/SystemAccentDto";
 import type { SettingsDto, Theme } from "./types/settings";
 
-const CACHE_KEY = "loupe.theme";
+const CACHE_KEY = "mochi.theme";
 const defaults: SettingsDto = {
   theme: "system", backend: "cpu", activeModelProfile: null, analysisPaused: false,
 };

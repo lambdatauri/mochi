@@ -4,13 +4,13 @@ Status: accepted.
 
 ## Context
 
-The owner asked that Loupe notice when a folder is not present, for example because its disk is unplugged, not try to index it, show that the disk is missing, and let the user re-attach the folder when the disk returns under a different drive letter. Before this change a folder only went offline when a scan ran. Nothing checked folders at startup or while the app ran. Queued hash jobs for a missing folder failed and were dropped. The plan's "recognize removable volumes after drive-letter or mount-point changes" (§3.3) and "platform volume identity" on source records (§3.1) were not implemented: `library_sources.volume_id` existed but was never written.
+The owner asked that Mochi notice when a folder is not present, for example because its disk is unplugged, not try to index it, show that the disk is missing, and let the user re-attach the folder when the disk returns under a different drive letter. Before this change a folder only went offline when a scan ran. Nothing checked folders at startup or while the app ran. Queued hash jobs for a missing folder failed and were dropped. The plan's "recognize removable volumes after drive-letter or mount-point changes" (§3.3) and "platform volume identity" on source records (§3.1) were not implemented: `library_sources.volume_id` existed but was never written.
 
 The owner chose polling over OS device notifications. They also chose to detect a returned disk automatically, but to re-attach only after the user confirms, with a manual **Locate folder…** for every other case.
 
 ## Decision
 
-- **Polling.** A source monitor in `loupe-app` checks every source root at startup, before the job runner starts, and then every 5 seconds.
+- **Polling.** A source monitor in `mochi-app` checks every source root at startup, before the job runner starts, and then every 5 seconds.
   - Each check runs on the blocking pool with a 2-second timeout.
   - A source whose check has not answered is not checked again. A hung network share therefore cannot pile up blocked threads, and its state stays as it was.
   - OS device events (`WM_DEVICECHANGE`, udev, Disk Arbitration) were not used: they need code for each platform and a polling fallback for network shares anyway.

@@ -4,11 +4,11 @@ Status: accepted.
 
 ## Context
 
-The owner shoots timelapses and asked for a section that lists each sequence and opens its photos. Cameras rarely record that a frame belongs to an interval sequence, but Loupe already stores each image's capture time, camera, lens, focal length, and shutter speed. A prototype on a 2,949-image library found 39 runs of at least 20 frames at a steady interval. It also showed two problems. Exposure ramps, such as 15 s growing to 25 s through dusk, split one session into several runs. Battery or card changes leave short pauses inside a sequence.
+The owner shoots timelapses and asked for a section that lists each sequence and opens its photos. Cameras rarely record that a frame belongs to an interval sequence, but Mochi already stores each image's capture time, camera, lens, focal length, and shutter speed. A prototype on a 2,949-image library found 39 runs of at least 20 frames at a steady interval. It also showed two problems. Exposure ramps, such as 15 s growing to 25 s through dusk, split one session into several runs. Battery or card changes leave short pauses inside a sequence.
 
 ## Decision
 
-- `loupe-core::sequences::detect_sequences` is a pure function over capture metadata. It sorts frames by camera, lens, focal length, and time. A run continues while the setup stays the same and each gap is 1–600 s and within 25% (at least 1 s) of the median of the previous five gaps, so a gradual ramp stays in one run.
+- `mochi-core::sequences::detect_sequences` is a pure function over capture metadata. It sorts frames by camera, lens, focal length, and time. A run continues while the setup stays the same and each gap is 1–600 s and within 25% (at least 1 s) of the median of the previous five gaps, so a gradual ramp stays in one run.
 - Two neighbouring runs with the same setup join when both have at least 5 frames, their intervals are within 2× of each other, and the pause between them is at most the larger of three intervals or 60 s. A pause is not counted as an interval. Joined runs with fewer than 20 frames are discarded.
 - A sequence is identified by its first frame's asset id, and its cover is the middle frame. Only browsable images (at least one non-missing location) with a capture time take part.
 - Sequences are derived on every request from `asset_raw_metadata`. There is no table, migration, or job. They follow indexing, removal, and re-attach automatically and can never be stale.

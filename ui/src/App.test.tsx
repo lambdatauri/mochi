@@ -91,6 +91,35 @@ it("opens on folder onboarding when the library has no sources", async () => {
   expect(screen.getByRole("button", { name: "Add folder…" })).toBeEnabled();
 });
 
+it("offers to rename the Loupe folders and restarts on request", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({}));
+    if (command === "list_sources") return Promise.resolve([]);
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_legacy_folders") return Promise.resolve({ inUse: true, renameFailed: false });
+    if (command === "rename_legacy_folders") return Promise.resolve(null);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  const dialog = await screen.findByRole("dialog", { name: "Rename Loupe folders?" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Rename and restart" }));
+  expect(invoke).toHaveBeenCalledWith("rename_legacy_folders", undefined);
+});
+
+it("does not ask about Loupe folders once Mochi uses its own", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({}));
+    if (command === "list_sources") return Promise.resolve([]);
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_legacy_folders") return Promise.resolve({ inUse: false, renameFailed: false });
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  expect(await screen.findByText("Add your photo folders")).toBeInTheDocument();
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_legacy_folders", undefined));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
 it("shows how many files are indexed out of the total in the sidebar", async () => {
   const indexing = { hashed: 250, total: 1000, failed: 0, scanning: true, paused: 1 };
   invoke.mockImplementation((command: string) => {
@@ -207,7 +236,7 @@ it("shows images and their details without exposing file paths to image URLs", a
   });
   render(<ThemeProvider><App /></ThemeProvider>);
   const tile = await screen.findByTitle("2026/IMG_0001.CR2");
-  expect(tile.querySelector("img")?.getAttribute("src")).toBe("loupe-preview://localhost/thumb/a1");
+  expect(tile.querySelector("img")?.getAttribute("src")).toBe("mochi-preview://localhost/thumb/a1");
   expect(screen.getByText("×2")).toBeInTheDocument();
   await userEvent.click(tile);
   expect(await screen.findByText("Canon EOS 5D")).toBeInTheDocument();
@@ -219,7 +248,7 @@ it("shows images and their details without exposing file paths to image URLs", a
   expect(tags.map((tag) => tag.textContent)).toEqual(["buddyYou", "dogLightroomAI"]);
   expect(within(screen.getByRole("list", { name: "Categories" })).getByText("animals")).toBeInTheDocument();
   expect(screen.getByAltText("Preview").getAttribute("src")).toBe(
-    "loupe-preview://localhost/preview/a1",
+    "mochi-preview://localhost/preview/a1",
   );
   expect(await screen.findByText(/1 image · 1 duplicate/)).toBeInTheDocument();
 });
@@ -288,14 +317,14 @@ it("puts Settings last and saves a light theme", async () => {
   expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
   await userEvent.click(screen.getByRole("radio", { name: "Light" }));
   expect(document.documentElement).toHaveAttribute("data-theme", "light");
-  expect(localStorage.getItem("loupe.theme")).toBe("light");
+  expect(localStorage.getItem("mochi.theme")).toBe("light");
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_settings", {
     settings: { theme: "light", backend: "cpu", activeModelProfile: null, analysisPaused: false },
   }));
 });
 
 it("reconciles the cached theme with saved settings", async () => {
-  localStorage.setItem("loupe.theme", "light");
+  localStorage.setItem("mochi.theme", "light");
   invoke.mockImplementation((command: string) => {
     if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1 }));
     if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
@@ -306,7 +335,7 @@ it("reconciles the cached theme with saved settings", async () => {
   });
   render(<ThemeProvider><App /></ThemeProvider>);
   await waitFor(() => expect(document.documentElement).toHaveAttribute("data-theme", "dark"));
-  expect(localStorage.getItem("loupe.theme")).toBe("dark");
+  expect(localStorage.getItem("mochi.theme")).toBe("dark");
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(screen.getByRole("radio", { name: "Dark" })).toBeChecked();
 });
@@ -690,7 +719,7 @@ it("shows only the selected year when the counts contain nothing else", async ()
 });
 
 it("restores and stores the filter pane width", async () => {
-  localStorage.setItem("loupe.layout.filterWidth", "300");
+  localStorage.setItem("mochi.layout.filterWidth", "300");
   invoke.mockImplementation((command: string) => {
     if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
     if (command === "get_library_facets") return Promise.resolve(facets);
@@ -707,7 +736,7 @@ it("restores and stores the filter pane width", async () => {
   expect(handle.parentElement).toHaveStyle({ width: "300px" });
   fireEvent.keyDown(handle, { key: "ArrowRight" });
   expect(handle.parentElement).toHaveStyle({ width: "316px" });
-  expect(localStorage.getItem("loupe.layout.filterWidth")).toBe("316");
+  expect(localStorage.getItem("mochi.layout.filterWidth")).toBe("316");
 });
 
 it("grows the detail pane leftward and keeps its width", () => {
@@ -743,7 +772,7 @@ it("collapses the sidebar to an icon rail that keeps accessible names", async ()
   expect(screen.queryByRole("separator", { name: "Resize sidebar" })).not.toBeInTheDocument();
   expect(document.querySelector(".shell")).toHaveClass("nav-collapsed");
   expect((document.querySelector(".shell") as HTMLElement).style.getPropertyValue("--nav-width")).toBe("56px");
-  expect(localStorage.getItem("loupe.layout.navCollapsed")).toBe("true");
+  expect(localStorage.getItem("mochi.layout.navCollapsed")).toBe("true");
   unmount();
 
   renderShell();
@@ -753,18 +782,18 @@ it("collapses the sidebar to an icon rail that keeps accessible names", async ()
 });
 
 it("restores and stores the sidebar width", () => {
-  localStorage.setItem("loupe.layout.navWidth", "260");
+  localStorage.setItem("mochi.layout.navWidth", "260");
   renderShell();
   const shell = document.querySelector(".shell") as HTMLElement;
   expect(shell.style.getPropertyValue("--nav-width")).toBe("260px");
   const handle = screen.getByRole("separator", { name: "Resize sidebar" });
   fireEvent.keyDown(handle, { key: "ArrowRight" });
   expect(shell.style.getPropertyValue("--nav-width")).toBe("276px");
-  expect(localStorage.getItem("loupe.layout.navWidth")).toBe("276");
+  expect(localStorage.getItem("mochi.layout.navWidth")).toBe("276");
 });
 
 it("resizes thumbnails from the Library and remembers the size", async () => {
-  localStorage.setItem("loupe.layout.tileSize", "200");
+  localStorage.setItem("mochi.layout.tileSize", "200");
   invoke.mockImplementation((command: string) => {
     if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
     if (command === "get_library_facets") return Promise.resolve(facets);
@@ -780,11 +809,11 @@ it("resizes thumbnails from the Library and remembers the size", async () => {
   expect((slider as HTMLInputElement).value).toBe("200");
   fireEvent.change(slider, { target: { value: "240" } });
   expect((document.querySelector(".grid-scroller") as HTMLElement).style.getPropertyValue("--tile")).toBe("240px");
-  expect(localStorage.getItem("loupe.layout.tileSize")).toBe("240");
+  expect(localStorage.getItem("mochi.layout.tileSize")).toBe("240");
 });
 
 it("shows a compact image count in the collapsed rail", async () => {
-  localStorage.setItem("loupe.layout.navCollapsed", "true");
+  localStorage.setItem("mochi.layout.navCollapsed", "true");
   invoke.mockImplementation((command: string) => {
     if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 123456 }));
     if (command === "list_assets") return Promise.resolve({ assets: [], next: null });

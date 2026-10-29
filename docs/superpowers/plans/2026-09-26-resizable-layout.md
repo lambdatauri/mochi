@@ -15,11 +15,11 @@
 - All commands run from `ui/`. Gates before every commit: `pnpm lint`, `pnpm typecheck`, `pnpm test`; `pnpm build` in the final task.
 - No new dependencies. No Tailwind (next milestone). New CSS goes in `ui/src/styles.css` and uses only existing tokens (`--surface`, `--line`, `--accent`, `--focus`, `--muted`, `--text`, `--hover`).
 - Storage keys and ranges, verbatim from the spec:
-  - `loupe.layout.navWidth`: default 200, range 160–320
-  - `loupe.layout.navCollapsed`: default false
-  - `loupe.layout.filterWidth`: default 230, range 180–400
-  - `loupe.layout.panelWidth`: default 380, range 300–640
-  - `loupe.layout.tileSize`: default 188, range 120–320, step 8
+  - `mochi.layout.navWidth`: default 200, range 160–320
+  - `mochi.layout.navCollapsed`: default false
+  - `mochi.layout.filterWidth`: default 230, range 180–400
+  - `mochi.layout.panelWidth`: default 380, range 300–640
+  - `mochi.layout.tileSize`: default 188, range 120–320, step 8
 - Collapsed nav rail width: 56 px. Keyboard resize step: 16 px.
 - Every `localStorage` access is wrapped in try/catch and falls back to the default; stored numbers are clamped.
 - Commit messages: imperative Conventional Commits, no attribution trailers.
@@ -400,12 +400,12 @@ import { usePersistentNumber } from "./usePersistentState";
 /** A resizable pane's stored width: storage key, default, and bounds in CSS pixels. */
 export type Pane = { key: string; fallback: number; min: number; max: number };
 
-export const NAV_PANE: Pane = { key: "loupe.layout.navWidth", fallback: 200, min: 160, max: 320 };
-export const FILTER_PANE: Pane = { key: "loupe.layout.filterWidth", fallback: 230, min: 180, max: 400 };
-export const DETAIL_PANE: Pane = { key: "loupe.layout.panelWidth", fallback: 380, min: 300, max: 640 };
+export const NAV_PANE: Pane = { key: "mochi.layout.navWidth", fallback: 200, min: 160, max: 320 };
+export const FILTER_PANE: Pane = { key: "mochi.layout.filterWidth", fallback: 230, min: 180, max: 400 };
+export const DETAIL_PANE: Pane = { key: "mochi.layout.panelWidth", fallback: 380, min: 300, max: 640 };
 /** Thumbnails are generated at 320 px (THUMBNAIL_MAX_EDGE), so tiles stop there. */
-export const TILE_SIZE = { key: "loupe.layout.tileSize", fallback: 188, min: 120, max: 320, step: 8 } as const;
-export const NAV_COLLAPSED_KEY = "loupe.layout.navCollapsed";
+export const TILE_SIZE = { key: "mochi.layout.tileSize", fallback: 188, min: 120, max: 320, step: 8 } as const;
+export const NAV_COLLAPSED_KEY = "mochi.layout.navCollapsed";
 export const NAV_RAIL_WIDTH = 56;
 
 export type PaneHandleProps = Pick<ResizeHandleProps, "value" | "min" | "max" | "defaultValue" | "onChange" | "onCommit">;
@@ -499,7 +499,7 @@ it("collapses the sidebar to an icon rail that keeps accessible names", async ()
   expect(screen.queryByRole("separator", { name: "Resize sidebar" })).not.toBeInTheDocument();
   expect(document.querySelector(".shell")).toHaveClass("nav-collapsed");
   expect((document.querySelector(".shell") as HTMLElement).style.getPropertyValue("--nav-width")).toBe("56px");
-  expect(localStorage.getItem("loupe.layout.navCollapsed")).toBe("true");
+  expect(localStorage.getItem("mochi.layout.navCollapsed")).toBe("true");
   unmount();
 
   renderShell();
@@ -509,14 +509,14 @@ it("collapses the sidebar to an icon rail that keeps accessible names", async ()
 });
 
 it("restores and stores the sidebar width", () => {
-  localStorage.setItem("loupe.layout.navWidth", "260");
+  localStorage.setItem("mochi.layout.navWidth", "260");
   renderShell();
   const shell = document.querySelector(".shell") as HTMLElement;
   expect(shell.style.getPropertyValue("--nav-width")).toBe("260px");
   const handle = screen.getByRole("separator", { name: "Resize sidebar" });
   fireEvent.keyDown(handle, { key: "ArrowRight" });
   expect(shell.style.getPropertyValue("--nav-width")).toBe("276px");
-  expect(localStorage.getItem("loupe.layout.navWidth")).toBe("276");
+  expect(localStorage.getItem("mochi.layout.navWidth")).toBe("276");
 });
 ```
 
@@ -579,7 +579,7 @@ Replace the `<div className="shell">` … `</nav>` block with:
       style={{ "--nav-width": `${collapsed ? NAV_RAIL_WIDTH : nav.width}px` } as CSSProperties}>
       <nav className="sidebar" aria-label="Sections">
         <div className="sidebar-header">
-          <div className="brand">{collapsed ? "L" : "Loupe"}</div>
+          <div className="brand">{collapsed ? "L" : "Mochi"}</div>
           <button type="button" className="nav-toggle" aria-expanded={!collapsed}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             onClick={() => setCollapsed(!collapsed)}>
@@ -665,7 +665,7 @@ Add `import { AssetPanel } from "./views/AssetPanel";` to the imports of `ui/src
 
 ```tsx
 it("restores and stores the filter pane width", async () => {
-  localStorage.setItem("loupe.layout.filterWidth", "300");
+  localStorage.setItem("mochi.layout.filterWidth", "300");
   invoke.mockImplementation((command: string) => {
     if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
     if (command === "get_library_facets") return Promise.resolve(facets);
@@ -682,7 +682,7 @@ it("restores and stores the filter pane width", async () => {
   expect(handle.parentElement).toHaveStyle({ width: "300px" });
   fireEvent.keyDown(handle, { key: "ArrowRight" });
   expect(handle.parentElement).toHaveStyle({ width: "316px" });
-  expect(localStorage.getItem("loupe.layout.filterWidth")).toBe("316");
+  expect(localStorage.getItem("mochi.layout.filterWidth")).toBe("316");
 });
 
 it("grows the detail pane leftward and keeps its width", () => {
@@ -910,7 +910,7 @@ Append to `ui/src/App.test.tsx`:
 
 ```tsx
 it("resizes thumbnails from the Library and remembers the size", async () => {
-  localStorage.setItem("loupe.layout.tileSize", "200");
+  localStorage.setItem("mochi.layout.tileSize", "200");
   invoke.mockImplementation((command: string) => {
     if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
     if (command === "get_library_facets") return Promise.resolve(facets);
@@ -926,7 +926,7 @@ it("resizes thumbnails from the Library and remembers the size", async () => {
   expect((slider as HTMLInputElement).value).toBe("200");
   fireEvent.change(slider, { target: { value: "240" } });
   expect((document.querySelector(".grid-scroller") as HTMLElement).style.getPropertyValue("--tile")).toBe("240px");
-  expect(localStorage.getItem("loupe.layout.tileSize")).toBe("240");
+  expect(localStorage.getItem("mochi.layout.tileSize")).toBe("240");
 });
 ```
 
@@ -1100,7 +1100,7 @@ Fixed pane widths (nav 200 px, filters 230 px, details 380 px) and fixed 188 px 
 
 - The nav sidebar, Library filter pane, and image detail pane are resizable with an accessible splitter (`role="separator"`, pointer drag, arrow keys, Home/End, Enter or double-click to reset). The nav collapses to a 56 px icon rail.
 - The Library has a thumbnail size slider, 120–320 px. Thumbnails are generated at 320 px (`THUMBNAIL_MAX_EDGE`), so larger tiles would upscale.
-- Widths, collapse state, and tile size are per-machine presentation state stored in `localStorage` under `loupe.layout.*`, not in the SQLite `settings` table. Values are validated and clamped; unavailable storage falls back to defaults.
+- Widths, collapse state, and tile size are per-machine presentation state stored in `localStorage` under `mochi.layout.*`, not in the SQLite `settings` table. Values are validated and clamped; unavailable storage falls back to defaults.
 - The detail pane shares one stored width between Library and Groups because both use the same component.
 
 ## Consequences

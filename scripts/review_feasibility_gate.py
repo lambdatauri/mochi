@@ -55,7 +55,7 @@ def scorecard_html(reviews: list[dict]) -> str:
         '<meta http-equiv="Content-Security-Policy" '
         'content="default-src \'none\'; img-src \'self\' file:; style-src \'unsafe-inline\'; '
         'script-src \'unsafe-inline\'">'
-        '<title>Loupe private quality review</title>'
+        '<title>Mochi private quality review</title>'
         '<style>body{font:16px system-ui;max-width:960px;margin:2rem auto;padding:0 1rem}'
         '.case{border-top:1px solid #aaa;padding:1.5rem 0}img{display:block;max-width:100%;'
         'max-height:600px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eee;padding:1rem}'
@@ -77,7 +77,7 @@ def scorecard_html(reviews: list[dict]) -> str:
         'hallucination:h==="true"})}'
         'const blob=new Blob([JSON.stringify({scores},null,2)],{type:"application/json"});'
         'const link=document.createElement("a");link.href=URL.createObjectURL(blob);'
-        'link.download="loupe-quality-scores.json";link.click();URL.revokeObjectURL(link.href);'
+        'link.download="mochi-quality-scores.json";link.click();URL.revokeObjectURL(link.href);'
         'document.getElementById("status").textContent="Scores exported locally"};</script></html>'
     )
 

@@ -17,16 +17,16 @@ if (-not (Test-Path (Join-Path $repo "ui\dist\index.html"))) {
 }
 Push-Location $repo
 try {
-    cargo build --release --locked -p loupe-preview-worker
+    cargo build --release --locked -p mochi-preview-worker
     if (-not $? -or $LASTEXITCODE -ne 0) { throw "preview worker build failed" }
     # Tauri bundles sidecars named with the target triple and installs them
-    # beside loupe.exe without it.
-    $binaries = Join-Path $repo "loupe-app\binaries"
+    # beside mochi.exe without it.
+    $binaries = Join-Path $repo "mochi-app\binaries"
     New-Item -ItemType Directory -Force $binaries | Out-Null
-    Copy-Item (Join-Path $env:CARGO_TARGET_DIR "release\loupe-preview-worker.exe") `
-        (Join-Path $binaries "loupe-preview-worker-$triple.exe") -Force
+    Copy-Item (Join-Path $env:CARGO_TARGET_DIR "release\mochi-preview-worker.exe") `
+        (Join-Path $binaries "mochi-preview-worker-$triple.exe") -Force
 
-    Push-Location (Join-Path $repo "loupe-app")
+    Push-Location (Join-Path $repo "mochi-app")
     try {
         # The frontend was built in WSL; skip the Node-based build step here.
         cargo tauri build --target $triple --config '{\"build\":{\"beforeBuildCommand\":\"\"}}'

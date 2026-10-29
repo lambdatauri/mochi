@@ -21,7 +21,7 @@ export type AiDownload = {
   dialog: React.ReactNode;
 };
 
-/** Loupe downloads, verifies, and sets up the pinned AI files after approval. */
+/** Mochi downloads, verifies, and sets up the pinned AI files after approval. */
 export function useAiDownload(onFinished: () => void): AiDownload {
   const { showToast } = useToast();
   const [status, setStatus] = useState<AiDownloadStatusDto | null>(null);
@@ -84,7 +84,7 @@ export function useAiDownload(onFinished: () => void): AiDownload {
         <div className="dialog-actions"><button type="button" onClick={() => setPlan(null)}>Close</button></div>
       </> : <>
         <p>
-          Loupe will download these pinned files, check each against its expected checksum, and set
+          Mochi will download these pinned files, check each against its expected checksum, and set
           them up. Your photos are never uploaded.
         </p>
         <ul className="download-list">

@@ -4,9 +4,9 @@ The Bonsai feasibility gate is closed. The app still lacks inference, editing, s
 
 ## Runnable service flows
 
-1. **Source lifecycle** — `loupe-app/tests/indexing.rs` and, when a defect is found, the owning repository module. Add a source, hash byte-identical copies once, restart without duplicate work, disconnect one source while another stays online, retry while offline, reconnect, and reconcile a file deleted during the outage. Check source and asset availability, job identity, and library counts. Run `cargo test -p loupe-app --test indexing`.
-2. **Preview pipeline** — `loupe-app/tests/previews.rs`. Extend the existing fake-worker flow to restart with a persisted preview, verify its cache bytes, and prove no second preview job runs for a duplicate or unchanged rescan. Keep real RAW fixture checks separate and opt-in. Run `cargo test -p loupe-app --test previews`.
-3. **Analysis persistence** — a new test in `loupe-app/tests/`, after inference jobs and scope commands are wired. Use a deterministic inference provider. Prove one analysis per logical image, user edits surviving re-analysis and restart, and search projection updating in the same transaction. Do not depend on a downloaded model.
+1. **Source lifecycle** — `mochi-app/tests/indexing.rs` and, when a defect is found, the owning repository module. Add a source, hash byte-identical copies once, restart without duplicate work, disconnect one source while another stays online, retry while offline, reconnect, and reconcile a file deleted during the outage. Check source and asset availability, job identity, and library counts. Run `cargo test -p mochi-app --test indexing`.
+2. **Preview pipeline** — `mochi-app/tests/previews.rs`. Extend the existing fake-worker flow to restart with a persisted preview, verify its cache bytes, and prove no second preview job runs for a duplicate or unchanged rescan. Keep real RAW fixture checks separate and opt-in. Run `cargo test -p mochi-app --test previews`.
+3. **Analysis persistence** — a new test in `mochi-app/tests/`, after inference jobs and scope commands are wired. Use a deterministic inference provider. Prove one analysis per logical image, user edits surviving re-analysis and restart, and search projection updating in the same transaction. Do not depend on a downloaded model.
 
 Each test uses temporary files and SQLite, waits on persisted job state with a deadline, and leaves originals byte-identical. Owners of these tasks should use separate test files or coordinate edits to shared helpers.
 

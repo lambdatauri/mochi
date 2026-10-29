@@ -4,7 +4,7 @@ Status: accepted.
 
 ## Context
 
-Setting up AI required the user to find, download, and place five pinned files (model, projector, CPU runtime, CUDA runtime, CUDA libraries) in one folder. The owner wants Loupe to configure itself. The plan (§6.3) calls for consent before large downloads, a disk preflight, and verification before activation, with artifacts pinned by version, source, size, and SHA-256. The signed hosted manifest does not exist yet (ADR 0004).
+Setting up AI required the user to find, download, and place five pinned files (model, projector, CPU runtime, CUDA runtime, CUDA libraries) in one folder. The owner wants Mochi to configure itself. The plan (§6.3) calls for consent before large downloads, a disk preflight, and verification before activation, with artifacts pinned by version, source, size, and SHA-256. The signed hosted manifest does not exist yet (ADR 0004).
 
 ## Decision
 
@@ -16,5 +16,5 @@ Setting up AI required the user to find, download, and place five pinned files (
 
 ## Consequences
 
-- `loupe-inference` enables `reqwest` rustls TLS; the frontend still has no network access.
+- `mochi-inference` enables `reqwest` rustls TLS; the frontend still has no network access.
 - Replacing the compiled pins with the signed hosted manifest remains future work.

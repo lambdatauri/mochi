@@ -8,8 +8,8 @@ The hash limiter allowed two streams in total and one per physical volume (ADR 0
 
 ## Decision
 
-- `loupe_core::StorageMedium` is `SolidState`, `Rotational`, or `Unknown`.
-- `loupe_platform::storage_medium` reads it from `sysinfo::Disk::kind`: the `StorageDeviceSeekPenaltyProperty` query on Windows, and `queue/rotational` on Linux. It uses the deepest mount containing the path, and reports `Unknown` when the path is not on that mount's volume. This matters because sysinfo hides network mounts on Linux, which would otherwise inherit the root disk's medium.
+- `mochi_core::StorageMedium` is `SolidState`, `Rotational`, or `Unknown`.
+- `mochi_platform::storage_medium` reads it from `sysinfo::Disk::kind`: the `StorageDeviceSeekPenaltyProperty` query on Windows, and `queue/rotational` on Linux. It uses the deepest mount containing the path, and reports `Unknown` when the path is not on that mount's volume. This matters because sysinfo hides network mounts on Linux, which would otherwise inherit the root disk's medium.
 - `HashLimits` defaults to four streams globally, one per rotational or unknown volume, and four per solid-state volume. Unknown media are treated as rotational, so network shares, WSL drive mounts, and USB bridges that do not answer the query keep the old sequential behavior.
 - The hashing handler detects the medium once per volume key and caches it for the life of the runner.
 

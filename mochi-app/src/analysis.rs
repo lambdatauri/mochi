@@ -1,0 +1,392 @@
+//! AI analysis: the verified setup read from SQLite and the `ai_analysis`
+//! job handler (plan §6, §7.4). One image is analyzed at a time; the runtime
+//! is a supervised `llama-server` child owned by [`InferenceService`].
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+
+use mochi_cache::PreviewCache;
+use mochi_core::PathKey;
+use mochi_core::preview::PreviewFormat;
+use mochi_db::{
+    Database, DatabaseWriter, DbError, MAX_JOB_ATTEMPTS, NewAnalysis, PreviewRecord, RuntimeRecord,
+    analysis_asset_from_payload,
+};
+use mochi_inference::artifacts::BONSAI_MODEL_IDENTITY;
+use mochi_inference::{
+    Analysis, Backend, InferenceError, InferenceService, InferenceSetup, InstalledFile,
+    InstalledRuntime, PROMPT_VERSION, RuntimeStatus,
+};
+use mochi_jobs::{JobContext, JobHandler, JobOutcome};
+use mochi_platform::path_from_key;
+use serde::{Deserialize, Serialize};
+
+/// The id of the pinned default model profile.
+pub const BONSAI_PROFILE_ID: &str = "bonsai-27b-q1_0";
+
+/// Runs one analysis. [`InferenceService`] is the real implementation; tests
+/// substitute a fake.
+pub trait Analyzer: Send + Sync + 'static {
+    fn analyze(
+        &self,
+        setup: &InferenceSetup,
+        image: &[u8],
+    ) -> Result<(Analysis, Backend), InferenceError>;
+
+    /// The runtime state. May block while an analysis is in progress.
+    fn status(&self) -> RuntimeStatus;
+}
+
+/// The last known runtime state, readable without waiting for a running
+/// analysis (the service holds its lock for the whole request).
+pub struct RuntimeMonitor(Mutex<RuntimeStatus>);
+
+impl Default for RuntimeMonitor {
+    fn default() -> Self {
+        Self(Mutex::new(RuntimeStatus::Stopped))
+    }
+}
+
+impl RuntimeMonitor {
+    #[must_use]
+    pub fn get(&self) -> RuntimeStatus {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set(&self, status: RuntimeStatus) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = status;
+    }
+}
+
+impl Analyzer for InferenceService {
+    fn analyze(
+        &self,
+        setup: &InferenceSetup,
+        image: &[u8],
+    ) -> Result<(Analysis, Backend), InferenceError> {
+        InferenceService::analyze(self, setup, image)
+    }
+
+    fn status(&self) -> RuntimeStatus {
+        InferenceService::status(self)
+    }
+}
+
+/// An installed file as stored in `installed_runtimes.files_json`.
+#[derive(Debug, Deserialize, Serialize)]
+struct StoredFile {
+    relative_path: String,
+    sha256: String,
+}
+
+/// Serialize installed runtime files for [`RuntimeRecord::files_json`].
+#[must_use]
+pub fn files_json(files: &[InstalledFile]) -> String {
+    let stored: Vec<_> = files
+        .iter()
+        .map(|file| StoredFile {
+            relative_path: file.relative_path.clone(),
+            sha256: file.sha256.clone(),
+        })
+        .collect();
+    serde_json::to_string(&stored).expect("file lists serialize")
+}
+
+/// Why analysis cannot run yet, in words the interface can show.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum SetupError {
+    #[error("the AI model is not set up")]
+    NoModel,
+    #[error("no AI runtime is installed")]
+    NoRuntime,
+    #[error("the stored AI setup is invalid")]
+    Invalid,
+    #[error("the library could not be read")]
+    Database,
+}
+
+impl From<DbError> for SetupError {
+    fn from(_: DbError) -> Self {
+        Self::Database
+    }
+}
+
+/// Where setup files live on this machine.
+#[derive(Clone, Debug)]
+pub struct AiPaths {
+    pub cache_root: PathBuf,
+    pub logs_dir: PathBuf,
+    /// Where Mochi keeps the models and archives it downloads itself.
+    pub models_dir: PathBuf,
+}
+
+impl AiPaths {
+    /// Resolve a cache-relative, `/`-separated directory.
+    #[must_use]
+    pub fn cache_dir(&self, relative: &str) -> PathBuf {
+        relative
+            .split('/')
+            .fold(self.cache_root.clone(), |path, segment| path.join(segment))
+    }
+
+    /// Build the launch setup from what SQLite records as verified. The
+    /// backend preference comes from settings; CPU stays available as the
+    /// fallback whenever its runtime is installed.
+    pub fn setup(&self, db: &Database) -> Result<(InferenceSetup, String), SetupError> {
+        let settings = db.settings()?;
+        let profiles = db.model_profiles()?;
+        let wanted = settings
+            .active_model_profile
+            .unwrap_or_else(|| BONSAI_PROFILE_ID.to_owned());
+        let profile = profiles
+            .into_iter()
+            .find(|profile| profile.id == wanted)
+            .ok_or(SetupError::NoModel)?;
+        let path = |bytes: Vec<u8>| {
+            path_from_key(&PathKey::from_bytes(bytes)).map_err(|_| SetupError::Invalid)
+        };
+        let runtimes = db
+            .installed_runtimes()?
+            .into_iter()
+            .map(|record| self.runtime(&record))
+            .collect::<Result<Vec<_>, _>>()?;
+        if runtimes.is_empty() {
+            return Err(SetupError::NoRuntime);
+        }
+        let preferred = match settings.backend {
+            mochi_db::BackendPreference::Cpu => Backend::Cpu,
+            mochi_db::BackendPreference::Cuda => Backend::Cuda,
+        };
+        Ok((
+            InferenceSetup {
+                model: path(profile.model_path_key)?,
+                projector: path(profile.projector_path_key)?,
+                preferred,
+                runtimes,
+                logs_dir: self.logs_dir.clone(),
+            },
+            profile.model_identity,
+        ))
+    }
+
+    fn runtime(&self, record: &RuntimeRecord) -> Result<InstalledRuntime, SetupError> {
+        let backend = Backend::parse(&record.backend).ok_or(SetupError::Invalid)?;
+        let files: Vec<StoredFile> =
+            serde_json::from_str(&record.files_json).map_err(|_| SetupError::Invalid)?;
+        if record.rel_dir.split('/').any(|segment| {
+            segment.is_empty() || segment == "." || segment == ".." || Path::new(segment).has_root()
+        }) {
+            return Err(SetupError::Invalid);
+        }
+        Ok(InstalledRuntime {
+            backend,
+            directory: self.cache_dir(&record.rel_dir),
+            files: files
+                .into_iter()
+                .map(|file| InstalledFile {
+                    relative_path: file.relative_path,
+                    sha256: file.sha256,
+                })
+                .collect(),
+        })
+    }
+}
+
+/// Handles `ai_analysis` jobs: read the cached preview, analyze it, and
+/// store the result as a new AI layer. User edits are never touched.
+pub struct AnalysisJobHandler {
+    writer: DatabaseWriter,
+    cache: PreviewCache,
+    paths: AiPaths,
+    analyzer: Arc<dyn Analyzer>,
+    monitor: Arc<RuntimeMonitor>,
+}
+
+impl AnalysisJobHandler {
+    #[must_use]
+    pub fn new(
+        writer: DatabaseWriter,
+        cache: PreviewCache,
+        paths: AiPaths,
+        analyzer: Arc<dyn Analyzer>,
+        monitor: Arc<RuntimeMonitor>,
+    ) -> Self {
+        Self {
+            writer,
+            cache,
+            paths,
+            analyzer,
+            monitor,
+        }
+    }
+}
+
+/// What the handler needs from SQLite before it runs the model.
+struct Prepared {
+    analyzed: bool,
+    preview: Option<PreviewRecord>,
+    setup: Result<(InferenceSetup, String), SetupError>,
+}
+
+fn retry_or_fail(context: &JobContext, message: &str) -> JobOutcome {
+    if context.claim().attempt < MAX_JOB_ATTEMPTS {
+        JobOutcome::Retry(message.to_owned())
+    } else {
+        JobOutcome::Failed(message.to_owned())
+    }
+}
+
+impl JobHandler for AnalysisJobHandler {
+    fn run(&self, context: &JobContext) -> JobOutcome {
+        let Ok(asset_id) = analysis_asset_from_payload(&context.claim().payload_json) else {
+            return JobOutcome::Failed("invalid analysis job".to_owned());
+        };
+        let paths = self.paths.clone();
+        let prepared = self.writer.call_blocking(move |db| {
+            let setup = paths.setup(db);
+            let identity = setup
+                .as_ref()
+                .map_or(BONSAI_MODEL_IDENTITY, |(_, identity)| identity.as_str())
+                .to_owned();
+            Ok::<_, DbError>(Prepared {
+                analyzed: db.has_analysis(asset_id, &identity, PROMPT_VERSION)?,
+                preview: db.preview(asset_id)?,
+                setup,
+            })
+        });
+        let prepared = match prepared {
+            Ok(Ok(prepared)) => prepared,
+            _ => return JobOutcome::Retry("could not read the asset".to_owned()),
+        };
+        // Idempotent: an earlier run already stored this model's analysis.
+        if prepared.analyzed {
+            return JobOutcome::Completed;
+        }
+        let (setup, model_identity) = match prepared.setup {
+            Ok(setup) => setup,
+            Err(error) => return JobOutcome::Failed(error.to_string()),
+        };
+        let Some(PreviewRecord::Ready { preview, .. }) = prepared.preview else {
+            return retry_or_fail(context, "the image has no preview yet");
+        };
+        if !self.cache.verify(&preview.path, &preview.image) {
+            return retry_or_fail(context, "the cached preview is missing or changed");
+        }
+        let Ok(stored) = std::fs::read(self.cache.resolve(&preview.path)) else {
+            return retry_or_fail(context, "the cached preview could not be read");
+        };
+        let Ok(image) = model_image(&preview.path, stored) else {
+            return retry_or_fail(context, "the cached preview could not be decoded");
+        };
+        if context.is_cancelled() {
+            return JobOutcome::Interrupted;
+        }
+        if matches!(
+            self.monitor.get(),
+            RuntimeStatus::Stopped | RuntimeStatus::Failed { .. }
+        ) {
+            self.monitor.set(RuntimeStatus::Starting(setup.preferred));
+        }
+        let started = Instant::now();
+        let result = self.analyzer.analyze(&setup, &image);
+        self.monitor.set(self.analyzer.status());
+        let (analysis, backend) = match result {
+            Ok(result) => result,
+            Err(error) => {
+                tracing::warn!(%error, "analysis failed");
+                return retry_or_fail(context, &error.to_string());
+            }
+        };
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        tracing::debug!(backend = backend.as_str(), duration_ms, "analysis finished");
+        let sha256 = preview.image.sha256;
+        let stored = self.writer.call_blocking(move |db| {
+            db.record_analysis(
+                asset_id,
+                &NewAnalysis {
+                    model_identity: &model_identity,
+                    prompt_version: PROMPT_VERSION,
+                    preview_sha256: Some(&sha256),
+                    description: &analysis.description,
+                    tags: &analysis.tags,
+                    categories: &analysis.categories,
+                    duration_ms,
+                },
+            )
+        });
+        match stored {
+            // A finished image is kept even when the user stopped the run.
+            Ok(Ok(_)) => JobOutcome::Completed,
+            // Its folder index was deleted while the image was being analyzed.
+            Ok(Err(DbError::UnknownAsset)) => JobOutcome::Completed,
+            _ => JobOutcome::Retry("could not store the analysis".to_owned()),
+        }
+    }
+}
+
+/// The preview as the runtime can read it. `llama-server` cannot decode WebP,
+/// so a WebP preview is decoded and sent as lossless PNG; a JPEG preview
+/// from before ADR 0011 is sent unchanged.
+pub fn model_image(
+    path: &mochi_core::CacheRelativePath,
+    bytes: Vec<u8>,
+) -> Result<Vec<u8>, image::ImageError> {
+    if PreviewFormat::of_path(path.as_str()) != Some(PreviewFormat::Webp) {
+        return Ok(bytes);
+    }
+    let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::WebP)?;
+    let mut png = Vec::new();
+    decoded
+        .to_rgb8()
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
+    Ok(png)
+}
+
+/// The model identity of the active profile, if it has been set up.
+pub fn active_model_identity(db: &Database) -> Result<Option<String>, DbError> {
+    let wanted = db
+        .settings()?
+        .active_model_profile
+        .unwrap_or_else(|| BONSAI_PROFILE_ID.to_owned());
+    Ok(db
+        .model_profiles()?
+        .into_iter()
+        .find(|profile| profile.id == wanted)
+        .map(|profile| profile.model_identity))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model_image;
+    use mochi_core::CacheRelativePath;
+
+    #[test]
+    fn webp_previews_reach_the_model_as_png_and_jpegs_unchanged() {
+        let image =
+            image::RgbImage::from_fn(8, 6, |x, y| image::Rgb([x as u8 * 30, y as u8 * 40, 7]));
+        let mut webp = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut webp),
+                image::ImageFormat::WebP,
+            )
+            .unwrap();
+        let path = CacheRelativePath::parse("previews/v/ab/a.webp").unwrap();
+        let png = model_image(&path, webp).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let decoded = image::load_from_memory(&png).unwrap().to_rgb8();
+        assert_eq!(decoded, image, "lossless WebP decodes to the same pixels");
+
+        let jpeg = CacheRelativePath::parse("previews/v/ab/a.jpg").unwrap();
+        assert_eq!(
+            model_image(&jpeg, b"\xff\xd8\xff".to_vec()).unwrap(),
+            b"\xff\xd8\xff"
+        );
+        let broken = CacheRelativePath::parse("previews/v/ab/b.webp").unwrap();
+        assert!(model_image(&broken, b"not webp".to_vec()).is_err());
+    }
+}

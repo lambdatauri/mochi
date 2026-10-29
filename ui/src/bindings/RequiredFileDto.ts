@@ -5,6 +5,6 @@
  */
 export type RequiredFileDto = { 
 /**
- * The publisher's file name Loupe looks for.
+ * The publisher's file name Mochi looks for.
  */
 fileName: string, description: string, sizeBytes: number, };

@@ -285,7 +285,7 @@ it("downloads the approved AI files, shows progress, and refreshes when done", a
         item("cuda-runtime", "cuda", 146_021_367, "github.com"),
       ],
       totalBytes: 3_968_503_886, requiredBytes: 4_500_000_000, freeBytes: 200 * 2 ** 30,
-      enoughSpace: true, destination: "C:\\Users\\me\\AppData\\Local\\Loupe\\Data\\models", note: null,
+      enoughSpace: true, destination: "C:\\Users\\me\\AppData\\Local\\Mochi\\Data\\models", note: null,
     }),
     start_ai_download: () => null,
     cancel_ai_download: () => null,

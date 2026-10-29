@@ -1,4 +1,4 @@
-# Loupe contributor instructions
+# Mochi contributor instructions
 
 ## Source of truth
 
@@ -8,11 +8,11 @@ The first implementation milestone is the Bonsai/`llama.cpp` feasibility gate de
 
 ## Product invariants
 
-- Loupe indexes photography libraries without modifying original image bytes.
+- Mochi indexes photography libraries without modifying original image bytes.
 - Logical images are identified by BLAKE3-256 over the complete original file. Paths, names, timestamps, and XMP sidecars are not identity.
 - Byte-identical files are one logical image with multiple physical locations. Preview generation and inference run once per logical image.
 - Lightroom interoperability is through XMP only. Never read or write `.lrcat` databases.
-- XMP write-back is opt-in per source, conflict-aware, and limited to sidecars for proprietary RAW files. It is additive for everything Loupe did not write: Loupe may remove or rename only entries recorded in its own write ledger, and never removes or renames Lightroom keywords.
+- XMP write-back is opt-in per source, conflict-aware, and limited to sidecars for proprietary RAW files. It is additive for everything Mochi did not write: Mochi may remove or rename only entries recorded in its own write ledger, and never removes or renames Lightroom keywords.
 - User edits to descriptions, tags, and categories are a separate layer over immutable AI analyses. Re-analysis never discards them.
 - Never embed metadata into RAW, DNG, JPEG, TIFF, or PSD files.
 - Preserve unknown XMP metadata. Refuse a write when safe preservation cannot be guaranteed.
@@ -24,8 +24,8 @@ The first implementation milestone is the Bonsai/`llama.cpp` feasibility gate de
 - Rust owns domain logic, persistence, indexing, hashing, jobs, cache management, XMP, inference orchestration, and platform integration.
 - React/TypeScript is a presentation layer. Do not duplicate domain rules in the frontend or grant it broad filesystem, shell, database, or network access.
 - Communicate with the frontend through narrow, typed Tauri commands and events.
-- Keep platform-specific behavior behind traits in `loupe-platform`; do not leak Windows paths or APIs into shared crates.
-- Isolate LibRaw and its unsafe FFI in `loupe-preview-worker`. Avoid `unsafe` elsewhere unless an architectural change is explicitly approved and documented.
+- Keep platform-specific behavior behind traits in `mochi-platform`; do not leak Windows paths or APIs into shared crates.
+- Isolate LibRaw and its unsafe FFI in `mochi-preview-worker`. Avoid `unsafe` elsewhere unless an architectural change is explicitly approved and documented.
 - Run `llama.cpp` as a supervised sidecar. Do not link it into the Tauri application process.
 - SQLite is authoritative. In-memory queues and UI events are projections, not sources of truth.
 - Store cache-relative paths in the database and resolve native absolute paths through `PlatformPaths`.
@@ -34,23 +34,23 @@ The first implementation milestone is the Bonsai/`llama.cpp` feasibility gate de
 
 The approved workspace is expected to grow into:
 
-- `loupe-app`
-- `loupe-core`
-- `loupe-db`
-- `loupe-indexer`
-- `loupe-xmp`
-- `loupe-jobs`
-- `loupe-cache`
-- `loupe-inference`
-- `loupe-platform`
-- `loupe-preview-worker`
+- `mochi-app`
+- `mochi-core`
+- `mochi-db`
+- `mochi-indexer`
+- `mochi-xmp`
+- `mochi-jobs`
+- `mochi-cache`
+- `mochi-inference`
+- `mochi-platform`
+- `mochi-preview-worker`
 - `ui`
 
-Do not create all crates as empty placeholders. Add a crate when the active milestone needs it, keeping dependencies directed toward `loupe-core` rather than between infrastructure crates.
+Do not create all crates as empty placeholders. Add a crate when the active milestone needs it, keeping dependencies directed toward `mochi-core` rather than between infrastructure crates.
 
 ## Implementation practices
 
-- Use stable Rust and commit `Cargo.lock`; Loupe is an application, not a reusable library.
+- Use stable Rust and commit `Cargo.lock`; Mochi is an application, not a reusable library.
 - Use `pnpm` for the frontend and commit `pnpm-lock.yaml`.
 - Keep TypeScript strict and Tauri capabilities least-privileged.
 - Prefer typed errors with `thiserror` in libraries. Reserve `anyhow` for executable boundaries.

@@ -3,6 +3,7 @@ import { useState, type CSSProperties } from "react";
 import { formatCompactCount, formatCount, formatIndexing, indexingActive } from "./format";
 import type { DashboardDto } from "./bindings/DashboardDto";
 import { ToastProvider } from "./components/Toast";
+import { LegacyFoldersPrompt } from "./components/LegacyFoldersPrompt";
 import { ResizeHandle } from "./components/ResizeHandle";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import { emptyFilter } from "./filters";
@@ -110,7 +111,9 @@ export function App() {
       style={{ "--nav-width": `${collapsed ? NAV_RAIL_WIDTH : nav.width}px` } as CSSProperties}>
       <nav className="sidebar" aria-label="Sections">
         <div className="sidebar-header">
-          <div className="brand">{collapsed ? "L" : "Loupe"}</div>
+          <div className="brand">
+            <img className="brand-mark" src="/mochi.svg" alt="" />{!collapsed && "Mochi"}
+          </div>
           <button type="button" className="nav-toggle" aria-expanded={!collapsed}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             onClick={() => setCollapsed(!collapsed)}>
@@ -159,6 +162,7 @@ export function App() {
           onOpenLibrary={() => setSection("library")} />}
         {section === "settings" && <SettingsView />}
       </main>
+      <LegacyFoldersPrompt />
     </div>
     </ToastProvider>
   );

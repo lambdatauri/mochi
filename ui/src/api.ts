@@ -20,6 +20,7 @@ import type { GroupDetailDto } from "./bindings/GroupDetailDto";
 import type { GroupPageDto } from "./bindings/GroupPageDto";
 import type { AssetTileDto } from "./bindings/AssetTileDto";
 import type { DuplicatePageDto } from "./bindings/DuplicatePageDto";
+import type { LegacyFoldersDto } from "./bindings/LegacyFoldersDto";
 import type { SequenceDetailDto } from "./bindings/SequenceDetailDto";
 import type { SequenceSummaryDto } from "./bindings/SequenceSummaryDto";
 import type { JobCursorDto } from "./bindings/JobCursorDto";
@@ -62,6 +63,8 @@ export const api = {
   facets: (filter: LibraryFilterDto) => invoke<LibraryFacetsDto>("get_library_facets", { filter }),
   asset: (id: string) => invoke<AssetDetailDto | null>("get_asset", { id }),
   systemAccent: () => invoke<SystemAccentDto>("get_system_accent"),
+  legacyFolders: () => invoke<LegacyFoldersDto>("get_legacy_folders"),
+  renameLegacyFolders: () => invoke<null>("rename_legacy_folders"),
   keywords: (prefix: string) => invoke<string[]>("list_keywords", { prefix }),
   groups: (after: GroupCursorDto | null, limit = PAGE_SIZE) =>
     invoke<GroupPageDto>("list_groups", { after, limit }),
@@ -111,9 +114,9 @@ export const onAiSetupProgress = (
 ): Promise<UnlistenFn> =>
   listen<AiSetupProgressDto>("ai-setup-progress", (event) => callback(event.payload));
 
-/** Cached images are served by the `loupe-preview` protocol, never by path. */
+/** Cached images are served by the `mochi-preview` protocol, never by path. */
 export const imageUrl = (kind: "thumb" | "preview", assetId: string): string =>
-  convertFileSrc(`${kind}/${assetId}`, "loupe-preview");
+  convertFileSrc(`${kind}/${assetId}`, "mochi-preview");
 
 export const onLibraryChanged = (
   callback: (dashboard: DashboardDto) => void,

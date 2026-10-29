@@ -143,7 +143,7 @@ export function AssetPanel({
             </dl>
             {asset.orphaned && (
               <p className="notice warn-notice">
-                Orphaned: the folder this image came from is no longer in Loupe. Its record is kept
+                Orphaned: the folder this image came from is no longer in Mochi. Its record is kept
                 and reconnects if the same file is indexed again.
                 {asset.locations.length === 0 && asset.displayPath !== "" && <> Last known as{" "}
                   <span className="location-path">{asset.displayPath}</span>.</>}

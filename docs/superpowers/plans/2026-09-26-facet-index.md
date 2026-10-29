@@ -4,7 +4,7 @@
 
 **Goal:** Serve Library facet counts from an in-memory projection of SQLite in milliseconds, tell the UI when counts are being recomputed, and stop the SQLite WAL from growing without bound.
 
-**Architecture:** `loupe-db::facet_index` builds an immutable `FacetSnapshot` from five plain SQLite scans and counts every facet in one pass. `FacetIndex` keeps the current snapshot, compares it with a write generation bumped by the single `DatabaseWriter` thread, and rebuilds it in the background, coalesced and throttled. The Tauri command returns counts plus `stale`, and a `facets-ready` event prompts the UI to re-fetch. The grid stays on SQLite.
+**Architecture:** `mochi-db::facet_index` builds an immutable `FacetSnapshot` from five plain SQLite scans and counts every facet in one pass. `FacetIndex` keeps the current snapshot, compares it with a write generation bumped by the single `DatabaseWriter` thread, and rebuilds it in the background, coalesced and throttled. The Tauri command returns counts plus `stale`, and a `facets-ready` event prompts the UI to re-fetch. The grid stays on SQLite.
 
 **Tech Stack:** Rust stable, rusqlite, Tauri 2, ts-rs 12, React + TypeScript (Vitest), pnpm.
 
@@ -19,7 +19,7 @@
 - No new dependencies. Randomized tests use a small in-test LCG (linear congruential generator).
 - No paths or user data in logs above debug.
 - Gates:
-  - Rust: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`. The WSL worktree setup excludes `loupe-preview-worker`; see memory.
+  - Rust: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`. The WSL worktree setup excludes `mochi-preview-worker`; see memory.
   - UI, run in `ui/`: `pnpm lint && pnpm typecheck && pnpm test && pnpm build`.
 - Performance target: facet query under 50 ms at 100k assets in release builds.
 
@@ -35,14 +35,14 @@
 
 ## File Structure
 
-- Modify `loupe-db/src/writer.rs`: `WriteGeneration` and the bump after each command (Task 1).
-- Modify `loupe-db/src/filter.rs`: `matches` on bucket enums; `pub(crate)` helpers stay (Task 2).
-- Create `loupe-db/src/facet_index.rs`: `FacetSnapshot` (build and count) and `FacetIndex` (freshness) (Tasks 2–3).
-- Modify `loupe-db/src/facets.rs`: keep only the `FacetValue`/`LibraryFacets` types and the `selected` helper; delete the SQL counting (Task 3).
-- Modify `loupe-db/src/lib.rs`: module and exports (Tasks 1–3).
-- Modify `loupe-app/src/shell.rs`, `commands.rs`, `ipc.rs`, and regenerate `ui/src/bindings/LibraryFacetsDto.ts` (Task 4).
+- Modify `mochi-db/src/writer.rs`: `WriteGeneration` and the bump after each command (Task 1).
+- Modify `mochi-db/src/filter.rs`: `matches` on bucket enums; `pub(crate)` helpers stay (Task 2).
+- Create `mochi-db/src/facet_index.rs`: `FacetSnapshot` (build and count) and `FacetIndex` (freshness) (Tasks 2–3).
+- Modify `mochi-db/src/facets.rs`: keep only the `FacetValue`/`LibraryFacets` types and the `selected` helper; delete the SQL counting (Task 3).
+- Modify `mochi-db/src/lib.rs`: module and exports (Tasks 1–3).
+- Modify `mochi-app/src/shell.rs`, `commands.rs`, `ipc.rs`, and regenerate `ui/src/bindings/LibraryFacetsDto.ts` (Task 4).
 - Modify `ui/src/api.ts`, `ui/src/views/LibraryView.tsx`, `ui/src/styles.css`, `ui/src/App.test.tsx` (Task 5).
-- Modify `loupe-db/src/lib.rs` (open pragmas) and `loupe-db/src/writer.rs` (idle checkpoint) (Task 6).
+- Modify `mochi-db/src/lib.rs` (open pragmas) and `mochi-db/src/writer.rs` (idle checkpoint) (Task 6).
 - Create `docs/decisions/0013-facet-index-and-wal-hygiene.md`; modify `docs/implementation-plan.md` (Task 7).
 
 ---
@@ -50,8 +50,8 @@
 ### Task 1: Write generation counter
 
 **Files:**
-- Modify: `loupe-db/src/writer.rs`
-- Modify: `loupe-db/src/lib.rs` (export `WriteGeneration`)
+- Modify: `mochi-db/src/writer.rs`
+- Modify: `mochi-db/src/lib.rs` (export `WriteGeneration`)
 
 **Interfaces:**
 - Produces:
@@ -76,7 +76,7 @@ fn every_command_bumps_the_write_generation() {
 }
 ```
 
-- [ ] **Step 2:** `cargo test -p loupe-db every_command_bumps` fails (no `generation`).
+- [ ] **Step 2:** `cargo test -p mochi-db every_command_bumps` fails (no `generation`).
 - [ ] **Step 3: Implement.** Add a `generation: WriteGeneration` field to `DatabaseWriter`. In `spawn`, clone it into the thread and bump it after the `catch_unwind` line:
 
 ```rust
@@ -84,7 +84,7 @@ let _ = catch_unwind(AssertUnwindSafe(|| command(&mut database)));
 bump.bump();
 ```
 
-- [ ] **Step 4:** Test passes; run the Rust gates for `loupe-db`.
+- [ ] **Step 4:** Test passes; run the Rust gates for `mochi-db`.
 - [ ] **Step 5: Commit** `feat(db): count writer commands in a shared write generation`.
 
 ---
@@ -92,10 +92,10 @@ bump.bump();
 ### Task 2: Facet snapshot build and counting pass
 
 **Files:**
-- Modify: `loupe-db/src/filter.rs` (bucket `matches`)
-- Create: `loupe-db/src/facet_index.rs`
-- Modify: `loupe-db/src/facets.rs` (make `selected` `pub(crate)`)
-- Modify: `loupe-db/src/lib.rs` (`mod facet_index; pub use facet_index::FacetSnapshot;`)
+- Modify: `mochi-db/src/filter.rs` (bucket `matches`)
+- Create: `mochi-db/src/facet_index.rs`
+- Modify: `mochi-db/src/facets.rs` (make `selected` `pub(crate)`)
+- Modify: `mochi-db/src/lib.rs` (`mod facet_index; pub use facet_index::FacetSnapshot;`)
 
 **Interfaces:**
 - Consumes: `LibraryFilter`, the bucket enums, `FacetValue`, `LibraryFacets`, `crate::search::literal_query`, `crate::test_support::{key, register}`.
@@ -259,11 +259,11 @@ fn bucket_matches_agrees_with_sql_condition() {
 }
 ```
 
-The implementer writes the orphan/query/group test body using the existing helpers in `lib.rs` tests and `groups.rs`: `db.upsert_search_document`, and the group creation and membership functions (find them with `grep -n "pub fn" loupe-db/src/groups.rs`).
+The implementer writes the orphan/query/group test body using the existing helpers in `lib.rs` tests and `groups.rs`: `db.upsert_search_document`, and the group creation and membership functions (find them with `grep -n "pub fn" mochi-db/src/groups.rs`).
 
-- [ ] **Step 2:** `cargo test -p loupe-db facet_index` fails.
+- [ ] **Step 2:** `cargo test -p mochi-db facet_index` fails.
 - [ ] **Step 3:** Implement `matches`, `FacetSnapshot`, `Resolved`, `build`, `resolve`, and `count` as specified.
-- [ ] **Step 4:** `cargo test -p loupe-db` passes; clippy is clean.
+- [ ] **Step 4:** `cargo test -p mochi-db` passes; clippy is clean.
 - [ ] **Step 5: Commit** `feat(db): count library facets from an in-memory snapshot`.
 
 ---
@@ -271,9 +271,9 @@ The implementer writes the orphan/query/group test body using the existing helpe
 ### Task 3: FacetIndex freshness, agreement, performance, and SQL removal
 
 **Files:**
-- Modify: `loupe-db/src/facet_index.rs`
-- Modify: `loupe-db/src/facets.rs` (delete `counts`, `bucket_values`, `library_facets`, `PooledReader::library_facets`, and their tests, which Task 2 ported)
-- Modify: `loupe-db/src/lib.rs` (export `FacetIndex`, `FacetCounts`)
+- Modify: `mochi-db/src/facet_index.rs`
+- Modify: `mochi-db/src/facets.rs` (delete `counts`, `bucket_values`, `library_facets`, `PooledReader::library_facets`, and their tests, which Task 2 ported)
+- Modify: `mochi-db/src/lib.rs` (export `FacetIndex`, `FacetCounts`)
 
 **Interfaces:**
 - Consumes: `FacetSnapshot` (Task 2), `WriteGeneration` (Task 1), `ReadPool`.
@@ -298,7 +298,7 @@ impl FacetIndex {
 1. `let current = generation.current();` Lock and read `snapshot: Option<Arc<FacetSnapshot>>`.
 2. If there is no snapshot, build synchronously on `reads.get()?`, store it, and use it with `stale = snapshot.generation() != generation.current()`. Stale here triggers step 4.
 3. Otherwise `stale = snapshot.generation() != current`.
-4. If `stale` and `!rebuilding`: set `rebuilding = true` and spawn a named `std::thread` (`loupe-facet-index`). The thread:
+4. If `stale` and `!rebuilding`: set `rebuilding = true` and spawn a named `std::thread` (`mochi-facet-index`). The thread:
    - sleeps until `last_started + min_interval`;
    - records `last_started`;
    - reads `g = generation.current()` **before** building, so a write during the build leaves the snapshot stale;
@@ -359,8 +359,8 @@ fn hundred_thousand_assets_count_within_budget() {
 ```
 
 - [ ] **Step 2:** The tests fail to compile or fail.
-- [ ] **Step 3:** Implement `FacetIndex` and `FacetCounts`. Delete the SQL facet code from `facets.rs`, keeping the types and `selected`. Remove `PooledReader::library_facets`; its callers move in Task 4, so update `loupe-app/src/commands.rs` in this task only far enough to compile. The simplest temporary shim is building a one-off `FacetSnapshot` in the command. Task 4 replaces it.
-- [ ] **Step 4:** `cargo test --workspace` passes. `cargo test -p loupe-db --release -- --ignored hundred_thousand_assets_count` passes.
+- [ ] **Step 3:** Implement `FacetIndex` and `FacetCounts`. Delete the SQL facet code from `facets.rs`, keeping the types and `selected`. Remove `PooledReader::library_facets`; its callers move in Task 4, so update `mochi-app/src/commands.rs` in this task only far enough to compile. The simplest temporary shim is building a one-off `FacetSnapshot` in the command. Task 4 replaces it.
+- [ ] **Step 4:** `cargo test --workspace` passes. `cargo test -p mochi-db --release -- --ignored hundred_thousand_assets_count` passes.
 - [ ] **Step 5: Commit** `feat(db): keep the facet snapshot fresh against the write generation`.
 
 ---
@@ -368,10 +368,10 @@ fn hundred_thousand_assets_count_within_budget() {
 ### Task 4: App wiring, DTO, and event
 
 **Files:**
-- Modify: `loupe-app/src/shell.rs` (`AppState` gains `facets: FacetIndex`; construct it after `reads` and `writer` exist, with `min_interval = Duration::from_secs(2)` and `on_ready` emitting `facets-ready` through a cloned `AppHandle`)
-- Modify: `loupe-app/src/commands.rs` (`get_library_facets`)
-- Modify: `loupe-app/src/ipc.rs` (`LibraryFacetsDto.stale: bool`; `From<FacetCounts>`)
-- Regenerate: `ui/src/bindings/LibraryFacetsDto.ts` (via `cargo test -p loupe-app`)
+- Modify: `mochi-app/src/shell.rs` (`AppState` gains `facets: FacetIndex`; construct it after `reads` and `writer` exist, with `min_interval = Duration::from_secs(2)` and `on_ready` emitting `facets-ready` through a cloned `AppHandle`)
+- Modify: `mochi-app/src/commands.rs` (`get_library_facets`)
+- Modify: `mochi-app/src/ipc.rs` (`LibraryFacetsDto.stale: bool`; `From<FacetCounts>`)
+- Regenerate: `ui/src/bindings/LibraryFacetsDto.ts` (via `cargo test -p mochi-app`)
 
 **Interfaces:**
 - Consumes: `FacetIndex::facets`, `FacetCounts`.
@@ -443,8 +443,8 @@ In `LibraryView`:
 This is the bounded fix approved in chat.
 
 **Files:**
-- Modify: `loupe-db/src/lib.rs` (`Database::open`)
-- Modify: `loupe-db/src/writer.rs` (idle checkpoint)
+- Modify: `mochi-db/src/lib.rs` (`Database::open`)
+- Modify: `mochi-db/src/writer.rs` (idle checkpoint)
 
 **Design:**
 - After `journal_mode = WAL`, `Database::open` sets `PRAGMA journal_size_limit = 67108864`, so SQLite truncates the WAL to 64 MB whenever it resets.
@@ -499,4 +499,4 @@ runtime.block_on(async {
 
 ## Execution notes
 
-Tasks 2 and 3 are self-contained in `loupe-db` and go to Codex, one session at a time, in a worktree under `~/loupe-wt`. Tasks 1, 4, 5, 6, and 7 run in the Claude session. Claude reviews the diffs, runs the gates, and commits all tasks.
+Tasks 2 and 3 are self-contained in `mochi-db` and go to Codex, one session at a time, in a worktree under `~/mochi-wt`. Tasks 1, 4, 5, 6, and 7 run in the Claude session. Claude reviews the diffs, runs the gates, and commits all tasks.
