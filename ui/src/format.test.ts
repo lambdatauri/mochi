@@ -3,6 +3,7 @@ import {
   formatBytes,
   formatCaptureTime,
   formatFocalLength,
+  formatHashing,
   formatIndexing,
   formatShutter,
   indexingActive,
@@ -37,12 +38,25 @@ describe("format", () => {
   });
 
   it("formats indexing progress as files indexed out of the total", () => {
-    const progress = { hashed: 1203, total: 4000, failed: 0, scanning: false, paused: 0 };
+    const progress = { hashed: 1203, total: 4000, failed: 0, scanning: false, paused: 0, remainingBytes: null };
     expect(formatIndexing(progress)).toBe("1,203 of 4,000 files indexed (30%)");
     expect(indexingActive(progress)).toBe(true);
     expect(formatIndexing({ ...progress, hashed: 0, total: 0, scanning: true })).toBe("Scanning…");
     expect(indexingPercent({ ...progress, hashed: 3999 })).toBe(99);
     // Failed files are done, so they do not keep indexing active.
     expect(indexingActive({ ...progress, hashed: 3998, failed: 2 })).toBe(false);
+  });
+
+  it("formats hashing speed, data left, and time left as they become known", () => {
+    const progress = {
+      hashed: 10, total: 100, failed: 0, scanning: false, paused: 0, remainingBytes: 30 * 1024 ** 3,
+    };
+    expect(formatHashing(null, progress)).toBe("30.0 GB left");
+    expect(formatHashing(null, { ...progress, remainingBytes: null })).toBeNull();
+    const speed = { bytesPerSecond: 85 * 1024 ** 2, filesPerSecond: 2.5, secondsLeft: 725 };
+    expect(formatHashing(speed, progress)).toBe("85.0 MB/s · 30.0 GB left · about 12 min left");
+    expect(formatHashing({ ...speed, secondsLeft: 20 }, progress)).toContain("less than a minute left");
+    expect(formatHashing({ ...speed, secondsLeft: null }, { ...progress, remainingBytes: null }))
+      .toBe("85.0 MB/s");
   });
 });

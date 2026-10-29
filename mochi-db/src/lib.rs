@@ -21,7 +21,11 @@ const PREVIEW_CONVERSION_MIGRATION: &str =
     include_str!("../migrations/0011_preview_conversion.sql");
 const SOURCE_INDEXING_MIGRATION: &str = include_str!("../migrations/0012_source_indexing.sql");
 const SOURCE_VOLUMES_MIGRATION: &str = include_str!("../migrations/0013_source_volumes.sql");
-const SCHEMA_VERSION: i64 = 13;
+const HASH_PROGRESS_BYTES_MIGRATION: &str =
+    include_str!("../migrations/0014_hash_progress_bytes.sql");
+const HASH_CLAIM_BY_SOURCE_MIGRATION: &str =
+    include_str!("../migrations/0015_hash_claim_by_source.sql");
+const SCHEMA_VERSION: i64 = 15;
 
 mod ai;
 pub use ai::{
@@ -215,6 +219,8 @@ impl Database {
             (11, PREVIEW_CONVERSION_MIGRATION),
             (12, SOURCE_INDEXING_MIGRATION),
             (13, SOURCE_VOLUMES_MIGRATION),
+            (14, HASH_PROGRESS_BYTES_MIGRATION),
+            (15, HASH_CLAIM_BY_SOURCE_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -612,6 +618,71 @@ mod tests {
     }
 
     #[test]
+    fn migration_fourteen_keeps_queued_hash_jobs_without_sizes() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY)")
+            .unwrap();
+        for (version, sql) in [
+            (1, super::INITIAL_MIGRATION),
+            (2, super::JOBS_MIGRATION),
+            (3, super::SEARCH_MIGRATION),
+            (4, super::RECONCILIATION_MIGRATION),
+            (5, super::JOB_ERRORS_MIGRATION),
+            (6, super::BROWSE_INDEX_MIGRATION),
+            (7, super::PREVIEWS_MIGRATION),
+            (8, super::ANNOTATIONS_MIGRATION),
+            (9, super::GROUPS_SETTINGS_MIGRATION),
+            (10, super::ORPHANS_MIGRATION),
+            (11, super::PREVIEW_CONVERSION_MIGRATION),
+            (12, super::SOURCE_INDEXING_MIGRATION),
+            (13, super::SOURCE_VOLUMES_MIGRATION),
+        ] {
+            connection.execute_batch(sql).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO schema_migrations(version) VALUES (?1)",
+                    [version],
+                )
+                .unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO jobs(id, kind, idempotency_key, payload_json, available_at) \
+                 VALUES ('old', 'full_file_hashing', 'old', \
+                 '{\"source_id\":\"s\",\"generation\":1}', 0)",
+            )
+            .unwrap();
+        let mut upgraded = Database::from_connection(connection).unwrap();
+        let old: Option<i64> = upgraded
+            .connection
+            .query_row(
+                "SELECT progress_bytes FROM jobs WHERE id = 'old'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(old, None);
+        upgraded
+            .enqueue_job(
+                mochi_core::JobKind::FullFileHashing,
+                "new",
+                r#"{"source_id":"s","generation":1,"byte_length":25000000}"#,
+                0,
+            )
+            .unwrap();
+        let new: Option<i64> = upgraded
+            .connection
+            .query_row(
+                "SELECT progress_bytes FROM jobs WHERE idempotency_key = 'new'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(new, Some(25_000_000));
+    }
+
+    #[test]
     fn migration_eleven_keeps_every_job_and_accepts_conversions() {
         let connection = rusqlite::Connection::open_in_memory().unwrap();
         connection
@@ -671,7 +742,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(indexes, 6);
+        assert_eq!(indexes, 7);
     }
 
     #[test]

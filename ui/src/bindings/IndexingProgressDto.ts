@@ -16,4 +16,9 @@ failed: number, scanning: boolean,
 /**
  * Folders with work left whose indexing is paused.
  */
-paused: number, };
+paused: number, 
+/**
+ * Data left to hash, estimated when some files were queued before
+ * sizes were recorded; `null` when no size is known.
+ */
+remainingBytes: number | null, };

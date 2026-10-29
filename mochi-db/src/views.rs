@@ -46,6 +46,10 @@ pub struct IndexingProgress {
     pub hashed: u64,
     /// Files waiting for, or being, hashed.
     pub pending: u64,
+    /// Bytes the scan found in pending files whose size it recorded.
+    pub pending_bytes: u64,
+    /// Pending files with a recorded size; older jobs have none.
+    pub pending_sized: u64,
     /// Files whose hashing failed permanently.
     pub failed: u64,
     /// A scan is queued or running.
@@ -229,6 +233,8 @@ pub(crate) fn dashboard(connection: &Connection) -> Result<Dashboard, DbError> {
                 IndexingProgress {
                     hashed: sum.hashed + source.hashed,
                     pending: sum.pending + source.pending,
+                    pending_bytes: sum.pending_bytes + source.pending_bytes,
+                    pending_sized: sum.pending_sized + source.pending_sized,
                     failed: sum.failed + source.failed,
                     scanning: sum.scanning || source.scanning,
                     paused: sum.paused,
@@ -239,6 +245,8 @@ pub(crate) fn dashboard(connection: &Connection) -> Result<Dashboard, DbError> {
 
 pub(crate) fn sources(connection: &Connection) -> Result<Vec<SourceSummary>, DbError> {
     // The job subqueries repeat the `jobs_source_progress` index expressions.
+    // Unary `+` drops the columns' affinity so SQLite can match the
+    // expressions in that index; without it every refresh scans all jobs.
     let mut statement = connection.prepare(
         "SELECT s.id, s.display_path, s.availability, s.scan_generation, s.indexing_paused, \
          (SELECT COUNT(*) FROM file_locations l \
@@ -246,17 +254,27 @@ pub(crate) fn sources(connection: &Connection) -> Result<Vec<SourceSummary>, DbE
          (SELECT COUNT(*) FROM file_locations l WHERE l.source_id = s.id \
           AND l.last_seen_generation = s.scan_generation AND l.availability != 'missing'), \
          (SELECT COUNT(*) FROM jobs j WHERE j.kind = 'full_file_hashing' \
-          AND json_extract(j.payload_json, '$.source_id') = s.id \
-          AND json_extract(j.payload_json, '$.generation') = s.scan_generation \
+          AND json_extract(j.payload_json, '$.source_id') = +s.id \
+          AND json_extract(j.payload_json, '$.generation') = +s.scan_generation \
           AND j.state IN ('queued', 'running')), \
          (SELECT COUNT(*) FROM jobs j WHERE j.kind = 'full_file_hashing' \
-          AND json_extract(j.payload_json, '$.source_id') = s.id \
-          AND json_extract(j.payload_json, '$.generation') = s.scan_generation \
+          AND json_extract(j.payload_json, '$.source_id') = +s.id \
+          AND json_extract(j.payload_json, '$.generation') = +s.scan_generation \
           AND j.state = 'failed'), \
          EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'source_reconciliation' \
-          AND json_extract(j.payload_json, '$.source_id') = s.id \
+          AND json_extract(j.payload_json, '$.source_id') = +s.id \
           AND j.state IN ('queued', 'running')), \
-         s.volume_label \
+         s.volume_label, \
+         (SELECT COALESCE(SUM(j.progress_bytes), 0) FROM jobs j \
+          WHERE j.kind = 'full_file_hashing' \
+          AND json_extract(j.payload_json, '$.source_id') = +s.id \
+          AND json_extract(j.payload_json, '$.generation') = +s.scan_generation \
+          AND j.state IN ('queued', 'running')), \
+         (SELECT COUNT(j.progress_bytes) FROM jobs j \
+          WHERE j.kind = 'full_file_hashing' \
+          AND json_extract(j.payload_json, '$.source_id') = +s.id \
+          AND json_extract(j.payload_json, '$.generation') = +s.scan_generation \
+          AND j.state IN ('queued', 'running')) \
          FROM library_sources s ORDER BY s.created_at, s.rowid",
     )?;
     let rows = statement.query_map([], |row| {
@@ -276,6 +294,7 @@ pub(crate) fn sources(connection: &Connection) -> Result<Vec<SourceSummary>, DbE
                 row.get::<_, bool>(9)?,
             ),
             row.get::<_, Option<String>>(10)?,
+            (row.get::<_, i64>(11)?, row.get::<_, i64>(12)?),
         ))
     })?;
     rows.map(|row| {
@@ -283,10 +302,13 @@ pub(crate) fn sources(connection: &Connection) -> Result<Vec<SourceSummary>, DbE
             (id, display_path, availability, generation, paused),
             (copies, hashed, pending, failed, scanning),
             volume_label,
+            (pending_bytes, pending_sized),
         ) = row?;
         let mut indexing = IndexingProgress {
             hashed: count(hashed, "file_locations")?,
             pending: count(pending, "jobs")?,
+            pending_bytes: count(pending_bytes, "jobs.byte_length")?,
+            pending_sized: count(pending_sized, "jobs")?,
             failed: count(failed, "jobs")?,
             scanning,
             paused: 0,
@@ -528,6 +550,7 @@ mod tests {
                     relative_path: key(name),
                     display_path: name.to_owned(),
                     generation,
+                    byte_length: Some(10),
                 },
                 0,
             )
@@ -543,6 +566,8 @@ mod tests {
         let expected = IndexingProgress {
             hashed: 2,
             pending: 2,
+            pending_bytes: 20,
+            pending_sized: 2,
             failed: 1,
             scanning: true,
             paused: 0,
@@ -566,6 +591,70 @@ mod tests {
                 paused: 1,
                 ..IndexingProgress::default()
             }
+        );
+    }
+
+    #[test]
+    fn pending_bytes_are_summed_from_the_progress_index() {
+        use mochi_core::{HashRequest, LocationRepository};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("library.sqlite");
+        let mut db = Database::open(&path).unwrap();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        db.enqueue_source_scan(source, 0).unwrap();
+        let generation = db.begin_source_scan(source).unwrap();
+        const FILES: u64 = 20_000;
+        for index in 0..FILES {
+            let name = format!("{index}.arw");
+            db.enqueue_hash(
+                &HashRequest {
+                    source_id: source,
+                    relative_path: key(&name),
+                    display_path: name,
+                    generation,
+                    // One request from before sizes were recorded.
+                    byte_length: (index > 0).then_some(25_000_000),
+                },
+                0,
+            )
+            .unwrap();
+        }
+        let pool = ReadPool::open(&path, ReadPoolOptions::default()).unwrap();
+        let reader = pool.get().unwrap();
+        let started = std::time::Instant::now();
+        let progress = reader.sources().unwrap()[0].indexing;
+        let elapsed = started.elapsed();
+        assert_eq!(progress.pending, FILES);
+        assert_eq!(progress.pending_sized, FILES - 1);
+        assert_eq!(progress.pending_bytes, (FILES - 1) * 25_000_000);
+        // Generous for slow CI; the covering index keeps this to milliseconds.
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "{elapsed:?}"
+        );
+
+        // Every job subquery must search a per-source index; a scan of all
+        // jobs costs tens of milliseconds per refresh at this queue size.
+        let sql = include_str!("views.rs");
+        let start = sql.find("\"SELECT s.id, s.display_path").unwrap();
+        let end = sql[start..].find("s.rowid\"").unwrap();
+        let query = sql[start + 1..start + end + 7].replace("\\\n", "");
+        let plan: Vec<String> = db
+            .connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
+            .unwrap()
+            .query_map([], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let jobs: Vec<_> = plan.iter().filter(|step| step.contains(" j ")).collect();
+        assert_eq!(jobs.len(), 5, "{plan:#?}");
+        assert!(
+            jobs.iter()
+                .all(|step| step.contains("INDEX jobs_source_")
+                    && step.contains("(kind=? AND <expr>=?")),
+            "{plan:#?}"
         );
     }
 }

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mochi_cache::PreviewCache;
 use mochi_core::preview::PreviewFormat;
@@ -14,7 +14,7 @@ use mochi_db::{
     Database, DatabaseWriter, DbError, FacetIndex, PreviewRecord, ReadPool, ReadPoolOptions,
     SourceRemovalMode, WriterError,
 };
-use mochi_indexer::HashLimiter;
+use mochi_indexer::{HashLimiter, HashThroughput};
 use mochi_inference::InferenceService;
 use mochi_jobs::{
     Clock, JobWaker, RunnerConfig, RunnerControl, ShutdownTrigger, SystemClock, shutdown_channel,
@@ -27,8 +27,8 @@ use uuid::Uuid;
 
 use crate::analysis::{AiPaths, AnalysisJobHandler, RuntimeMonitor};
 use crate::ipc::{
-    AddedSourceDto, AssetDetailDto, DashboardDto, RelocateOutcomeDto, RemovedSourceDto, SourceDto,
-    SourceRemovalImpactDto, SystemAccentDto,
+    AddedSourceDto, AssetDetailDto, DashboardDto, FolderHashingDto, RelocateOutcomeDto,
+    RemovedSourceDto, SourceDto, SourceRemovalImpactDto, SystemAccentDto,
 };
 use crate::monitor::{SourceAvailability, SourceMonitor};
 use crate::storage::{Folder, StorageFolders};
@@ -64,6 +64,7 @@ pub struct AppState {
     pub(crate) legacy_folders: crate::legacy_folders::LegacyStatus,
     /// Bounds hashing; Settings changes it while jobs run.
     pub(crate) hash_limiter: Arc<HashLimiter>,
+    pub(crate) hash_throughput: Arc<HashThroughput>,
     sources: SourceService,
     /// Offline reasons and re-attach candidates from the source monitor.
     availability: SourceAvailability,
@@ -102,17 +103,31 @@ pub(crate) fn parse_id(id: &str) -> CommandResult<Uuid> {
 fn dashboard(
     reader: &mochi_db::PooledReader,
     monitor: &RuntimeMonitor,
+    throughput: &HashThroughput,
 ) -> Result<DashboardDto, mochi_db::DbError> {
+    let dashboard = reader.dashboard()?;
+    let folders = if dashboard.indexing.has_work() {
+        let now = Instant::now();
+        FolderHashingDto::active(reader.sources()?, |source| {
+            throughput.throughput(source, now)
+        })
+    } else {
+        Vec::new()
+    };
     Ok(DashboardDto::new(
-        reader.dashboard()?,
+        dashboard,
         ai_commands::analysis_status(reader, monitor)?,
+        folders,
     ))
 }
 
 #[tauri::command]
 async fn get_dashboard(state: State<'_, AppState>) -> CommandResult<DashboardDto> {
-    let monitor = state.monitor.clone();
-    read(&state, move |reader| dashboard(reader, &monitor)).await
+    let (monitor, throughput) = (state.monitor.clone(), state.hash_throughput.clone());
+    read(&state, move |reader| {
+        dashboard(reader, &monitor, &throughput)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -134,7 +149,7 @@ async fn list_sources(state: State<'_, AppState>) -> CommandResult<Vec<SourceDto
 /// Tell the interface that folder availability or the library changed.
 fn notify_sources_changed(app: &AppHandle, state: &AppState) {
     if let Ok(reader) = state.reads.get() {
-        if let Ok(dashboard) = dashboard(&reader, &state.monitor) {
+        if let Ok(dashboard) = dashboard(&reader, &state.monitor, &state.hash_throughput) {
             let _ = app.emit("library-changed", dashboard);
         }
     }
@@ -390,7 +405,7 @@ async fn remove_source(
         deleted_images: removed.deleted_images,
     };
     if let Ok(reader) = state.reads.get() {
-        if let Ok(dashboard) = dashboard(&reader, &state.monitor) {
+        if let Ok(dashboard) = dashboard(&reader, &state.monitor, &state.hash_throughput) {
             let _ = app.emit("library-changed", dashboard);
         }
     }
@@ -470,9 +485,9 @@ async fn refresh_loop(app: AppHandle) {
             continue;
         };
         let reads = state.reads.clone();
-        let monitor = state.monitor.clone();
+        let (monitor, throughput) = (state.monitor.clone(), state.hash_throughput.clone());
         let dashboard = tauri::async_runtime::spawn_blocking(move || {
-            dashboard(&reads.get().ok()?, &monitor).ok()
+            dashboard(&reads.get().ok()?, &monitor, &throughput).ok()
         })
         .await
         .ok()
@@ -599,6 +614,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
 
     let concurrency = IndexingConcurrency::with_hash_limits(crate::hash_limits(hash_streams));
     let hash_limiter = concurrency.hash_limiter.clone();
+    let hash_throughput = concurrency.hash_throughput.clone();
     let (mut runner, sources) = indexing_runner(
         writer.clone(),
         RunnerConfig::default(),
@@ -698,6 +714,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         storage,
         storage_control: Arc::default(),
         hash_limiter,
+        hash_throughput,
         legacy_folders,
         sources,
         availability,

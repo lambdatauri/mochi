@@ -7,6 +7,7 @@
 mod hash;
 mod limiter;
 mod reconcile;
+mod throughput;
 mod walk;
 
 pub use hash::{HashError, StreamingContentHasher};
@@ -15,4 +16,5 @@ pub use reconcile::{
     HashJobError, HashOutcome, ReconcileCounts, ReconcileError, ReconcileOutcome, SourceScan,
     hash_location, reconcile_source,
 };
+pub use throughput::{HashThroughput, Throughput};
 pub use walk::{DiscoveredFile, Discovery, WalkError, WalkReport, walk_source};

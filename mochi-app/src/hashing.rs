@@ -4,12 +4,13 @@ use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use mochi_core::{PathCodec, StorageMedium};
 use mochi_db::{DatabaseWriter, DbError, SourceRecord, WriterError, hash_request_from_payload};
 use mochi_indexer::{
-    HashJobError, HashLimiter, HashLimits, HashOutcome, StreamingContentHasher, hash_location,
-    host_parallelism,
+    HashJobError, HashLimiter, HashLimits, HashOutcome, HashThroughput, StreamingContentHasher,
+    hash_location, host_parallelism,
 };
 use mochi_jobs::{JobContext, JobHandler, JobOutcome};
 use mochi_platform::{
@@ -37,6 +38,7 @@ pub fn hash_limits(streams: Option<u32>) -> HashLimits {
 pub struct HashJobHandler {
     writer: DatabaseWriter,
     limiter: Arc<HashLimiter>,
+    throughput: Arc<HashThroughput>,
     /// Filesystem trust is decided per source root and volume, because
     /// deciding it lists every mounted disk.
     identities: Mutex<HashMap<(Uuid, u64), NativeFileIdentityProvider>>,
@@ -46,10 +48,15 @@ pub struct HashJobHandler {
 
 impl HashJobHandler {
     #[must_use]
-    pub fn new(writer: DatabaseWriter, limiter: Arc<HashLimiter>) -> Self {
+    pub fn new(
+        writer: DatabaseWriter,
+        limiter: Arc<HashLimiter>,
+        throughput: Arc<HashThroughput>,
+    ) -> Self {
         Self {
             writer,
             limiter,
+            throughput,
             identities: Mutex::new(HashMap::new()),
             media: Mutex::new(HashMap::new()),
         }
@@ -128,16 +135,29 @@ impl JobHandler for HashJobHandler {
         }
         let identity = self.identity(source.id, volume, &root);
         let mut repository = self.writer.clone();
+        let mut counted = 0;
+        let mut progress = |bytes_read: u64| {
+            self.throughput.record_bytes(
+                source_id,
+                Instant::now(),
+                bytes_read.saturating_sub(counted),
+            );
+            counted = bytes_read;
+        };
         match hash_location(
             &request,
             &root.join(relative),
             &mut repository,
             &StreamingContentHasher,
             &identity,
-            &mut |_| {},
+            &mut progress,
         ) {
+            Ok(HashOutcome::Registered { .. }) => {
+                self.throughput.record_file(source_id, Instant::now());
+                JobOutcome::Completed
+            }
             // A missing file is reconciled by the next complete scan.
-            Ok(HashOutcome::Registered { .. } | HashOutcome::Missing) => JobOutcome::Completed,
+            Ok(HashOutcome::Missing) => JobOutcome::Completed,
             Ok(HashOutcome::Changed) => {
                 JobOutcome::Retry("the file changed while hashing".to_owned())
             }

@@ -36,7 +36,7 @@ use mochi_cache::PreviewCache;
 use mochi_core::JobKind;
 use mochi_core::preview::PreviewGenerator;
 use mochi_db::DatabaseWriter;
-use mochi_indexer::{HashLimiter, HashLimits, host_parallelism};
+use mochi_indexer::{HashLimiter, HashLimits, HashThroughput, host_parallelism};
 use mochi_jobs::{Clock, JobRunner, RunnerConfig, RunnerError};
 
 /// Worker counts for the indexing job kinds.
@@ -48,6 +48,8 @@ pub struct IndexingConcurrency {
     pub hashes: usize,
     /// Shared with the settings commands so a new limit applies at once.
     pub hash_limiter: Arc<HashLimiter>,
+    /// Recent hashing speed, read by the dashboard.
+    pub hash_throughput: Arc<HashThroughput>,
 }
 
 impl IndexingConcurrency {
@@ -60,6 +62,7 @@ impl IndexingConcurrency {
             // holds no stream, so one extra worker keeps another volume busy.
             hashes: HashLimits::max_streams(host_parallelism()).max(limits.global) + 1,
             hash_limiter: Arc::new(HashLimiter::new(limits)),
+            hash_throughput: Arc::default(),
         }
     }
 }
@@ -95,6 +98,7 @@ pub fn indexing_runner(
         Arc::new(HashJobHandler::new(
             writer.clone(),
             concurrency.hash_limiter,
+            concurrency.hash_throughput,
         )),
     )?;
     Ok((runner, SourceService::new(writer, clock, waker)))

@@ -37,7 +37,7 @@ globalThis.ResizeObserver = class {
 };
 
 const idle = { queued: 0, running: 0, failed: 0 };
-const noIndexing = { hashed: 0, total: 0, failed: 0, scanning: false, paused: 0 };
+const noIndexing = { hashed: 0, total: 0, failed: 0, scanning: false, paused: 0, remainingBytes: 0 };
 const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => ({
   queued: 0, running: 0, failed: 0, cancelled: 0, completed: 0, paused: false,
   currentAssetId: null, currentFile: null, currentStartedAt: null, runtime: "stopped",
@@ -47,7 +47,7 @@ const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => (
 const dashboard = (status: AnalysisStatusDto): DashboardDto => ({
   uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1, offlineSources: 0,
   previewsReady: 3, previewsFailed: 0, scans: idle, hashing: idle, previews: idle, conversions: idle,
-  indexing: noIndexing, analysis: status,
+  indexing: noIndexing, hashingSpeed: null, hashingFolders: [], analysis: status,
 });
 const settings = { theme: "system", backend: "cuda", activeModelProfile: null, analysisPaused: false };
 
@@ -102,7 +102,7 @@ it("explains what removing a folder does and keeps its records by default", asyn
 });
 
 it("shows each folder's indexing progress and pauses only that folder", async () => {
-  const indexing = { hashed: 120, total: 400, failed: 0, scanning: false, paused: 0 };
+  const indexing = { hashed: 120, total: 400, failed: 0, scanning: false, paused: 0, remainingBytes: null };
   const other = { ...source, id: "s2", displayPath: "E:\\Archive", fileCopies: 7 };
   let paused = false;
   respond({

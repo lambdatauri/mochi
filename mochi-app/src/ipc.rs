@@ -15,6 +15,7 @@ use mochi_db::{
     GroupDetail, GroupSummary, IndexingProgress, LibraryAsset, LocationAvailability, PreviewRecord,
     PreviewState, QueueDepth, SourceSummary,
 };
+use mochi_indexer::Throughput;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -56,6 +57,22 @@ dto! {
         /// Folders with work left whose indexing is paused.
         #[ts(type = "number")]
         pub paused: u64,
+        /// Data left to hash, estimated when some files were queued before
+        /// sizes were recorded; `null` when no size is known.
+        #[ts(type = "number | null")]
+        pub remaining_bytes: Option<u64>,
+    }
+}
+
+dto! {
+    /// Recent hashing speed, present only while hashing is moving.
+    pub struct HashingSpeedDto {
+        #[ts(type = "number")]
+        pub bytes_per_second: u64,
+        pub files_per_second: f64,
+        /// Estimated time to hash the files left; `null` when unknown.
+        #[ts(type = "number | null")]
+        pub seconds_left: Option<u64>,
     }
 }
 
@@ -88,7 +105,24 @@ dto! {
         /// Scanning and hashing summed over unpaused folders with work left;
         /// `paused` counts the paused ones.
         pub indexing: IndexingProgressDto,
+        /// Every folder's speed summed; time left is the slowest folder's,
+        /// since folders on different disks hash in parallel.
+        pub hashing_speed: Option<HashingSpeedDto>,
+        /// Unpaused folders with indexing work left.
+        pub hashing_folders: Vec<FolderHashingDto>,
         pub analysis: AnalysisStatusDto,
+    }
+}
+
+dto! {
+    pub struct FolderHashingDto {
+        pub source_id: String,
+        pub display_path: String,
+        /// Label of the disk holding the folder, when known.
+        pub volume_label: Option<String>,
+        pub indexing: IndexingProgressDto,
+        /// `null` until the folder has hashed long enough to measure.
+        pub speed: Option<HashingSpeedDto>,
     }
 }
 
@@ -370,13 +404,110 @@ impl From<IndexingProgress> for IndexingProgressDto {
             failed: progress.failed,
             scanning: progress.scanning,
             paused: progress.paused,
+            remaining_bytes: remaining_bytes(&progress),
+        }
+    }
+}
+
+/// Bytes left to hash. Files queued before sizes were recorded count as
+/// the average of the sized ones.
+fn remaining_bytes(progress: &IndexingProgress) -> Option<u64> {
+    if progress.pending == 0 {
+        return Some(0);
+    }
+    if progress.pending_sized == 0 {
+        return None;
+    }
+    let unsized_files = progress.pending.saturating_sub(progress.pending_sized);
+    let average = progress.pending_bytes / progress.pending_sized;
+    Some(progress.pending_bytes + unsized_files * average)
+}
+
+impl FolderHashingDto {
+    /// Folders with hashing or scanning left, with each one's speed.
+    #[must_use]
+    pub fn active(
+        sources: Vec<SourceSummary>,
+        speed: impl Fn(uuid::Uuid) -> Option<Throughput>,
+    ) -> Vec<Self> {
+        sources
+            .into_iter()
+            .filter(|source| source.indexing.has_work() && source.indexing.paused == 0)
+            .map(|source| Self {
+                source_id: source.id.to_string(),
+                display_path: source.display_path,
+                volume_label: source.volume_label,
+                speed: speed(source.id).map(|speed| HashingSpeedDto::new(&source.indexing, speed)),
+                indexing: source.indexing.into(),
+            })
+            .collect()
+    }
+}
+
+impl HashingSpeedDto {
+    /// All folders' speeds summed. Folders hash in parallel, so the time
+    /// left is the longest of theirs.
+    #[must_use]
+    pub fn total(folders: &[FolderHashingDto]) -> Option<Self> {
+        let speeds: Vec<&Self> = folders
+            .iter()
+            .filter_map(|folder| folder.speed.as_ref())
+            .collect();
+        if speeds.is_empty() {
+            return None;
+        }
+        // A folder still measuring has no estimate, so neither has the total.
+        let measuring = folders
+            .iter()
+            .any(|folder| folder.indexing.hashed < folder.indexing.total && folder.speed.is_none());
+        Some(Self {
+            bytes_per_second: speeds.iter().map(|speed| speed.bytes_per_second).sum(),
+            files_per_second: (speeds
+                .iter()
+                .map(|speed| speed.files_per_second)
+                .sum::<f64>()
+                * 10.0)
+                .round()
+                / 10.0,
+            seconds_left: if measuring {
+                None
+            } else {
+                speeds
+                    .iter()
+                    .map(|speed| speed.seconds_left)
+                    .max()
+                    .flatten()
+            },
+        })
+    }
+
+    /// The speed, with the time left for `progress` at that speed: by data
+    /// when sizes are known, otherwise by file count.
+    #[must_use]
+    pub fn new(progress: &IndexingProgress, speed: Throughput) -> Self {
+        let seconds = |left: f64, per_second: f64| {
+            (progress.pending > 0 && per_second > 0.0).then(|| (left / per_second).ceil() as u64)
+        };
+        let seconds_left = match remaining_bytes(progress) {
+            Some(bytes) => seconds(bytes as f64, speed.bytes_per_second),
+            None => seconds(progress.pending as f64, speed.files_per_second),
+        };
+        Self {
+            bytes_per_second: speed.bytes_per_second.round() as u64,
+            files_per_second: (speed.files_per_second * 10.0).round() / 10.0,
+            seconds_left,
         }
     }
 }
 
 impl DashboardDto {
     #[must_use]
-    pub fn new(dashboard: Dashboard, analysis: AnalysisStatusDto) -> Self {
+    pub fn new(
+        dashboard: Dashboard,
+        analysis: AnalysisStatusDto,
+        hashing_folders: Vec<FolderHashingDto>,
+    ) -> Self {
+        let hashing_speed = HashingSpeedDto::total(&hashing_folders);
         Self {
             unique_images: dashboard.counts.unique_images,
             file_copies: dashboard.counts.file_copies,
@@ -392,6 +523,8 @@ impl DashboardDto {
             previews: dashboard.previews.into(),
             conversions: dashboard.conversions.into(),
             indexing: dashboard.indexing.into(),
+            hashing_speed,
+            hashing_folders,
             analysis,
         }
     }
@@ -1192,7 +1325,103 @@ impl From<JobStateDto> for JobState {
 
 #[cfg(test)]
 mod tests {
-    use super::file_name;
+    use mochi_db::IndexingProgress;
+    use mochi_indexer::Throughput;
+
+    use super::{FolderHashingDto, HashingSpeedDto, IndexingProgressDto, file_name};
+
+    fn pending(files: u64, sized: u64, bytes: u64) -> IndexingProgress {
+        IndexingProgress {
+            hashed: 10,
+            pending: files,
+            pending_sized: sized,
+            pending_bytes: bytes,
+            ..IndexingProgress::default()
+        }
+    }
+
+    const SPEED: Throughput = Throughput {
+        bytes_per_second: 100.0,
+        files_per_second: 2.0,
+    };
+
+    #[test]
+    fn time_left_follows_the_data_left() {
+        let progress = pending(4, 4, 1_000);
+        assert_eq!(
+            IndexingProgressDto::from(progress).remaining_bytes,
+            Some(1_000)
+        );
+        let speed = HashingSpeedDto::new(&progress, SPEED);
+        assert_eq!(speed.bytes_per_second, 100);
+        assert_eq!(speed.seconds_left, Some(10));
+    }
+
+    #[test]
+    fn unsized_files_count_as_the_average_sized_one() {
+        // Two of four files were queued before sizes were recorded.
+        let progress = pending(4, 2, 600);
+        assert_eq!(
+            IndexingProgressDto::from(progress).remaining_bytes,
+            Some(1_200)
+        );
+        assert_eq!(
+            HashingSpeedDto::new(&progress, SPEED).seconds_left,
+            Some(12)
+        );
+    }
+
+    #[test]
+    fn without_sizes_time_left_follows_the_file_count() {
+        let progress = pending(9, 0, 0);
+        assert_eq!(IndexingProgressDto::from(progress).remaining_bytes, None);
+        assert_eq!(HashingSpeedDto::new(&progress, SPEED).seconds_left, Some(5));
+    }
+
+    fn folder(hashed: u64, speed: Option<HashingSpeedDto>) -> FolderHashingDto {
+        FolderHashingDto {
+            source_id: String::new(),
+            display_path: String::new(),
+            volume_label: None,
+            indexing: IndexingProgressDto::from(IndexingProgress {
+                hashed,
+                pending: 100 - hashed,
+                ..IndexingProgress::default()
+            }),
+            speed,
+        }
+    }
+
+    #[test]
+    fn folders_on_two_disks_add_speeds_and_wait_for_the_slower() {
+        let fast = HashingSpeedDto {
+            bytes_per_second: 200,
+            files_per_second: 4.0,
+            seconds_left: Some(60),
+        };
+        let slow = HashingSpeedDto {
+            bytes_per_second: 25,
+            files_per_second: 0.5,
+            seconds_left: Some(900),
+        };
+        let total =
+            HashingSpeedDto::total(&[folder(10, Some(fast.clone())), folder(10, Some(slow))])
+                .unwrap();
+        assert_eq!(total.bytes_per_second, 225);
+        assert_eq!(total.files_per_second, 4.5);
+        assert_eq!(total.seconds_left, Some(900));
+        // While one folder is still measuring, the total has no time left.
+        let measuring = HashingSpeedDto::total(&[folder(10, Some(fast)), folder(10, None)]);
+        assert_eq!(measuring.unwrap().seconds_left, None);
+        assert_eq!(HashingSpeedDto::total(&[folder(10, None)]), None);
+    }
+
+    #[test]
+    fn nothing_left_has_no_time_left() {
+        let progress = pending(0, 0, 0);
+        assert_eq!(IndexingProgressDto::from(progress).remaining_bytes, Some(0));
+        assert_eq!(HashingSpeedDto::new(&progress, SPEED).seconds_left, None);
+    }
 
     #[test]
     fn tile_names_come_from_either_separator() {

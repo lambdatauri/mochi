@@ -156,6 +156,7 @@ where
                     relative_path,
                     display_path,
                     generation,
+                    byte_length: Some(file.byte_length),
                 },
                 now,
             )

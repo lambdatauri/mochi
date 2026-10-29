@@ -1,6 +1,8 @@
 import { useState, type CSSProperties } from "react";
 
-import { formatCompactCount, formatCount, formatIndexing, indexingActive } from "./format";
+import {
+  formatCompactCount, formatCount, formatHashing, formatIndexing, indexingActive,
+} from "./format";
 import type { DashboardDto } from "./bindings/DashboardDto";
 import { ToastProvider } from "./components/Toast";
 import { LegacyFoldersPrompt } from "./components/LegacyFoldersPrompt";
@@ -65,7 +67,11 @@ function AnalysisFooter({ analysis }: { analysis: DashboardDto["analysis"] }) {
 function IndexingFooter({ dashboard }: { dashboard: DashboardDto }) {
   const { indexing } = dashboard;
   if (indexingActive(indexing)) {
-    return <div className="working" role="status">{formatIndexing(indexing)}</div>;
+    const hashing = formatHashing(dashboard.hashingSpeed, indexing);
+    return <>
+      <div className="working" role="status">{formatIndexing(indexing)}</div>
+      {hashing !== null && <div className="muted">{hashing}</div>}
+    </>;
   }
   if (isBusy(dashboard)) return <div className="working">Indexing…</div>;
   if (indexing.paused > 0) return <div className="muted">Indexing paused</div>;

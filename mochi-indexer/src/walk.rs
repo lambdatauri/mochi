@@ -14,6 +14,9 @@ pub struct DiscoveredFile {
     /// Path relative to the source root; the persisted location identity.
     pub relative_path: PathBuf,
     pub absolute_path: PathBuf,
+    /// Size reported by the directory listing, for progress estimates only;
+    /// hashing measures the file itself.
+    pub byte_length: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -104,12 +107,12 @@ where
                 }
                 class => class,
             };
-            children.push((entry.file_name(), class));
+            children.push((entry.file_name(), class, metadata.len()));
         }
-        children.sort_by(|(first, _), (second, _)| first.cmp(second));
+        children.sort_by(|(first, ..), (second, ..)| first.cmp(second));
 
         let mut directories = Vec::new();
-        for (name, class) in children {
+        for (name, class, byte_length) in children {
             let relative_path = relative_directory.join(&name);
             match class {
                 EntryClass::Directory => directories.push(relative_path),
@@ -117,12 +120,12 @@ where
                 EntryClass::CloudPlaceholder | EntryClass::File if !is_raw_candidate(&name) => {}
                 EntryClass::CloudPlaceholder => {
                     report.skipped_placeholders += 1;
-                    let file = discovered(root, relative_path);
+                    let file = discovered(root, relative_path, byte_length);
                     visit(Discovery::Placeholder(file)).map_err(WalkError::Visit)?;
                 }
                 EntryClass::File => {
                     report.candidates += 1;
-                    let file = discovered(root, relative_path);
+                    let file = discovered(root, relative_path, byte_length);
                     visit(Discovery::Candidate(file)).map_err(WalkError::Visit)?;
                 }
                 EntryClass::Other => {}
@@ -134,9 +137,10 @@ where
     Ok(report)
 }
 
-fn discovered(root: &Path, relative_path: PathBuf) -> DiscoveredFile {
+fn discovered(root: &Path, relative_path: PathBuf, byte_length: u64) -> DiscoveredFile {
     DiscoveredFile {
         absolute_path: root.join(&relative_path),
         relative_path,
+        byte_length,
     }
 }

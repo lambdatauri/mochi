@@ -665,6 +665,7 @@ mod tests {
                     relative_path: key("late.raw"),
                     display_path: "late.raw".into(),
                     generation: 0,
+                    byte_length: None,
                 },
                 0
             ),

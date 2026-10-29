@@ -56,7 +56,9 @@ const dashboard = (overrides: Partial<DashboardDto>): DashboardDto => ({
   scans: idle,
   hashing: idle,
   previews: idle, conversions: idle,
-  indexing: { hashed: 0, total: 0, failed: 0, scanning: false, paused: 0 },
+  indexing: { hashed: 0, total: 0, failed: 0, scanning: false, paused: 0, remainingBytes: 0 },
+  hashingSpeed: null,
+  hashingFolders: [],
   analysis: {
     queued: 0, running: 0, failed: 0, cancelled: 0, completed: 0, paused: false,
     currentAssetId: null, currentFile: null, currentStartedAt: null, runtime: "stopped",
@@ -121,19 +123,25 @@ it("does not ask about Loupe folders once Mochi uses its own", async () => {
 });
 
 it("shows how many files are indexed out of the total in the sidebar", async () => {
-  const indexing = { hashed: 250, total: 1000, failed: 0, scanning: true, paused: 1 };
+  const indexing = {
+    hashed: 250, total: 1000, failed: 0, scanning: true, paused: 1, remainingBytes: 30 * 1024 ** 3,
+  };
+  const hashingSpeed = { bytesPerSecond: 85 * 1024 ** 2, filesPerSecond: 2.5, secondsLeft: 725 };
   invoke.mockImplementation((command: string) => {
-    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 2, indexing }));
+    if (command === "get_dashboard") {
+      return Promise.resolve(dashboard({ sources: 2, indexing, hashingSpeed }));
+    }
     if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
     if (command === "get_library_facets") return Promise.resolve(facets);
     return Promise.reject(new Error(command));
   });
   render(<ThemeProvider><App /></ThemeProvider>);
   expect(await screen.findByText("250 of 1,000 files indexed (25%)")).toHaveAttribute("role", "status");
+  expect(screen.getByText("85.0 MB/s · 30.0 GB left · about 12 min left")).toBeInTheDocument();
 });
 
 it("says indexing is paused when only paused folders have work left", async () => {
-  const indexing = { hashed: 0, total: 0, failed: 0, scanning: false, paused: 1 };
+  const indexing = { hashed: 0, total: 0, failed: 0, scanning: false, paused: 1, remainingBytes: 0 };
   invoke.mockImplementation((command: string) => {
     if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, indexing }));
     if (command === "list_assets") return Promise.resolve({ assets: [], next: null });

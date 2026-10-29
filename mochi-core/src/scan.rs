@@ -100,6 +100,9 @@ pub struct HashRequest {
     pub relative_path: PathKey,
     pub display_path: String,
     pub generation: u64,
+    /// Size found by the scan, for progress estimates; `None` for requests
+    /// queued before sizes were recorded.
+    pub byte_length: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

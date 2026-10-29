@@ -213,13 +213,16 @@ impl LocationRepository for Database {
             request.source_id,
             request.generation
         );
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "source_id": request.source_id.to_string(),
             "relative_path_key": path_hex,
             "display_path": request.display_path,
             "generation": request.generation,
-        })
-        .to_string();
+        });
+        if let Some(byte_length) = request.byte_length {
+            payload["byte_length"] = byte_length.into();
+        }
+        let payload = payload.to_string();
         self.enqueue_job(JobKind::FullFileHashing, &key, &payload, now)
     }
 
@@ -245,6 +248,8 @@ pub fn hash_request_from_payload(payload_json: &str) -> Result<HashRequest, DbEr
         relative_path_key: String,
         display_path: String,
         generation: u64,
+        #[serde(default)]
+        byte_length: Option<u64>,
     }
 
     let payload: Payload = serde_json::from_str(payload_json)?;
@@ -257,6 +262,7 @@ pub fn hash_request_from_payload(payload_json: &str) -> Result<HashRequest, DbEr
         relative_path: PathKey::from_bytes(relative_path),
         display_path: payload.display_path,
         generation: payload.generation,
+        byte_length: payload.byte_length,
     })
 }
 
@@ -530,6 +536,7 @@ mod tests {
             relative_path: mochi_core::PathKey::from_bytes(b"\x01\xffa.raw".to_vec()),
             display_path: "\u{fffd}a.raw".to_owned(),
             generation: 1,
+            byte_length: Some(42),
         };
         let first = database.enqueue_hash(&request, 10).unwrap();
         assert_eq!(database.enqueue_hash(&request, 10).unwrap(), first);
@@ -546,6 +553,12 @@ mod tests {
             request
         );
         let nil = "00000000-0000-0000-0000-000000000000";
+        // Requests queued before sizes were recorded still decode.
+        let unsized_request = hash_request_from_payload(&format!(
+            r#"{{"source_id":"{nil}","relative_path_key":"01","display_path":"a","generation":1}}"#
+        ))
+        .unwrap();
+        assert_eq!(unsized_request.byte_length, None);
         for invalid in [
             r#"{"source_id":"x","relative_path_key":"01","display_path":"a","generation":1}"#
                 .to_owned(),

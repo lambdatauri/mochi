@@ -1,5 +1,6 @@
 // Display formatting only; no library rules live here.
 
+import type { HashingSpeedDto } from "./bindings/HashingSpeedDto";
 import type { IndexingProgressDto } from "./bindings/IndexingProgressDto";
 
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
@@ -103,4 +104,17 @@ export function formatIndexing(progress: IndexingProgressDto): string {
   if (progress.total === 0) return "Scanning…";
   return `${formatCount(progress.hashed)} of ${formatCount(progress.total)} files indexed ` +
     `(${indexingPercent(progress)}%)`;
+}
+
+/** "85 MB/s · 28 GB left · about 12 min left"; parts not yet known are left out. */
+export function formatHashing(speed: HashingSpeedDto | null, progress: IndexingProgressDto): string | null {
+  const parts = [
+    speed === null ? null : `${formatBytes(speed.bytesPerSecond)}/s`,
+    progress.remainingBytes == null || progress.remainingBytes === 0
+      ? null : `${formatBytes(progress.remainingBytes)} left`,
+    speed?.secondsLeft == null ? null
+      : speed.secondsLeft < 60 ? "less than a minute left"
+      : `about ${formatDuration(speed.secondsLeft)} left`,
+  ].filter((part) => part !== null);
+  return parts.length === 0 ? null : parts.join(" · ");
 }

@@ -329,3 +329,4 @@ body.resizing, body.resizing * { cursor: col-resize; user-select: none; }
 .nav-collapsed .sidebar-footer { padding: 10px 0; text-align: center; }
 .tile-size { display: inline-flex; align-items: center; flex: none; }
 .tile-size input { width: 110px; accent-color: var(--accent); }
+.hashing-folders { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 6px; }

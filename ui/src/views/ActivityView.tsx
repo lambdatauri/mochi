@@ -9,7 +9,10 @@ import type { JobStateDto } from "../bindings/JobStateDto";
 import type { QueueDto } from "../bindings/QueueDto";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
-import { formatAgo, formatCount, formatDuration, formatSince, formatTimestamp, plural } from "../format";
+import {
+  formatAgo, formatCount, formatDuration, formatHashing, formatIndexing, formatSince, formatTimestamp,
+  indexingActive, plural,
+} from "../format";
 
 /** Re-read the job list at most this often while work changes. */
 const JOB_REREAD_MS = 1500;
@@ -54,6 +57,24 @@ function Stat({ label, value, hint }: { label: string; value: number; hint?: str
       {hint !== undefined && <div className="stat-hint">{hint}</div>}
     </div>
   );
+}
+
+/** Speed and time left while files are being hashed, per folder. */
+function HashingSpeed({ dashboard }: { dashboard: DashboardDto }) {
+  const folders = dashboard.hashingFolders.filter((folder) => indexingActive(folder.indexing));
+  if (folders.length === 0) return null;
+  return <ul className="hashing-folders" aria-label="Hashing by folder">
+    {folders.map((folder) => {
+      const summary = formatHashing(folder.speed, folder.indexing);
+      return <li key={folder.sourceId} role="status">
+        <strong>{folder.volumeLabel ?? folder.displayPath}</strong>{" "}
+        {formatIndexing(folder.indexing)}
+        {folder.speed !== null && <> · {folder.speed.filesPerSecond.toLocaleString()} files/s</>}
+        {summary !== null && <> · {summary}</>}
+        {folder.speed === null && <span className="muted"> · measuring speed…</span>}
+      </li>;
+    })}
+  </ul>;
 }
 
 function Queue({ label, queue }: { label: string; queue: QueueDto }) {
@@ -323,6 +344,7 @@ export function ActivityView({ dashboard, onOpenLibrary }: {
           <Queue label="Converting previews to WebP" queue={dashboard.conversions} />
         </tbody>
       </table>
+      <HashingSpeed dashboard={dashboard} />
       <p className="muted">Mochi never modifies your original files.</p>
     </section>
   );

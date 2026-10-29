@@ -85,6 +85,10 @@ impl Library {
         {
             let request = hash_request_from_payload(&claim.payload_json).unwrap();
             let relative = NativePathCodec.decode(&request.relative_path).unwrap();
+            // The scan records each file's size for progress estimates.
+            if let Ok(metadata) = std::fs::metadata(self.root.join(&relative)) {
+                assert_eq!(request.byte_length, Some(metadata.len()));
+            }
             let outcome = hash_location(
                 &request,
                 &self.root.join(relative),

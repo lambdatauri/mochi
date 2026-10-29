@@ -38,7 +38,7 @@ globalThis.ResizeObserver = class {
 };
 
 const idle = { queued: 0, running: 0, failed: 0 };
-const noIndexing = { hashed: 0, total: 0, failed: 0, scanning: false, paused: 0 };
+const noIndexing = { hashed: 0, total: 0, failed: 0, scanning: false, paused: 0, remainingBytes: 0 };
 const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => ({
   queued: 0, running: 0, failed: 0, cancelled: 0, completed: 0, paused: false,
   currentAssetId: null, currentFile: null, currentStartedAt: null, runtime: "stopped",
@@ -48,7 +48,7 @@ const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => (
 const dashboard = (status: AnalysisStatusDto): DashboardDto => ({
   uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1, offlineSources: 0,
   previewsReady: 3, previewsFailed: 0, scans: idle, hashing: idle, previews: idle, conversions: idle,
-  indexing: noIndexing, analysis: status,
+  indexing: noIndexing, hashingSpeed: null, hashingFolders: [], analysis: status,
 });
 const settings = { theme: "system", backend: "cuda", activeModelProfile: null, analysisPaused: false };
 
@@ -108,6 +108,31 @@ it("offers resume while paused and warns after a GPU fallback", () => {
   expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
   expect(screen.getByText("Paused")).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("switched to the CPU");
+});
+
+it("shows each folder's hashing speed and time left, and which are still measuring", () => {
+  respond({ get_settings: () => settings, list_jobs: () => ({ jobs: [], next: null }) });
+  const progress = (hashed: number, remainingBytes: number | null) => ({
+    hashed, total: 1000, failed: 0, scanning: false, paused: 0, remainingBytes,
+  });
+  const hashingFolders = [
+    {
+      sourceId: "a", displayPath: "/media/PHOTOS/photos", volumeLabel: "PHOTOS",
+      indexing: progress(250, 30 * 1024 ** 3),
+      speed: { bytesPerSecond: 85 * 1024 ** 2, filesPerSecond: 2.5, secondsLeft: 725 },
+    },
+    {
+      sourceId: "b", displayPath: "/media/2TBP/raw", volumeLabel: null,
+      indexing: progress(10, null), speed: null,
+    },
+  ];
+  render(<ThemeProvider><ToastProvider>
+    <ActivityView dashboard={{ ...dashboard(analysis({})), hashingFolders }} onOpenLibrary={() => undefined} />
+  </ToastProvider></ThemeProvider>);
+  const lines = within(screen.getByRole("list", { name: "Hashing by folder" })).getAllByRole("status");
+  expect(lines[0]).toHaveTextContent(
+    "PHOTOS 250 of 1,000 files indexed (25%) · 2.5 files/s · 85.0 MB/s · 30.0 GB left · about 12 min left");
+  expect(lines[1]).toHaveTextContent("/media/2TBP/raw 10 of 1,000 files indexed (1%) · measuring speed…");
 });
 
 it("lists jobs by state with their target and last error", async () => {

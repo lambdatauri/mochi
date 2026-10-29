@@ -215,6 +215,28 @@ impl crate::PooledReader {
     }
 }
 
+/// The source whose oldest queued hash job runs next: the one with the
+/// fewest running hash jobs, so every folder with work keeps a worker even
+/// when another, older folder has a long queue. Paused and offline sources
+/// are skipped. `+s.id` drops the column's affinity so the expression index
+/// `jobs_source_claim` applies.
+fn fair_hash_source(connection: &Connection, now: i64) -> Result<Option<String>, DbError> {
+    Ok(connection
+        .query_row(
+            "SELECT s.id FROM library_sources s \
+             WHERE s.indexing_paused = 0 AND s.availability != 'offline' \
+             AND EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'full_file_hashing' \
+              AND json_extract(j.payload_json, '$.source_id') = +s.id \
+              AND j.state = 'queued' AND j.available_at <= ?1) \
+             ORDER BY (SELECT COUNT(*) FROM jobs j WHERE j.kind = 'full_file_hashing' \
+              AND json_extract(j.payload_json, '$.source_id') = +s.id \
+              AND j.state = 'running'), s.created_at, s.rowid LIMIT 1",
+            [now],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 impl Database {
     /// Persist a job once; repeated scheduling with the same key returns the same ID.
     pub fn enqueue_job(
@@ -244,8 +266,8 @@ impl Database {
         let _: serde_json::Value = serde_json::from_str(payload_json)?;
         let proposed = Uuid::new_v4();
         self.connection.execute(
-            "INSERT INTO jobs(id, kind, idempotency_key, payload_json, available_at, origin) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+            "INSERT INTO jobs(id, kind, idempotency_key, payload_json, available_at, origin, \
+             progress_bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, json_extract(?4, '$.byte_length')) \
              ON CONFLICT(idempotency_key) DO NOTHING",
             params![
                 proposed.to_string(),
@@ -299,6 +321,29 @@ impl Database {
         let read =
             |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?));
         let candidate: Option<(String, String, String, i64)> = match kind {
+            Some(JobKind::FullFileHashing) => match fair_hash_source(&transaction, now)? {
+                Some(source) => transaction.query_row(
+                    "SELECT id, kind, payload_json, attempts FROM jobs \
+                         WHERE kind = 'full_file_hashing' \
+                         AND json_extract(payload_json, '$.source_id') = ?2 \
+                         AND state = 'queued' AND available_at <= ?1 \
+                         ORDER BY available_at, rowid LIMIT 1",
+                    params![now, source],
+                    read,
+                ),
+                // Jobs of a removed source are still claimed, oldest first,
+                // so their workers can complete them.
+                None => transaction.query_row(
+                    &format!(
+                        "SELECT id, kind, payload_json, attempts FROM jobs \
+                             WHERE kind = 'full_file_hashing' AND state = 'queued' \
+                             AND available_at <= ?1 AND {NOT_PAUSED} \
+                             ORDER BY available_at, rowid LIMIT 1"
+                    ),
+                    [now],
+                    read,
+                ),
+            },
             Some(kind) => transaction.query_row(
                 &format!(
                     "SELECT id, kind, payload_json, attempts FROM jobs \
@@ -894,5 +939,97 @@ mod tests {
         assert!(target.source_id.is_some());
         assert_eq!(target.display_path.as_deref(), Some("2026/a.cr3"));
         assert_eq!(super::parse_target("not json").display_path, None);
+    }
+
+    fn queue_hashes(db: &mut Database, source: Uuid, names: std::ops::Range<u32>) {
+        use mochi_core::{HashRequest, LocationRepository};
+
+        for index in names {
+            let name = format!("{index}.arw");
+            db.enqueue_hash(
+                &HashRequest {
+                    source_id: source,
+                    relative_path: crate::test_support::key(&name),
+                    display_path: name,
+                    generation: 1,
+                    byte_length: Some(1),
+                },
+                0,
+            )
+            .unwrap();
+        }
+    }
+
+    fn claimed_source(db: &mut Database) -> Option<String> {
+        let claim = db
+            .claim_job_of_kind(JobKind::FullFileHashing, 10, 60)
+            .unwrap()?;
+        let payload: serde_json::Value = serde_json::from_str(&claim.payload_json).unwrap();
+        Some(payload["source_id"].as_str().unwrap().to_owned())
+    }
+
+    #[test]
+    fn hashing_claims_share_workers_between_folders() {
+        let mut db = Database::open_in_memory_for_tests();
+        let first = db
+            .add_source(&crate::test_support::key("/a"), "/a")
+            .unwrap();
+        let second = db
+            .add_source(&crate::test_support::key("/b"), "/b")
+            .unwrap();
+        // The first folder's long queue is older than the second's.
+        queue_hashes(&mut db, first, 0..50);
+        queue_hashes(&mut db, second, 50..60);
+        let claimed: Vec<String> = (0..4).map(|_| claimed_source(&mut db).unwrap()).collect();
+        let (first, second) = (first.to_string(), second.to_string());
+        assert_eq!(
+            claimed,
+            [first.clone(), second.clone(), first.clone(), second.clone()]
+        );
+
+        // A paused folder keeps no worker; the other takes them all.
+        db.set_source_indexing_paused(Uuid::parse_str(&second).unwrap(), true)
+            .unwrap();
+        assert!((0..3).all(|_| claimed_source(&mut db).as_ref() == Some(&first)));
+    }
+
+    #[test]
+    fn hashing_jobs_of_a_removed_folder_are_still_claimed() {
+        let mut db = Database::open_in_memory_for_tests();
+        db.enqueue_job(
+            JobKind::FullFileHashing,
+            "orphan",
+            r#"{"source_id":"00000000-0000-0000-0000-000000000009","generation":1}"#,
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            claimed_source(&mut db).as_deref(),
+            Some("00000000-0000-0000-0000-000000000009")
+        );
+    }
+
+    #[test]
+    fn hashing_claims_stay_fast_with_long_queues() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&directory.path().join("library.sqlite")).unwrap();
+        let first = db
+            .add_source(&crate::test_support::key("/a"), "/a")
+            .unwrap();
+        let second = db
+            .add_source(&crate::test_support::key("/b"), "/b")
+            .unwrap();
+        queue_hashes(&mut db, first, 0..30_000);
+        queue_hashes(&mut db, second, 30_000..50_000);
+        let started = std::time::Instant::now();
+        for _ in 0..100 {
+            claimed_source(&mut db).unwrap();
+        }
+        let elapsed = started.elapsed();
+        // Generous for slow CI; index seeks keep a claim well under a millisecond.
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "{elapsed:?}"
+        );
     }
 }
