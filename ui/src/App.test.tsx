@@ -794,3 +794,81 @@ it("shows a compact image count in the collapsed rail", async () => {
   render(<ThemeProvider><App /></ThemeProvider>);
   expect(await screen.findByTitle("123,456 images")).toHaveTextContent(/^123K$/);
 });
+
+it("lists detected sequences, opens one in capture order, and groups it", async () => {
+  const frames = ["f1", "f2", "f3"];
+  const summary = {
+    id: "f1", camera: "Sony ILCE-7M3", lens: "FE 24mm", focalLengthMm: 24,
+    startedAt: Date.UTC(2026, 6, 15, 2, 49, 13) / 1000, endedAt: Date.UTC(2026, 6, 15, 3, 39, 58) / 1000,
+    frameCount: 229, intervalSeconds: 13, shortestShutterSeconds: 13, longestShutterSeconds: 13,
+    coverAssetId: "f2",
+  };
+  invoke.mockImplementation((command: string, args?: { ids?: string[] }) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 3 }));
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null, total: 0 });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    if (command === "list_sequences") return Promise.resolve([summary]);
+    if (command === "get_sequence") return Promise.resolve({ summary, assetIds: frames });
+    if (command === "list_assets_by_id") return Promise.resolve((args?.ids ?? []).map((id) => ({
+      id, name: `${id}.ARW`, displayPath: `${id}.ARW`, fileCopies: 1, online: true,
+      preview: "ready", orphaned: false })));
+    if (command === "create_group") return Promise.resolve("g1");
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(await screen.findByRole("button", { name: "Sequences" }));
+  const card = await screen.findByRole("button", { name: /2026-07-15 02:49/ });
+  expect(card).toHaveTextContent("229 photos · every 13 s · 51 min");
+  expect(card).toHaveTextContent("Sony ILCE-7M3");
+  await userEvent.click(card);
+  expect(await screen.findByRole("heading", { name: "2026-07-15 02:49" })).toBeInTheDocument();
+  const names = (await screen.findAllByText(/^f\d\.ARW$/)).map((element) => element.textContent);
+  expect(names).toEqual(["f1.ARW", "f2.ARW", "f3.ARW"]);
+  expect(invoke).toHaveBeenCalledWith("list_assets_by_id", { ids: frames });
+  await userEvent.click(screen.getByRole("button", { name: "Create group" }));
+  const submit = screen.getByRole("dialog").querySelector("button.primary");
+  if (!submit) throw new Error("Create group submit missing");
+  await userEvent.click(submit);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("create_group", {
+    name: "Sequence 2026-07-15 02:49", assetIds: frames, tags: [],
+  }));
+  expect(screen.getByText("Group created")).toBeInTheDocument();
+});
+
+it("shows Duplicates only when copies exist and lists where each copy is", async () => {
+  let duplicateCopies = 0;
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 2, duplicateCopies }));
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null, total: 0 });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    if (command === "list_duplicates") return Promise.resolve({
+      images: [{
+        asset: { id: "d1", name: "DSC06946.ARW", displayPath: "2026/DSC06946.ARW", fileCopies: 3,
+          online: true, preview: "ready", orphaned: false },
+        byteLength: 49_047_040,
+        locations: [
+          { sourcePath: "/media/raw", relativePath: "2026/DSC06946-2.ARW", availability: "online", hardLink: false },
+          { sourcePath: "/media/raw", relativePath: "2026/DSC06946.ARW", availability: "online", hardLink: true },
+          { sourcePath: "/backup", relativePath: "DSC06946.ARW", availability: "offline", hardLink: false },
+        ],
+      }],
+      next: null,
+      summary: { images: 1, extraCopies: 2, extraBytes: 49_047_040 },
+    });
+    return Promise.reject(new Error(command));
+  });
+  const { unmount } = render(<ThemeProvider><App /></ThemeProvider>);
+  await screen.findByRole("button", { name: "Groups" });
+  expect(screen.queryByRole("button", { name: "Duplicates" })).not.toBeInTheDocument();
+  unmount();
+
+  duplicateCopies = 2;
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(await screen.findByRole("button", { name: "Duplicates" }));
+  expect(await screen.findByText(/1 image · 2 extra copies · /)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Show details of DSC06946.ARW" })).toBeInTheDocument();
+  expect(screen.getByText("2026/DSC06946-2.ARW")).toBeInTheDocument();
+  expect(screen.getByText(/hard link, no extra space/)).toBeInTheDocument();
+  expect(screen.getByText(/\/backup · offline/)).toBeInTheDocument();
+  expect(invoke).toHaveBeenCalledWith("list_duplicates", { after: null, limit: 200 });
+});

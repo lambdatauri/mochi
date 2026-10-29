@@ -450,6 +450,8 @@ Use a Loupe-managed `llama-server` sidecar downloaded on demand. Do not link `ll
 | Bonsai fork | CUDA, CPU | Metal, CPU | CUDA, CPU |
 | Upstream `llama.cpp` | CUDA, Vulkan, CPU | Metal, CPU | CUDA, Vulkan, CPU |
 
+On Linux the pinned Bonsai CUDA build ships no CUDA libraries and loads the system CUDA toolkit. Loupe offers it only when the loader can find the libraries that pin names (ADR 0018).
+
 ### 6.1 Model profiles
 
 - **Bonsai default:** publisher [Bonsai 27B Q1 GGUF and matching Q8 vision projector](https://huggingface.co/prism-ml/Bonsai-27B-gguf), using a pinned compatible [Prism ML `llama.cpp` fork](https://github.com/PrismML-Eng/llama.cpp). Smaller Bonsai text-only models do not satisfy the vision gate.
@@ -601,7 +603,7 @@ Within each asset, hashing and XMP import precede preview and inference so dupli
 
 ### 7.3 UI
 
-Navigation is a sidebar with Library, Groups, Folders, and Activity; **Settings** is pinned at the bottom. The UI offers System, Light, and Dark themes; the choice is stored in `settings` and every color comes from theme tokens with WCAG AA contrast in both themes (ADR 0008). The sidebar, filter pane, and detail pane are resizable, the sidebar collapses to an icon rail, and the Library has a thumbnail size control; these per-machine layout preferences live in WebView storage (ADR 0014).
+Navigation is a sidebar with Library, Groups, Sequences, Duplicates (only while duplicate copies exist), Folders, and Activity; **Settings** is pinned at the bottom. The UI offers System, Light, and Dark themes; the choice is stored in `settings` and every color comes from theme tokens with WCAG AA contrast in both themes (ADR 0008). The sidebar, filter pane, and detail pane are resizable, the sidebar collapses to an icon rail, and the Library has a thumbnail size control; these per-machine layout preferences live in WebView storage (ADR 0014).
 
 Dashboard:
 
@@ -645,6 +647,16 @@ Groups screen (ADR 0008):
 - User-created collections of logical assets, created from a Library selection with a name and manual tags.
 - Each group shows its manual tags and **inherited tags**: the deduplicated union of its members' effective tags, excluding hidden tags and tags already set manually, with member counts. Group tags stay on the group; they never enter image tags, search documents, or XMP.
 - Rename, edit tags, remove members, delete, **Analyze group**, and **Show in Library**.
+
+Duplicates screen (ADR 0020):
+
+- Logical images with more than one retained location, each with every copy's library folder, relative path, availability, and whether it is a hard link. A summary gives duplicated images, extra copies, and the disk space they take; hard links take none.
+- Read-only: Loupe never deletes or moves a file. The user removes copies in the file manager and rescans.
+
+Sequences screen (ADR 0019):
+
+- Interval sequences such as timelapses, derived on each request from capture metadata. A sequence is at least 20 frames from one camera, lens, and focal length, taken at a steady interval that may drift gradually. Short pauses between matching runs are bridged. Nothing is stored and no file is changed.
+- Each card shows a cover frame, the start time, frame count, interval, duration, camera, and exposure range. Opening a sequence shows its frames in capture order with the detail panel, plus **Create group** to keep, tag, or analyze it as a group.
 
 Activity screen (formerly Processing): the current analysis image with backend, rate, and ETA; **Pause**, **Resume**, and **Stop** for analysis; running, queued, failed, and recent jobs with kind, target file, library folder, origin, attempts, time running or last update, creation time, job ID, and last error; and analysis and bulk-edit batches with scope, progress, and cancel.
 

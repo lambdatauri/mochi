@@ -11,8 +11,10 @@ use loupe_db::{
     ModelProfileRecord, PooledReader, RuntimeRecord, SettingsPatch, Theme,
 };
 use loupe_inference::artifacts::{ArtifactKind, BONSAI_MODEL_IDENTITY};
-use loupe_inference::{Backend, CATALOG, PROMPT_VERSION, RuntimeStatus, setup};
-use loupe_platform::{NvidiaProbe, OsFamily, PlatformCapabilities, path_key};
+use loupe_inference::{
+    Backend, CATALOG, PROMPT_VERSION, RuntimeStatus, RuntimeTarget, catalog_for, setup,
+};
+use loupe_platform::{Architecture, NvidiaProbe, OsFamily, PlatformCapabilities, path_key};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -61,10 +63,40 @@ fn settings_dto(settings: loupe_db::Settings) -> SettingsDto {
     }
 }
 
-/// Pinned files of `kinds` for `backend` (`None` for the model itself).
-fn required_files(kinds: &[ArtifactKind], backend: Option<Backend>) -> Vec<RequiredFileDto> {
-    CATALOG
-        .iter()
+/// The runtime builds that fit this machine (ADR 0018).
+pub(crate) fn runtime_target(capabilities: &PlatformCapabilities) -> Option<RuntimeTarget> {
+    match (&capabilities.os.family, &capabilities.architecture) {
+        (OsFamily::Windows, Architecture::X86_64) => Some(RuntimeTarget::WindowsX64),
+        (OsFamily::Linux, Architecture::X86_64) => Some(RuntimeTarget::LinuxX64),
+        _ => None,
+    }
+}
+
+/// System libraries the CUDA runtime for this machine needs but the loader
+/// cannot find. Checked on each call, so installing the toolkit while Loupe
+/// runs is noticed.
+pub(crate) async fn missing_cuda_libraries(capabilities: &PlatformCapabilities) -> Vec<String> {
+    let libraries = loupe_inference::system_libraries(runtime_target(capabilities), Backend::Cuda);
+    tauri::async_runtime::spawn_blocking(move || {
+        loupe_platform::missing_system_libraries(libraries)
+    })
+    .await
+    .unwrap_or_else(|_| {
+        libraries
+            .iter()
+            .map(|library| (*library).to_owned())
+            .collect()
+    })
+}
+
+/// Pinned files of `kinds` for `backend` (`None` for the model itself) that
+/// belong on `target`.
+fn required_files(
+    target: Option<RuntimeTarget>,
+    kinds: &[ArtifactKind],
+    backend: Option<Backend>,
+) -> Vec<RequiredFileDto> {
+    catalog_for(target)
         .filter(|artifact| kinds.contains(&artifact.kind) && artifact.backend == backend)
         .map(|artifact| RequiredFileDto {
             file_name: artifact.file_name.to_owned(),
@@ -74,21 +106,28 @@ fn required_files(kinds: &[ArtifactKind], backend: Option<Backend>) -> Vec<Requi
         .collect()
 }
 
-fn runtime_files(backend: Backend) -> Vec<RequiredFileDto> {
+fn runtime_files(target: Option<RuntimeTarget>, backend: Backend) -> Vec<RequiredFileDto> {
     required_files(
+        target,
         &[ArtifactKind::Runtime, ArtifactKind::Support],
         Some(backend),
     )
 }
 
 /// Decide which backends can run here and which one to recommend. Rust
-/// owns this rule (ADR 0008): CUDA is recommended only on Windows with an
-/// NVIDIA GPU that has enough memory and with both the CUDA runtime and the
+/// owns this rule (ADR 0008, ADR 0018): CUDA is recommended only where a
+/// CUDA runtime is pinned, with an NVIDIA GPU that has enough memory, the
+/// system libraries that runtime loads, and both the CUDA runtime and the
 /// CPU fallback installed; otherwise CPU.
 pub(crate) fn backend_options(
     capabilities: &PlatformCapabilities,
     installed: &[Backend],
+    missing_cuda_libraries: &[String],
 ) -> Vec<BackendOptionDto> {
+    let target = runtime_target(capabilities);
+    let cuda_pinned = catalog_for(target).any(|artifact| {
+        artifact.kind == ArtifactKind::Runtime && artifact.backend == Some(Backend::Cuda)
+    });
     let cpu_installed = installed.contains(&Backend::Cpu);
     let cuda_installed = installed.contains(&Backend::Cuda);
     let best_vram = match &capabilities.nvidia {
@@ -97,16 +136,21 @@ pub(crate) fn backend_options(
     };
     let has_nvidia =
         matches!(&capabilities.nvidia, NvidiaProbe::Detected { gpus } if !gpus.is_empty());
-    let cuda_reason = if capabilities.os.family != OsFamily::Windows {
-        Some("The CUDA runtime is only available for Windows so far.")
+    let cuda_reason = if !cuda_pinned {
+        Some("The CUDA runtime is not available for this system yet.".to_owned())
     } else if !has_nvidia {
-        Some("No NVIDIA GPU was detected.")
+        Some("No NVIDIA GPU was detected.".to_owned())
     } else if best_vram.is_some_and(|bytes| bytes < MIN_CUDA_VRAM_BYTES) {
-        Some("The GPU needs at least 6 GB of memory for this model.")
+        Some("The GPU needs at least 6 GB of memory for this model.".to_owned())
+    } else if !missing_cuda_libraries.is_empty() {
+        Some(cuda_toolkit_reason(missing_cuda_libraries))
     } else if !cuda_installed {
-        Some("The CUDA runtime is not installed yet.")
+        Some("The CUDA runtime is not installed yet.".to_owned())
     } else if !cpu_installed {
-        Some("The CPU runtime must be installed too; it is the fallback if the GPU fails.")
+        Some(
+            "The CPU runtime must be installed too; it is the fallback if the GPU fails."
+                .to_owned(),
+        )
     } else {
         None
     };
@@ -117,7 +161,7 @@ pub(crate) fn backend_options(
             backend: BackendDto::Cuda,
             label: "NVIDIA GPU (CUDA)".to_owned(),
             available: cuda_available,
-            reason: cuda_reason.map(str::to_owned),
+            reason: cuda_reason,
             runtime_installed: cuda_installed,
             verified: false,
             images_per_hour: REFERENCE_CUDA_IMAGES_PER_HOUR,
@@ -126,7 +170,7 @@ pub(crate) fn backend_options(
                 "Validated on one test machine; not yet certified for this GPU.".to_owned(),
             ),
             recommended: cuda_available,
-            required_files: runtime_files(Backend::Cuda),
+            required_files: runtime_files(target, Backend::Cuda),
         },
         BackendOptionDto {
             backend: BackendDto::Cpu,
@@ -142,9 +186,17 @@ pub(crate) fn backend_options(
                     .to_owned(),
             ),
             recommended: !cuda_available,
-            required_files: runtime_files(Backend::Cpu),
+            required_files: runtime_files(target, Backend::Cpu),
         },
     ]
+}
+
+/// Why the CUDA runtime cannot be used yet when the system toolkit is missing.
+pub(crate) fn cuda_toolkit_reason(missing: &[String]) -> String {
+    format!(
+        "Install the NVIDIA CUDA toolkit to use the GPU; {} could not be found.",
+        missing.join(" and ")
+    )
 }
 
 fn installed_backends(runtimes: &[RuntimeRecord]) -> Vec<Backend> {
@@ -344,7 +396,11 @@ pub async fn get_system_capabilities(
         memory_bytes: capabilities.memory.total_bytes,
         gpu_probe: gpu_probe_name(&capabilities.nvidia).to_owned(),
         gpus,
-        backends: backend_options(&capabilities, &installed_backends(&runtimes)),
+        backends: backend_options(
+            &capabilities,
+            &installed_backends(&runtimes),
+            &missing_cuda_libraries(&capabilities).await,
+        ),
     })
 }
 
@@ -379,7 +435,7 @@ fn model_profiles_dto(
         state,
         verified: true,
         verified_at: installed.map(|profile| profile.verified_at.clone()),
-        required_files: required_files(&[ArtifactKind::Model, ArtifactKind::Projector], None),
+        required_files: required_files(None, &[ArtifactKind::Model, ArtifactKind::Projector], None),
     }]
 }
 
@@ -489,8 +545,7 @@ pub(crate) fn set_up_from_folder(
         .any(|profile| profile.id == BONSAI_PROFILE_ID);
     let found = setup::discover(folder);
     // Files already set up are not reported as missing.
-    let missing: Vec<String> = CATALOG
-        .iter()
+    let missing: Vec<String> = catalog_for(RuntimeTarget::current())
         .filter(|artifact| !found.iter().any(|item| item.artifact.id == artifact.id))
         .filter(|artifact| match artifact.kind {
             ArtifactKind::Model | ArtifactKind::Projector => !model_set_up,
@@ -693,17 +748,20 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_arch = "x86_64")]
     fn cuda_is_recommended_only_with_a_capable_gpu_and_both_runtimes() {
         let both = [Backend::Cpu, Backend::Cuda];
-        let ready = backend_options(&host(OsFamily::Windows, gpu(16)), &both);
-        assert!(pick(&ready, BackendDto::Cuda).recommended);
-        assert!(!pick(&ready, BackendDto::Cpu).recommended);
+        for family in [OsFamily::Windows, OsFamily::Linux] {
+            let ready = backend_options(&host(family, gpu(16)), &both, &[]);
+            assert!(pick(&ready, BackendDto::Cuda).recommended);
+            assert!(!pick(&ready, BackendDto::Cpu).recommended);
+        }
 
         for (capabilities, installed, reason) in [
             (
-                host(OsFamily::Linux, gpu(16)),
+                host(OsFamily::Macos, gpu(16)),
                 &both[..],
-                "only available for Windows",
+                "not available for this system",
             ),
             (
                 host(OsFamily::Windows, NvidiaProbe::NotProbed),
@@ -722,7 +780,7 @@ mod tests {
                 "fallback",
             ),
         ] {
-            let options = backend_options(&capabilities, installed);
+            let options = backend_options(&capabilities, installed, &[]);
             let cuda = pick(&options, BackendDto::Cuda);
             assert!(!cuda.available && !cuda.recommended);
             assert!(cuda.reason.as_deref().unwrap().contains(reason), "{reason}");
@@ -731,8 +789,26 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn a_missing_cuda_toolkit_names_the_libraries() {
+        let both = [Backend::Cpu, Backend::Cuda];
+        let missing = ["libcudart.so.13".to_owned(), "libcublas.so.13".to_owned()];
+        let options = backend_options(&host(OsFamily::Linux, gpu(16)), &both, &missing);
+        let cuda = pick(&options, BackendDto::Cuda);
+        assert!(!cuda.available);
+        assert!(
+            cuda.reason
+                .as_deref()
+                .unwrap()
+                .contains("libcudart.so.13 and libcublas.so.13")
+        );
+        assert!(pick(&options, BackendDto::Cpu).recommended);
+    }
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
     fn each_backend_lists_the_files_its_runtime_is_installed_from() {
-        let options = backend_options(&host(OsFamily::Windows, NvidiaProbe::NotProbed), &[]);
+        let options = backend_options(&host(OsFamily::Windows, NvidiaProbe::NotProbed), &[], &[]);
         let names = |backend| -> Vec<String> {
             pick(&options, backend)
                 .required_files
@@ -752,11 +828,28 @@ mod tests {
             ]
         );
         assert_eq!(model_profiles_dto(&[], None)[0].required_files.len(), 2);
+
+        let options = backend_options(&host(OsFamily::Linux, NvidiaProbe::NotProbed), &[], &[]);
+        let names = |backend| -> Vec<String> {
+            pick(&options, backend)
+                .required_files
+                .iter()
+                .map(|file| file.file_name.clone())
+                .collect()
+        };
+        assert_eq!(
+            names(BackendDto::Cpu),
+            ["llama-prism-b10735-842b188-bin-ubuntu-x64.tar.gz"]
+        );
+        assert_eq!(
+            names(BackendDto::Cuda),
+            ["llama-prism-b10735-842b188-bin-linux-cuda-13.3-x64.tar.gz"]
+        );
     }
 
     #[test]
     fn cpu_needs_its_runtime() {
-        let options = backend_options(&host(OsFamily::Windows, NvidiaProbe::NotProbed), &[]);
+        let options = backend_options(&host(OsFamily::Windows, NvidiaProbe::NotProbed), &[], &[]);
         let cpu = pick(&options, BackendDto::Cpu);
         assert!(!cpu.available);
         assert!(cpu.reason.is_some());

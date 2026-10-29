@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::artifacts::{
     self, ArtifactError, ArtifactKind, Backend, CATALOG, InstalledFile, PinnedArtifact,
+    RuntimeTarget,
 };
 use crate::service::{InstalledRuntime, runtime_directory};
 
@@ -17,11 +18,10 @@ pub struct FoundArtifact {
     pub path: PathBuf,
 }
 
-/// Files in `folder` whose names match pinned artifacts.
+/// Files in `folder` whose names match pinned artifacts for this platform.
 #[must_use]
 pub fn discover(folder: &Path) -> Vec<FoundArtifact> {
-    CATALOG
-        .iter()
+    artifacts::catalog_for(RuntimeTarget::current())
         .filter_map(|artifact| {
             let path = folder.join(artifact.file_name);
             path.is_file().then_some(FoundArtifact { artifact, path })
@@ -114,16 +114,19 @@ pub fn install_runtimes(
             .filter(|item| {
                 item.artifact.kind == ArtifactKind::Support
                     && item.artifact.backend == Some(backend)
+                    && item.artifact.target == runtime.artifact.target
             })
             .collect();
         let required = CATALOG
             .iter()
             .filter(|artifact| {
-                artifact.kind == ArtifactKind::Support && artifact.backend == Some(backend)
+                artifact.kind == ArtifactKind::Support
+                    && artifact.backend == Some(backend)
+                    && artifact.target == runtime.artifact.target
             })
             .count();
         if supports.len() < required {
-            // CUDA needs its runtime libraries too; skip until they are found.
+            // Windows CUDA needs its runtime libraries too; skip until they are found.
             continue;
         }
         verified(runtime, cancel, progress)?;

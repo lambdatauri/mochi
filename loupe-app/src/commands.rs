@@ -94,7 +94,7 @@ impl TryFrom<LibraryFilterDto> for LibraryFilter {
     }
 }
 
-fn asset_cursor(cursor: Option<CursorDto>) -> CommandResult<Option<AssetCursor>> {
+pub(crate) fn asset_cursor(cursor: Option<CursorDto>) -> CommandResult<Option<AssetCursor>> {
     cursor
         .map(|cursor| {
             Ok(AssetCursor {

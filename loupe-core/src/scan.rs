@@ -17,8 +17,13 @@ pub const RAW_EXTENSIONS: &[&str] = &[
 ];
 
 /// Whether a file name has a RAW or DNG extension, ignoring ASCII case.
+/// macOS AppleDouble files (`._IMG_1.CR2`), which hold Finder metadata for
+/// the file of the same name on non-Apple volumes, are never candidates.
 #[must_use]
 pub fn is_raw_candidate(file_name: &OsStr) -> bool {
+    if file_name.as_encoded_bytes().starts_with(b"._") {
+        return false;
+    }
     Path::new(file_name)
         .extension()
         .and_then(OsStr::to_str)
@@ -144,10 +149,27 @@ mod tests {
 
     #[test]
     fn raw_candidates_are_selected_by_extension_ignoring_case() {
-        for name in ["IMG_0001.CR3", "a.nef", "b.DnG", "archive.tar.arw"] {
+        for name in [
+            "IMG_0001.CR3",
+            "a.nef",
+            "b.DnG",
+            "archive.tar.arw",
+            ".hidden.arw",
+            "_DSC1.ARW",
+        ] {
             assert!(is_raw_candidate(OsStr::new(name)), "{name}");
         }
-        for name in ["a.jpg", "a.xmp", "a.cr3.xmp", "cr3", ".cr3", "a.", "a.tif"] {
+        for name in [
+            "a.jpg",
+            "a.xmp",
+            "a.cr3.xmp",
+            "cr3",
+            ".cr3",
+            "a.",
+            "a.tif",
+            "._DSC04991.ARW",
+            "._a.cr3",
+        ] {
             assert!(!is_raw_candidate(OsStr::new(name)), "{name}");
         }
     }

@@ -658,6 +658,133 @@ dto! {
 }
 
 dto! {
+    /// What the library's duplicates add up to (ADR 0020).
+    pub struct DuplicateSummaryDto {
+        #[ts(type = "number")]
+        pub images: u64,
+        /// Copies beyond the first of each image, hard links included.
+        #[ts(type = "number")]
+        pub extra_copies: u64,
+        /// Disk space the extra copies take; hard links take none.
+        #[ts(type = "number")]
+        pub extra_bytes: u64,
+    }
+}
+
+dto! {
+    pub struct DuplicateLocationDto {
+        /// The library folder as the user added it.
+        pub source_path: String,
+        pub relative_path: String,
+        pub availability: AvailabilityDto,
+        /// Another listed copy is the same file on disk.
+        pub hard_link: bool,
+    }
+}
+
+dto! {
+    pub struct DuplicateImageDto {
+        pub asset: AssetTileDto,
+        #[ts(type = "number")]
+        pub byte_length: u64,
+        pub locations: Vec<DuplicateLocationDto>,
+    }
+}
+
+dto! {
+    pub struct DuplicatePageDto {
+        pub images: Vec<DuplicateImageDto>,
+        pub next: Option<CursorDto>,
+        /// Set on the first page only.
+        pub summary: Option<DuplicateSummaryDto>,
+    }
+}
+
+impl From<loupe_db::DuplicatePage> for DuplicatePageDto {
+    fn from(page: loupe_db::DuplicatePage) -> Self {
+        Self {
+            images: page
+                .images
+                .into_iter()
+                .map(|image| DuplicateImageDto {
+                    byte_length: image.asset.byte_length,
+                    asset: image.asset.into(),
+                    locations: image
+                        .locations
+                        .into_iter()
+                        .map(|location| DuplicateLocationDto {
+                            source_path: location.source_display_path,
+                            relative_path: location.relative_display_path,
+                            availability: match location.availability {
+                                LocationAvailability::Online => AvailabilityDto::Online,
+                                LocationAvailability::Offline => AvailabilityDto::Offline,
+                                LocationAvailability::Missing => AvailabilityDto::Missing,
+                            },
+                            hard_link: location.hard_link,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            next: page.next.map(Into::into),
+            summary: page.summary.map(|summary| DuplicateSummaryDto {
+                images: summary.images,
+                extra_copies: summary.extra_copies,
+                extra_bytes: summary.extra_bytes,
+            }),
+        }
+    }
+}
+
+dto! {
+    /// A detected interval sequence such as a timelapse (ADR 0019).
+    /// Times are camera clock seconds, which rarely carry a time zone.
+    pub struct SequenceSummaryDto {
+        /// The first frame's image id.
+        pub id: String,
+        pub camera: Option<String>,
+        pub lens: Option<String>,
+        pub focal_length_mm: Option<f32>,
+        #[ts(type = "number")]
+        pub started_at: i64,
+        #[ts(type = "number")]
+        pub ended_at: i64,
+        #[ts(type = "number")]
+        pub frame_count: u64,
+        pub interval_seconds: f64,
+        pub shortest_shutter_seconds: Option<f32>,
+        pub longest_shutter_seconds: Option<f32>,
+        /// The middle frame, which usually shows the scene best.
+        pub cover_asset_id: String,
+    }
+}
+
+dto! {
+    pub struct SequenceDetailDto {
+        pub summary: SequenceSummaryDto,
+        /// Every frame in capture order.
+        pub asset_ids: Vec<String>,
+    }
+}
+
+impl From<&loupe_core::sequences::Sequence> for SequenceSummaryDto {
+    fn from(sequence: &loupe_core::sequences::Sequence) -> Self {
+        Self {
+            id: sequence.id.to_string(),
+            camera: sequence.camera.clone(),
+            lens: sequence.lens.clone(),
+            focal_length_mm: sequence.focal_length_mm,
+            started_at: sequence.started_at,
+            ended_at: sequence.ended_at,
+            frame_count: sequence.asset_ids.len() as u64,
+            interval_seconds: sequence.interval_seconds,
+            shortest_shutter_seconds: sequence.shortest_shutter_seconds,
+            longest_shutter_seconds: sequence.longest_shutter_seconds,
+            cover_asset_id: sequence.asset_ids[sequence.asset_ids.len() / 2].to_string(),
+        }
+    }
+}
+
+dto! {
     pub struct InheritedTagDto {
         pub keyword: String,
         #[ts(type = "number")]

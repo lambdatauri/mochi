@@ -238,6 +238,8 @@ mod tests {
             id: "test",
             kind: ArtifactKind::Model,
             backend: None,
+            target: None,
+            system_libraries: &[],
             file_name: "model.gguf",
             byte_length: body.len() as u64,
             sha256: Box::leak(digest.into_boxed_str()),

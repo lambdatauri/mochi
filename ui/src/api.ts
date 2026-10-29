@@ -18,6 +18,10 @@ import type { ExportedDatabaseDto } from "./bindings/ExportedDatabaseDto";
 import type { GroupCursorDto } from "./bindings/GroupCursorDto";
 import type { GroupDetailDto } from "./bindings/GroupDetailDto";
 import type { GroupPageDto } from "./bindings/GroupPageDto";
+import type { AssetTileDto } from "./bindings/AssetTileDto";
+import type { DuplicatePageDto } from "./bindings/DuplicatePageDto";
+import type { SequenceDetailDto } from "./bindings/SequenceDetailDto";
+import type { SequenceSummaryDto } from "./bindings/SequenceSummaryDto";
 import type { JobCursorDto } from "./bindings/JobCursorDto";
 import type { JobPageDto } from "./bindings/JobPageDto";
 import type { JobStateDto } from "./bindings/JobStateDto";
@@ -71,6 +75,12 @@ export const api = {
   addToGroup: (id: string, assetIds: string[]) => invoke<null>("add_to_group", { id, assetIds }),
   removeFromGroup: (id: string, assetIds: string[]) => invoke<null>("remove_from_group", { id, assetIds }),
   setGroupTags: (id: string, tags: string[]) => invoke<null>("set_group_tags", { id, tags }),
+  duplicates: (after: CursorDto | null) =>
+    invoke<DuplicatePageDto>("list_duplicates", { after, limit: PAGE_SIZE }),
+  sequences: () => invoke<SequenceSummaryDto[]>("list_sequences"),
+  sequence: (id: string) => invoke<SequenceDetailDto | null>("get_sequence", { id }),
+  /** Tiles for up to PAGE_SIZE images, in the order given. */
+  assetsById: (ids: string[]) => invoke<AssetTileDto[]>("list_assets_by_id", { ids }),
   getSettings: () => invoke<SettingsDto>("get_settings"),
   updateSettings: (settings: SettingsDto) => invoke<SettingsDto>("update_settings", { settings }),
   capabilities: () => invoke<SystemCapabilitiesDto>("get_system_capabilities"),

@@ -7,7 +7,7 @@
 //! location are listed, matching the "unique images" statistic.
 
 use loupe_core::preview::PREVIEW_GENERATOR_VERSION;
-use rusqlite::{Connection, named_params};
+use rusqlite::{Connection, OptionalExtension, named_params};
 use uuid::Uuid;
 
 use crate::DbError;
@@ -174,6 +174,52 @@ pub(crate) fn browse_assets(
         next,
         total,
     })
+}
+
+const ASSET_BY_ID: &str = "SELECT a.id, a.discovered_at, a.byte_length, \
+     (SELECT COUNT(*) FROM file_locations l \
+      WHERE l.asset_id = a.id AND l.availability != 'missing'), \
+     EXISTS (SELECT 1 FROM file_locations l \
+      WHERE l.asset_id = a.id AND l.availability = 'online'), \
+     COALESCE((SELECT l.relative_display_path FROM file_locations l \
+      WHERE l.asset_id = a.id AND l.availability != 'missing' \
+      ORDER BY l.availability = 'online' DESC, l.rowid LIMIT 1), \
+      (SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id ORDER BY l.rowid LIMIT 1), a.orphan_display_path, ''), \
+     (SELECT p.status FROM previews p \
+      WHERE p.asset_id = a.id AND p.generator_version = :generator), a.orphaned_at IS NOT NULL \
+     FROM content_assets a WHERE a.id = :asset_id";
+
+/// Library tiles for `ids`, in the given order. Unknown ids are skipped;
+/// at most [`MAX_BROWSE_PAGE`] are read.
+pub(crate) fn library_assets(
+    connection: &Connection,
+    ids: &[Uuid],
+) -> Result<Vec<LibraryAsset>, DbError> {
+    let mut statement = connection.prepare_cached(ASSET_BY_ID)?;
+    let mut assets = Vec::new();
+    for id in ids.iter().take(MAX_BROWSE_PAGE as usize) {
+        let row = statement
+            .query_row(
+                named_params! {":asset_id": id.to_string(), ":generator": PREVIEW_GENERATOR_VERSION},
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                    ))
+                },
+            )
+            .optional()?;
+        if let Some(row) = row {
+            assets.push(library_asset(row)?);
+        }
+    }
+    Ok(assets)
 }
 
 pub(crate) fn library_asset(row: BrowseRow) -> Result<LibraryAsset, DbError> {

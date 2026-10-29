@@ -10,16 +10,20 @@ import { isBusy, useDashboard } from "./useDashboard";
 import { NAV_COLLAPSED_KEY, NAV_PANE, NAV_RAIL_WIDTH, usePaneWidth } from "./layout";
 import { usePersistentBoolean } from "./usePersistentState";
 import { ActivityView } from "./views/ActivityView";
+import { DuplicatesView } from "./views/DuplicatesView";
 import { GroupsView } from "./views/GroupsView";
 import { LibraryView } from "./views/LibraryView";
+import { SequencesView } from "./views/SequencesView";
 import { SettingsView } from "./views/SettingsView";
 import { SourcesView } from "./views/SourcesView";
 
-type Section = "library" | "groups" | "sources" | "activity" | "settings";
+type Section = "library" | "groups" | "sequences" | "duplicates" | "sources" | "activity" | "settings";
 
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "library", label: "Library" },
   { id: "groups", label: "Groups" },
+  { id: "sequences", label: "Sequences" },
+  { id: "duplicates", label: "Duplicates" },
   { id: "sources", label: "Folders" },
   { id: "activity", label: "Activity" },
 ];
@@ -28,6 +32,8 @@ function NavIcon({ section }: { section: Section }) {
   const paths: Record<Section, React.ReactNode> = {
     library: <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8" cy="8" r="1" /><path d="m3 17 5-5 4 4 3-3 6 6" /></>,
     groups: <><rect x="3" y="4" width="8" height="7" rx="1" /><rect x="13" y="4" width="8" height="7" rx="1" /><rect x="3" y="13" width="8" height="7" rx="1" /><rect x="13" y="13" width="8" height="7" rx="1" /></>,
+    sequences: <><rect x="2" y="7" width="5" height="10" rx="1" /><rect x="9.5" y="7" width="5" height="10" rx="1" /><rect x="17" y="7" width="5" height="10" rx="1" /><path d="M2 20h20" /></>,
+    duplicates: <><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
     sources: <path d="M3 7h7l2 2h9v10H3z M3 7V5h8l2 2" />,
     activity: <><path d="M3 12h4l2-5 4 10 2-5h6" /></>,
     settings: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9 7 7 M17 17l2.1 2.1 M19.1 4.9 17 7 M7 17l-2.1 2.1" /></>,
@@ -69,6 +75,7 @@ export function App() {
   const dashboard = useDashboard();
   const [section, setSection] = useState<Section>("library");
   const [groupId, setGroupId] = useState<string | null>(null);
+  const [sequenceId, setSequenceId] = useState<string | null>(null);
   // The Library's filter lives here so it survives navigation, and a clear in
   // the Library clears it here too. `opened` remounts the Library when another
   // view replaces the filter, such as Show in Library.
@@ -110,7 +117,8 @@ export function App() {
             <ChevronIcon collapsed={collapsed} />
           </button>
         </div>
-        {SECTIONS.map(({ id, label }) => navItem(id, label))}
+        {SECTIONS.filter(({ id }) => id !== "duplicates" || section === "duplicates"
+          || (dashboard?.duplicateCopies ?? 0) > 0).map(({ id, label }) => navItem(id, label))}
         <div className="sidebar-footer">
           {dashboard !== null && (collapsed
             ? <div title={`${formatCount(dashboard.uniqueImages)} images`}>{formatCompactCount(dashboard.uniqueImages)}</div>
@@ -138,6 +146,10 @@ export function App() {
               opened: current.opened + 1 }));
             setSection("library");
           }} />}
+        {section === "sequences" && <SequencesView sequenceId={sequenceId} onOpenSequence={setSequenceId}
+          onOpenGroup={(id) => { setGroupId(id); setSection("groups"); }} />}
+        {section === "duplicates" && <DuplicatesView
+          version={`${dashboard?.fileCopies ?? 0}/${dashboard?.duplicateCopies ?? 0}`} />}
         {section === "sources" && <SourcesView dashboard={dashboard} onShowOrphans={() => {
           setLibrary((current) => ({ filter: { ...emptyFilter(), includeOrphaned: true },
             opened: current.opened + 1 }));

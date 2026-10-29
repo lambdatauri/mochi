@@ -4,6 +4,7 @@
 //! compiled in from the feasibility evidence in ADR 0004. Nothing is ever
 //! executed or loaded unless its SHA-256 matches a pin.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -46,12 +47,39 @@ impl Backend {
     }
 }
 
+/// The operating system and architecture a runtime build runs on.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum RuntimeTarget {
+    WindowsX64,
+    LinuxX64,
+}
+
+impl RuntimeTarget {
+    /// The target of this build, or `None` where no runtime is pinned.
+    #[must_use]
+    pub const fn current() -> Option<Self> {
+        if cfg!(all(windows, target_arch = "x86_64")) {
+            Some(Self::WindowsX64)
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            Some(Self::LinuxX64)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PinnedArtifact {
     pub id: &'static str,
     pub kind: ArtifactKind,
     /// Runtimes and their support archives belong to one backend.
     pub backend: Option<Backend>,
+    /// Where a runtime or support archive runs; `None` for the model files,
+    /// which are the same everywhere.
+    pub target: Option<RuntimeTarget>,
+    /// Shared libraries the runtime loads from the system instead of
+    /// shipping them, such as the CUDA toolkit on Linux (ADR 0018).
+    pub system_libraries: &'static [&'static str],
     /// The publisher's file name, used to find the file in a folder.
     pub file_name: &'static str,
     pub byte_length: u64,
@@ -66,11 +94,13 @@ pub struct PinnedArtifact {
 pub const BONSAI_MODEL_IDENTITY: &str =
     "prism-ml/Bonsai-27B-gguf@f10afb355f104535e3e3e98cf7ab7795c72bd292:Q1_0+mmproj-Q8_0";
 
-pub const CATALOG: [PinnedArtifact; 5] = [
+pub const CATALOG: [PinnedArtifact; 7] = [
     PinnedArtifact {
         id: "bonsai-27b-q1_0",
         kind: ArtifactKind::Model,
         backend: None,
+        target: None,
+        system_libraries: &[],
         file_name: "Bonsai-27B-Q1_0.gguf",
         byte_length: 3_803_452_480,
         sha256: "17ef842e47450caeb8eaa3ebfbbab5d2f2278b62b79be107985fb69a2f819aa0",
@@ -81,6 +111,8 @@ pub const CATALOG: [PinnedArtifact; 5] = [
         id: "bonsai-27b-mmproj-q8_0",
         kind: ArtifactKind::Projector,
         backend: None,
+        target: None,
+        system_libraries: &[],
         file_name: "Bonsai-27B-mmproj-Q8_0.gguf",
         byte_length: 629_246_880,
         sha256: "eb561d41a7bbeb0fcf04883c8af11078ef6cae0a66862a0b68443cfca495269d",
@@ -91,6 +123,8 @@ pub const CATALOG: [PinnedArtifact; 5] = [
         id: "prism-b10735-win-cpu-x64",
         kind: ArtifactKind::Runtime,
         backend: Some(Backend::Cpu),
+        target: Some(RuntimeTarget::WindowsX64),
+        system_libraries: &[],
         file_name: "llama-prism-b10735-842b188-bin-win-cpu-x64.zip",
         byte_length: 19_030_039,
         sha256: "f0b2b80710fc00a38dfd4c9345c97c928ea3e05114e51654b7dad617bc010615",
@@ -101,6 +135,8 @@ pub const CATALOG: [PinnedArtifact; 5] = [
         id: "prism-b10735-win-cuda-13.3-x64",
         kind: ArtifactKind::Runtime,
         backend: Some(Backend::Cuda),
+        target: Some(RuntimeTarget::WindowsX64),
+        system_libraries: &[],
         file_name: "llama-prism-b10735-842b188-bin-win-cuda-13.3-x64.zip",
         byte_length: 146_021_367,
         sha256: "80e950d34b03a5fc011a5d5aa74a07c7aef58dca0218b6b62ea8fc3177ff1655",
@@ -111,13 +147,68 @@ pub const CATALOG: [PinnedArtifact; 5] = [
         id: "cudart-win-cuda-13.3-x64",
         kind: ArtifactKind::Support,
         backend: Some(Backend::Cuda),
+        target: Some(RuntimeTarget::WindowsX64),
+        system_libraries: &[],
         file_name: "cudart-llama-bin-win-cuda-13.3-x64.zip",
         byte_length: 390_970_417,
         sha256: "1462a050eb4c684921ba51dcc4cc488a036674c3e73e9945ee705b854808d03e",
         description: "NVIDIA CUDA runtime libraries",
         url: "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10735-842b188/cudart-llama-bin-win-cuda-13.3-x64.zip",
     },
+    PinnedArtifact {
+        id: "prism-b10735-linux-cpu-x64",
+        kind: ArtifactKind::Runtime,
+        backend: Some(Backend::Cpu),
+        target: Some(RuntimeTarget::LinuxX64),
+        system_libraries: &[],
+        file_name: "llama-prism-b10735-842b188-bin-ubuntu-x64.tar.gz",
+        byte_length: 17_380_722,
+        sha256: "f97eb58e365e4a2dadaf4c1eabbc45a4cc30a055d141abc10e533d88267f3008",
+        description: "llama.cpp runtime for CPU",
+        url: "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10735-842b188/llama-prism-b10735-842b188-bin-ubuntu-x64.tar.gz",
+    },
+    PinnedArtifact {
+        id: "prism-b10735-linux-cuda-13.3-x64",
+        kind: ArtifactKind::Runtime,
+        backend: Some(Backend::Cuda),
+        target: Some(RuntimeTarget::LinuxX64),
+        // The Linux build ships no CUDA libraries; it uses the system toolkit.
+        system_libraries: &["libcudart.so.13", "libcublas.so.13"],
+        file_name: "llama-prism-b10735-842b188-bin-linux-cuda-13.3-x64.tar.gz",
+        byte_length: 147_328_305,
+        sha256: "a84e28e22f108fb1f9b71bbde01e42fbe4626d2f0519b13394dd1ca0b91e9039",
+        description: "llama.cpp runtime for NVIDIA CUDA",
+        url: "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10735-842b188/llama-prism-b10735-842b188-bin-linux-cuda-13.3-x64.tar.gz",
+    },
 ];
+
+impl PinnedArtifact {
+    /// Whether this file belongs on `target`; the model files belong everywhere.
+    #[must_use]
+    pub fn runs_on(&self, target: Option<RuntimeTarget>) -> bool {
+        self.target.is_none() || self.target == target
+    }
+}
+
+/// The pinned files that belong on `target`.
+pub fn catalog_for(target: Option<RuntimeTarget>) -> impl Iterator<Item = &'static PinnedArtifact> {
+    CATALOG
+        .iter()
+        .filter(move |artifact| artifact.runs_on(target))
+}
+
+/// System libraries the `backend` runtime for `target` needs, if any.
+#[must_use]
+pub fn system_libraries(
+    target: Option<RuntimeTarget>,
+    backend: Backend,
+) -> &'static [&'static str] {
+    catalog_for(target)
+        .find(|artifact| {
+            artifact.kind == ArtifactKind::Runtime && artifact.backend == Some(backend)
+        })
+        .map_or(&[], |artifact| artifact.system_libraries)
+}
 
 #[must_use]
 pub fn pinned(id: &str) -> Option<&'static PinnedArtifact> {
@@ -251,6 +342,19 @@ fn extract(
     destination: &Path,
     files: &mut Vec<InstalledFile>,
 ) -> Result<(), ArtifactError> {
+    let name = archive.file_name().unwrap_or_default().to_string_lossy();
+    if name.ends_with(".tar.gz") {
+        extract_tar_gz(archive, destination, files)
+    } else {
+        extract_zip(archive, destination, files)
+    }
+}
+
+fn extract_zip(
+    archive: &Path,
+    destination: &Path,
+    files: &mut Vec<InstalledFile>,
+) -> Result<(), ArtifactError> {
     let mut zip =
         zip::ZipArchive::new(File::open(archive)?).map_err(|_| ArtifactError::InvalidArchive)?;
     for index in 0..zip.len() {
@@ -264,40 +368,173 @@ fn extract(
         let Some(relative) = entry.enclosed_name() else {
             return Err(ArtifactError::InvalidArchive);
         };
-        if entry.is_symlink()
-            || relative
-                .components()
-                .any(|component| !matches!(component, Component::Normal(_)))
-        {
+        if entry.is_symlink() {
             return Err(ArtifactError::InvalidArchive);
         }
-        // Runtime archives are flat; keep only the file name so a support
-        // archive's files land beside the server.
-        let Some(name) = relative.file_name() else {
+        let Some(name) = flat_name(&relative)? else {
             continue;
         };
-        let target: PathBuf = destination.join(name);
-        if target.exists() {
+        let mode = entry.unix_mode();
+        write_entry(&mut entry, destination, &name, mode, files)?;
+    }
+    Ok(())
+}
+
+/// Linux runtime archives keep their files under one top-level folder and
+/// give each shared library versioned symlinks (`libllama.so.0` and so on),
+/// which the loader needs. Links may only name another file of the archive.
+fn extract_tar_gz(
+    archive: &Path,
+    destination: &Path,
+    files: &mut Vec<InstalledFile>,
+) -> Result<(), ArtifactError> {
+    let invalid = |_| ArtifactError::InvalidArchive;
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(File::open(archive)?));
+    let mut links = Vec::new();
+    for entry in tar.entries().map_err(invalid)? {
+        let mut entry = entry.map_err(invalid)?;
+        let kind = entry.header().entry_type();
+        if kind.is_dir() {
+            continue;
+        }
+        let path = entry.path().map_err(invalid)?.into_owned();
+        let Some(name) = flat_name(&path)? else {
+            continue;
+        };
+        if kind.is_file() {
+            let mode = entry.header().mode().ok();
+            write_entry(&mut entry, destination, &name, mode, files)?;
+        } else if kind.is_symlink() {
+            let target = entry
+                .link_name()
+                .map_err(invalid)?
+                .ok_or(ArtifactError::InvalidArchive)?
+                .into_owned();
+            links.push((name, plain_name(&target)?));
+        } else {
             return Err(ArtifactError::InvalidArchive);
         }
-        let mut output = File::create(&target)?;
-        let mut hasher = Sha256::new();
-        let mut buffer = vec![0_u8; 256 * 1024];
-        loop {
-            let read = entry.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-            io::Write::write_all(&mut output, &buffer[..read])?;
+    }
+    install_links(destination, &links, files)
+}
+/// The file name an archive entry is installed under. Runtime archives are
+/// flattened, so a support archive's files land beside the server. `None`
+/// for entries without a name; an error for paths that could escape.
+fn flat_name(path: &Path) -> Result<Option<PathBuf>, ArtifactError> {
+    if path
+        .components()
+        .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(ArtifactError::InvalidArchive);
+    }
+    Ok(path.file_name().map(PathBuf::from))
+}
+
+/// A symlink target, which must be one plain file name in the same folder.
+fn plain_name(path: &Path) -> Result<PathBuf, ArtifactError> {
+    let mut components = path.components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(name)), None) => Ok(PathBuf::from(name)),
+        _ => Err(ArtifactError::InvalidArchive),
+    }
+}
+
+fn write_entry(
+    entry: &mut dyn Read,
+    destination: &Path,
+    name: &Path,
+    mode: Option<u32>,
+    files: &mut Vec<InstalledFile>,
+) -> Result<(), ArtifactError> {
+    let target: PathBuf = destination.join(name);
+    if target.symlink_metadata().is_ok() {
+        return Err(ArtifactError::InvalidArchive);
+    }
+    let mut output = File::create(&target)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 256 * 1024];
+    loop {
+        let read = entry.read(&mut buffer)?;
+        if read == 0 {
+            break;
         }
-        output.sync_all()?;
+        hasher.update(&buffer[..read]);
+        io::Write::write_all(&mut output, &buffer[..read])?;
+    }
+    output.sync_all()?;
+    set_mode(&target, mode)?;
+    files.push(InstalledFile {
+        relative_path: name.to_string_lossy().into_owned(),
+        sha256: hex(&hasher.finalize()),
+    });
+    Ok(())
+}
+
+/// Keep the archive's execute bits; nothing becomes group- or world-writable.
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: Option<u32>) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = 0o644 | (mode.unwrap_or(0) & 0o111);
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: Option<u32>) -> io::Result<()> {
+    Ok(())
+}
+
+/// Create each link once every regular file is in place. A link must end,
+/// possibly through other links, at a regular file of the same archive; it is
+/// recorded with that file's hash, so launches re-verify what it loads.
+fn install_links(
+    destination: &Path,
+    links: &[(PathBuf, PathBuf)],
+    files: &mut Vec<InstalledFile>,
+) -> Result<(), ArtifactError> {
+    let targets: HashMap<&Path, &Path> = links
+        .iter()
+        .map(|(name, target)| (name.as_path(), target.as_path()))
+        .collect();
+    let hashes: HashMap<String, String> = files
+        .iter()
+        .map(|file| (file.relative_path.clone(), file.sha256.clone()))
+        .collect();
+    for (name, target) in links {
+        let mut resolved = target.as_path();
+        for _ in 0..=links.len() {
+            match targets.get(resolved) {
+                Some(next) => resolved = next,
+                None => break,
+            }
+        }
+        let Some(sha256) = hashes.get(resolved.to_string_lossy().as_ref()) else {
+            // Dangling, cyclic, or pointing at something that was not installed.
+            return Err(ArtifactError::InvalidArchive);
+        };
+        let path = destination.join(name);
+        if path.symlink_metadata().is_ok() {
+            return Err(ArtifactError::InvalidArchive);
+        }
+        symlink(target, &path)?;
         files.push(InstalledFile {
             relative_path: name.to_string_lossy().into_owned(),
-            sha256: hex(&hasher.finalize()),
+            sha256: sha256.clone(),
         });
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn symlink(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(not(unix))]
+fn symlink(_target: &Path, _link: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "runtime archives with links are only installed on Unix",
+    ))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -317,8 +554,8 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::{
-        ArtifactError, ArtifactKind, CATALOG, PinnedArtifact, install_runtime, server_file_name,
-        sha256_file, verify, verify_installed,
+        ArtifactError, ArtifactKind, Backend, CATALOG, PinnedArtifact, RuntimeTarget, catalog_for,
+        install_runtime, server_file_name, sha256_file, system_libraries, verify, verify_installed,
     };
 
     fn zip_with(path: &std::path::Path, entries: &[(&str, &[u8])]) {
@@ -332,17 +569,62 @@ mod tests {
         writer.finish().unwrap();
     }
 
+    enum TarEntry<'a> {
+        File(&'a str, &'a [u8], u32),
+        Link(&'a str, &'a str),
+        Directory(&'a str),
+    }
+
+    fn tar_gz_with(path: &std::path::Path, entries: &[TarEntry<'_>]) {
+        let encoder = flate2::write::GzEncoder::new(
+            fs::File::create(path).unwrap(),
+            flate2::Compression::fast(),
+        );
+        let mut builder = tar::Builder::new(encoder);
+        for entry in entries {
+            let mut header = tar::Header::new_gnu();
+            match entry {
+                TarEntry::File(name, bytes, mode) => {
+                    header.set_entry_type(tar::EntryType::Regular);
+                    header.set_size(bytes.len() as u64);
+                    header.set_mode(*mode);
+                    builder.append_data(&mut header, name, *bytes).unwrap();
+                }
+                TarEntry::Link(name, target) => {
+                    header.set_entry_type(tar::EntryType::Symlink);
+                    header.set_size(0);
+                    builder.append_link(&mut header, name, target).unwrap();
+                }
+                TarEntry::Directory(name) => {
+                    header.set_entry_type(tar::EntryType::Directory);
+                    header.set_size(0);
+                    header.set_mode(0o755);
+                    builder.append_data(&mut header, name, &[][..]).unwrap();
+                }
+            }
+        }
+        builder.into_inner().unwrap().finish().unwrap();
+    }
+
     #[test]
     fn catalog_pins_every_gate_artifact() {
-        assert_eq!(CATALOG.len(), 5);
+        assert_eq!(CATALOG.len(), 7);
         assert!(CATALOG.iter().all(|artifact| artifact.sha256.len() == 64));
-        assert_eq!(
-            CATALOG
-                .iter()
+        for target in [RuntimeTarget::WindowsX64, RuntimeTarget::LinuxX64] {
+            let runtimes: Vec<_> = catalog_for(Some(target))
                 .filter(|artifact| artifact.kind == ArtifactKind::Runtime)
-                .count(),
-            2
+                .filter_map(|artifact| artifact.backend)
+                .collect();
+            assert_eq!(runtimes, [Backend::Cpu, Backend::Cuda], "{target:?}");
+        }
+        // Without a pinned runtime, only the model files apply.
+        assert!(catalog_for(None).all(|artifact| artifact.target.is_none()));
+        assert_eq!(
+            system_libraries(Some(RuntimeTarget::LinuxX64), Backend::Cuda),
+            ["libcudart.so.13", "libcublas.so.13"]
         );
+        assert!(system_libraries(Some(RuntimeTarget::WindowsX64), Backend::Cuda).is_empty());
+        assert!(system_libraries(Some(RuntimeTarget::LinuxX64), Backend::Cpu).is_empty());
     }
 
     #[test]
@@ -424,5 +706,105 @@ mod tests {
             .count();
         assert_eq!(leftovers, 0);
         assert!(!directory.path().join("evil.dll").exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn linux_archives_install_flat_with_their_library_links() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let archive = directory.path().join("runtime.tar.gz");
+        tar_gz_with(
+            &archive,
+            &[
+                TarEntry::Directory("./"),
+                TarEntry::Directory("llama/"),
+                TarEntry::File("llama/llama-server", b"server", 0o775),
+                TarEntry::File("llama/libllama.so.0.2.0", b"lib", 0o644),
+                TarEntry::Link("llama/libllama.so", "libllama.so.0"),
+                TarEntry::Link("llama/libllama.so.0", "libllama.so.0.2.0"),
+            ],
+        );
+        let destination = directory.path().join("runtimes/cpu");
+        let files = install_runtime(&[&archive], &destination).unwrap();
+        let names: Vec<&str> = files
+            .iter()
+            .map(|file| file.relative_path.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "libllama.so",
+                "libllama.so.0",
+                "libllama.so.0.2.0",
+                "llama-server"
+            ]
+        );
+        // Links are recorded with the hash of the library they lead to.
+        assert_eq!(files[0].sha256, files[2].sha256);
+        assert_eq!(fs::read(destination.join("libllama.so")).unwrap(), b"lib");
+        assert_eq!(
+            fs::read_link(destination.join("libllama.so.0")).unwrap(),
+            std::path::Path::new("libllama.so.0.2.0")
+        );
+        let mode = |name: &str| {
+            fs::metadata(destination.join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode("llama-server"), 0o755);
+        assert_eq!(mode("libllama.so.0.2.0"), 0o644);
+        let cancel = AtomicBool::new(false);
+        verify_installed(&destination, &files, &cancel).unwrap();
+        fs::write(destination.join("libllama.so.0.2.0"), b"tampered").unwrap();
+        assert!(matches!(
+            verify_installed(&destination, &files, &cancel),
+            Err(ArtifactError::Mismatch)
+        ));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn links_that_escape_or_dangle_are_rejected_without_leftovers() {
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("runtimes/cpu");
+        let cases: [&[TarEntry<'_>]; 4] = [
+            &[
+                TarEntry::File("llama/llama-server", b"s", 0o755),
+                TarEntry::Link("llama/libevil.so", "../../outside.so"),
+            ],
+            &[
+                TarEntry::File("llama/llama-server", b"s", 0o755),
+                TarEntry::Link("llama/libevil.so", "/etc/passwd"),
+            ],
+            &[
+                TarEntry::File("llama/llama-server", b"s", 0o755),
+                TarEntry::Link("llama/libmissing.so", "libmissing.so.0"),
+            ],
+            &[
+                TarEntry::File("llama/llama-server", b"s", 0o755),
+                TarEntry::Link("llama/liba.so", "libb.so"),
+                TarEntry::Link("llama/libb.so", "liba.so"),
+            ],
+        ];
+        for (index, entries) in cases.iter().enumerate() {
+            let archive = directory.path().join(format!("case{index}.tar.gz"));
+            tar_gz_with(&archive, entries);
+            assert!(
+                matches!(
+                    install_runtime(&[&archive], &destination),
+                    Err(ArtifactError::InvalidArchive)
+                ),
+                "case {index}"
+            );
+            assert!(!destination.exists());
+        }
+        let leftovers = fs::read_dir(directory.path().join("runtimes"))
+            .unwrap()
+            .count();
+        assert_eq!(leftovers, 0);
     }
 }

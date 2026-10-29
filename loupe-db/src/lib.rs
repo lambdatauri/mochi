@@ -35,6 +35,8 @@ pub use settings::{
 };
 mod groups;
 pub use groups::{GroupDetail, GroupSummary, InheritedTag};
+mod duplicates;
+pub use duplicates::{DuplicateImage, DuplicateLocation, DuplicatePage, DuplicateSummary};
 mod export;
 mod filter;
 pub use filter::{ApertureBucket, FocalBucket, IsoBucket, LibraryFilter};
@@ -64,6 +66,7 @@ pub use previews::{
     PreviewCandidate, PreviewRecord, StoredPreviewImage, preview_asset_from_payload,
 };
 mod search;
+mod sequences;
 mod sources;
 mod views;
 mod writer;

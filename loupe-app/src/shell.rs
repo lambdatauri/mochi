@@ -33,8 +33,8 @@ use crate::monitor::{SourceAvailability, SourceMonitor};
 use crate::storage::{Folder, StorageFolders};
 use crate::{
     AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, RelocateSourceError,
-    SourceService, WorkerCommand, ai_commands, ai_downloads, commands, indexing_runner,
-    register_previews, storage,
+    SourceService, WorkerCommand, ai_commands, ai_downloads, commands, duplicates, indexing_runner,
+    register_previews, sequences, storage,
 };
 
 /// Per-file limit for the preview worker, including a half-size demosaic.
@@ -764,6 +764,10 @@ pub fn run() {
             commands::add_to_group,
             commands::remove_from_group,
             commands::set_group_tags,
+            duplicates::list_duplicates,
+            sequences::list_sequences,
+            sequences::get_sequence,
+            sequences::list_assets_by_id,
             commands::list_jobs,
             ai_commands::get_settings,
             ai_commands::update_settings,

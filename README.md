@@ -10,7 +10,7 @@ Loupe is a desktop photography library manager built with Rust, Tauri, and React
 - **Browse and search.** Explore a preview grid with text search and filters for capture dates, camera, lens, exposure settings, tags, categories, and groups.
 - **Local image analysis.** Generate descriptions, tags, and categories through a supervised `llama.cpp` sidecar. Choose the images or groups to analyze and manage progress in Activity.
 - **Collections.** Organize logical images into named groups with group tags.
-- **AI setup inside the app.** Review downloads before starting; model and runtime files are checked against pinned sizes and SHA-256 hashes. Windows setup includes CPU fallback alongside CUDA where applicable.
+- **AI setup inside the app.** Review downloads before starting; model and runtime files are checked against pinned sizes and SHA-256 hashes. Windows and Linux x64 setup includes CPU fallback alongside CUDA where applicable; Linux CUDA uses the system CUDA toolkit.
 - **Storage controls.** Manage folders, retain orphaned image records, move managed storage, and export the library database.
 - **Compact previews.** LibRaw runs in a separate worker process and produces WebP previews and thumbnails. Existing JPEG previews can be converted in the background.
 

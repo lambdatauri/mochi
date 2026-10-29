@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 use loupe_db::{BackendPreference, DatabaseWriter, SettingsPatch};
 use loupe_inference::artifacts::ArtifactKind;
 use loupe_inference::{
-    Backend, CATALOG, DownloadError, Downloader, InferenceService, PinnedArtifact, Stage,
+    Backend, DownloadError, Downloader, InferenceService, PinnedArtifact, Stage, catalog_for,
 };
-use loupe_platform::{NvidiaProbe, OsFamily, PlatformCapabilities};
+use loupe_platform::{NvidiaProbe, PlatformCapabilities};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::ai_commands::{self, set_up_from_folder};
@@ -24,8 +24,9 @@ use crate::shell::{AppState, CommandResult, read};
 const PROGRESS_EVENT: &str = "ai-download-progress";
 /// Progress events are sent at most this often.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
-/// Extracted runtimes take roughly twice their archive size.
-const EXTRACTION_FACTOR: u64 = 2;
+/// Extracted runtimes take up to about two and a half times their archive
+/// size (the Linux CPU build: 17 MB packed, 43 MB installed).
+const EXTRACTION_FACTOR: u64 = 3;
 
 /// The one download that may run at a time, and its last reported state.
 #[derive(Default)]
@@ -83,27 +84,36 @@ fn purpose(artifact: &PinnedArtifact) -> &'static str {
     }
 }
 
-/// Which pinned files this machine still needs. Runtimes are Windows x64
-/// builds; CUDA is included only when an NVIDIA GPU was detected.
+/// Which pinned files this machine still needs: runtimes built for its
+/// platform, with CUDA only when an NVIDIA GPU was detected and the system
+/// libraries that runtime loads are present (ADR 0018).
 pub(crate) fn needed_artifacts(
     capabilities: &PlatformCapabilities,
     model_set_up: bool,
     installed: &[Backend],
-) -> (Vec<&'static PinnedArtifact>, Option<&'static str>) {
-    let windows = capabilities.os.family == OsFamily::Windows;
+    missing_cuda_libraries: &[String],
+) -> (Vec<&'static PinnedArtifact>, Option<String>) {
+    let target = ai_commands::runtime_target(capabilities);
     let nvidia = matches!(&capabilities.nvidia, NvidiaProbe::Detected { gpus } if !gpus.is_empty());
-    let needed = CATALOG
-        .iter()
+    let cuda_usable = nvidia && missing_cuda_libraries.is_empty();
+    let needed = catalog_for(target)
         .filter(|artifact| match (artifact.kind, artifact.backend) {
             (ArtifactKind::Model | ArtifactKind::Projector, _) => !model_set_up,
-            (_, Some(Backend::Cpu)) => windows && !installed.contains(&Backend::Cpu),
-            (_, Some(Backend::Cuda)) => windows && nvidia && !installed.contains(&Backend::Cuda),
+            (_, Some(Backend::Cpu)) => !installed.contains(&Backend::Cpu),
+            (_, Some(Backend::Cuda)) => cuda_usable && !installed.contains(&Backend::Cuda),
             (_, None) => false,
         })
         .collect();
-    let note = (!windows).then_some(
-        "AI runtimes can only be downloaded for Windows so far; the model can still be set up.",
-    );
+    let note = if target.is_none() {
+        Some(
+            "AI runtimes are not available for this system yet; the model can still be set up."
+                .to_owned(),
+        )
+    } else if nvidia && !missing_cuda_libraries.is_empty() {
+        Some(ai_commands::cuda_toolkit_reason(missing_cuda_libraries))
+    } else {
+        None
+    };
     (needed, note)
 }
 
@@ -157,8 +167,9 @@ async fn plan(
         .iter()
         .filter_map(|runtime| Backend::parse(&runtime.backend))
         .collect();
-    let (needed, note) = needed_artifacts(&capabilities, model_set_up, &installed);
-    let dto = plan_dto(&needed, note, &state.ai_paths.models_dir);
+    let missing = ai_commands::missing_cuda_libraries(&capabilities).await;
+    let (needed, note) = needed_artifacts(&capabilities, model_set_up, &installed, &missing);
+    let dto = plan_dto(&needed, note.as_deref(), &state.ai_paths.models_dir);
     Ok((needed, dto))
 }
 
@@ -400,7 +411,7 @@ impl DownloadJob {
 
 #[cfg(test)]
 mod tests {
-    use loupe_platform::{Architecture, CpuFeatures, MemoryInfo, NvidiaGpu, OsInfo};
+    use loupe_platform::{Architecture, CpuFeatures, MemoryInfo, NvidiaGpu, OsFamily, OsInfo};
 
     use super::*;
 
@@ -437,30 +448,68 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_windows_gpu_machine_needs_everything() {
-        let (needed, note) = needed_artifacts(&host_with(OsFamily::Windows, true), false, &[]);
-        assert_eq!(needed.len(), CATALOG.len());
+    #[cfg(target_arch = "x86_64")]
+    fn a_fresh_windows_gpu_machine_needs_everything_for_windows() {
+        let (needed, note) = needed_artifacts(&host_with(OsFamily::Windows, true), false, &[], &[]);
+        assert_eq!(
+            ids(&needed),
+            [
+                "bonsai-27b-q1_0",
+                "bonsai-27b-mmproj-q8_0",
+                "prism-b10735-win-cpu-x64",
+                "prism-b10735-win-cuda-13.3-x64",
+                "cudart-win-cuda-13.3-x64"
+            ]
+        );
         assert!(note.is_none());
     }
 
     #[test]
+    #[cfg(target_arch = "x86_64")]
     fn installed_parts_and_missing_gpus_are_skipped() {
-        let (needed, _) = needed_artifacts(&host_with(OsFamily::Windows, false), true, &[]);
+        let (needed, _) = needed_artifacts(&host_with(OsFamily::Windows, false), true, &[], &[]);
         assert_eq!(ids(&needed), ["prism-b10735-win-cpu-x64"]);
-        let (needed, _) =
-            needed_artifacts(&host_with(OsFamily::Windows, true), true, &[Backend::Cpu]);
+        let (needed, _) = needed_artifacts(
+            &host_with(OsFamily::Windows, true),
+            true,
+            &[Backend::Cpu],
+            &[],
+        );
         assert_eq!(
             ids(&needed),
             ["prism-b10735-win-cuda-13.3-x64", "cudart-win-cuda-13.3-x64"]
         );
-        let (needed, note) = needed_artifacts(&host_with(OsFamily::Linux, true), false, &[]);
+        let (needed, note) = needed_artifacts(&host_with(OsFamily::Macos, true), false, &[], &[]);
         assert_eq!(ids(&needed), ["bonsai-27b-q1_0", "bonsai-27b-mmproj-q8_0"]);
         assert!(note.is_some());
     }
 
     #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn linux_cuda_is_offered_only_with_the_system_toolkit() {
+        let (needed, note) = needed_artifacts(&host_with(OsFamily::Linux, true), true, &[], &[]);
+        assert_eq!(
+            ids(&needed),
+            [
+                "prism-b10735-linux-cpu-x64",
+                "prism-b10735-linux-cuda-13.3-x64"
+            ]
+        );
+        assert!(note.is_none());
+        let missing = ["libcublas.so.13".to_owned()];
+        let (needed, note) =
+            needed_artifacts(&host_with(OsFamily::Linux, true), true, &[], &missing);
+        assert_eq!(ids(&needed), ["prism-b10735-linux-cpu-x64"]);
+        assert!(note.unwrap().contains("libcublas.so.13"));
+        // Without an NVIDIA GPU the toolkit does not matter.
+        let (_, note) = needed_artifacts(&host_with(OsFamily::Linux, false), true, &[], &missing);
+        assert!(note.is_none());
+    }
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
     fn the_plan_reserves_room_for_extracted_runtimes() {
-        let (needed, _) = needed_artifacts(&host_with(OsFamily::Windows, true), true, &[]);
+        let (needed, _) = needed_artifacts(&host_with(OsFamily::Windows, true), true, &[], &[]);
         let directory = tempfile::tempdir().unwrap();
         let plan = plan_dto(&needed, None, directory.path());
         let total: u64 = needed.iter().map(|artifact| artifact.byte_length).sum();
