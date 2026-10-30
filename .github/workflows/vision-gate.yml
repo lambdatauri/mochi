@@ -43,7 +43,7 @@ jobs:
       - name: Create the gate environment
         run: |
           uv venv gate-venv
-          uv pip install --python ${{ matrix.python }} torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --python ${{ matrix.python }} torch==2.15.0 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
           uv pip install --python ${{ matrix.python }} -r scripts/vision-gate-requirements.txt
 
       # The script reads GATE_IMAGES itself, so the input never becomes command text.

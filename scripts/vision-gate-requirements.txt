@@ -1,5 +1,7 @@
 # Pinned environment for scripts/vision_onnx_gate.py (ADR 0029).
-# torch comes from the CPU index; see .github/workflows/vision-gate.yml.
+# torch and torchvision come from the CPU index together, see
+# .github/workflows/vision-gate.yml; a PyPI torchvision built for the CUDA
+# torch fails to load its operators against the CPU torch.
 numpy==2.5.4
 onnx==1.23.2
 onnxruntime==1.31.1
