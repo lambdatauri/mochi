@@ -14,7 +14,7 @@ use mochi_db::{
     Database, DatabaseWriter, DbError, FacetIndex, PreviewRecord, ReadPool, ReadPoolOptions,
     SourceRemovalMode, WriterError,
 };
-use mochi_indexer::{HashLimiter, HashThroughput};
+use mochi_indexer::{HashThroughput, WorkLimiter};
 use mochi_inference::InferenceService;
 use mochi_jobs::{
     Clock, JobWaker, RunnerConfig, RunnerControl, ShutdownTrigger, SystemClock, shutdown_channel,
@@ -66,7 +66,7 @@ pub struct AppState {
     pub(crate) storage_control: Arc<crate::storage::StorageControl>,
     pub(crate) legacy_folders: crate::legacy_folders::LegacyStatus,
     /// Bounds hashing; Settings changes it while jobs run.
-    pub(crate) hash_limiter: Arc<HashLimiter>,
+    pub(crate) work_limiter: Arc<WorkLimiter>,
     pub(crate) hash_throughput: Arc<HashThroughput>,
     sources: SourceService,
     /// Offline reasons and re-attach candidates from the source monitor.
@@ -615,8 +615,8 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         models_dir: storage.models.path.clone(),
     };
 
-    let concurrency = IndexingConcurrency::with_hash_limits(crate::hash_limits(hash_streams));
-    let hash_limiter = concurrency.hash_limiter.clone();
+    let concurrency = IndexingConcurrency::with_work_limits(crate::work_limits(hash_streams));
+    let work_limiter = concurrency.work_limiter.clone();
     let hash_throughput = concurrency.hash_throughput.clone();
     let (mut runner, sources) = indexing_runner(
         writer.clone(),
@@ -631,9 +631,15 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     let generator = Arc::new(ProcessPreviewGenerator::new(
         WorkerCommand::new(worker),
         PREVIEW_TIMEOUT,
-        crate::PREVIEW_WORKERS,
+        crate::preview_workers(),
     ));
-    register_previews(&mut runner, writer.clone(), cache.clone(), generator)?;
+    register_previews(
+        &mut runner,
+        writer.clone(),
+        cache.clone(),
+        generator,
+        work_limiter.clone(),
+    )?;
 
     // `llama-server` children die with the application (plan §2.3,
     // ADR 0027). Runtimes a crash left running are stopped first.
@@ -648,7 +654,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
             tracing::warn!(%error, "could not contain the AI runtime");
         }
     })));
-    let monitor = Arc::new(RuntimeMonitor::default());
+    let monitor = Arc::new(RuntimeMonitor::with_limiter(work_limiter.clone()));
     runner.register(
         JobKind::AiAnalysis,
         // One image at a time on the single inference worker (plan §7.4).
@@ -737,7 +743,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         downloads: Arc::default(),
         storage,
         storage_control: Arc::default(),
-        hash_limiter,
+        work_limiter,
         hash_throughput,
         legacy_folders,
         sources,

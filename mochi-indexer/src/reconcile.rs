@@ -212,7 +212,7 @@ pub enum HashJobError {
 }
 
 /// Execute one `full_file_hashing` job for the file at `absolute_path`.
-/// The caller holds a [`crate::HashPermit`] for the file's volume.
+/// The caller holds a [`crate::WorkPermit`] for the file's volume.
 pub fn hash_location<R, H, I>(
     request: &HashRequest,
     absolute_path: &Path,

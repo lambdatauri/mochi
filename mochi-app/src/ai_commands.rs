@@ -9,7 +9,7 @@ use mochi_db::{
     AnalysisProgress, BackendPreference, DatabaseWriter, DbError, JobOrigin, LibraryFilter,
     ModelProfileRecord, PooledReader, RuntimeRecord, SettingsPatch, Theme,
 };
-use mochi_indexer::{HashLimits, host_parallelism};
+use mochi_indexer::{WorkLimits, host_parallelism};
 use mochi_inference::artifacts::{ArtifactKind, BONSAI_MODEL_IDENTITY};
 use mochi_inference::{
     Backend, CATALOG, PROMPT_VERSION, RuntimeStatus, RuntimeTarget, catalog_for, setup,
@@ -357,7 +357,7 @@ pub async fn set_hash_streams(
     state: State<'_, AppState>,
     streams: Option<u32>,
 ) -> CommandResult<HashingSettingsDto> {
-    let max = HashLimits::max_streams(host_parallelism());
+    let max = WorkLimits::max_streams(host_parallelism());
     if streams.is_some_and(|streams| streams == 0 || streams as usize > max) {
         return Err("invalid number of hashing streams".to_owned());
     }
@@ -369,8 +369,8 @@ pub async fn set_hash_streams(
     })
     .await?;
     state
-        .hash_limiter
-        .set_limits(crate::hash_limits(saved.hash_streams));
+        .work_limiter
+        .set_limits(crate::work_limits(saved.hash_streams));
     Ok(hashing_settings_dto(saved.hash_streams))
 }
 
@@ -379,8 +379,8 @@ fn hashing_settings_dto(streams: Option<u32>) -> HashingSettingsDto {
     let count = |value: usize| u32::try_from(value).unwrap_or(u32::MAX);
     HashingSettingsDto {
         streams,
-        automatic: count(HashLimits::automatic(parallelism).global),
-        max: count(HashLimits::max_streams(parallelism)),
+        automatic: count(WorkLimits::automatic(parallelism).global),
+        max: count(WorkLimits::max_streams(parallelism)),
     }
 }
 

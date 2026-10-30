@@ -42,8 +42,9 @@ impl InferenceSetup {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum RuntimeStatus {
+    #[default]
     Stopped,
     Starting(Backend),
     Ready(Backend),

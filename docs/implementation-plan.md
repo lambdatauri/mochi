@@ -300,9 +300,9 @@ Before its hash is known, a discovered location is shown in the UI as a provisio
 
 Use a bounded buffer with source-aware concurrency:
 
-- Simultaneous hash streams scale with the computer: by default one per two logical CPUs, rounded up and at least two, so hashing alone uses about half the processor (ADR 0022).
+- Hashing and preview generation share one background budget that scales with the computer: by default one slot per two logical CPUs, rounded up and at least two, so background work uses about half the processor (ADR 0022, ADR 0028). While either kind waits with nothing running, the other cannot take the last free slot.
 - At most one hash stream per physical volume that is rotational or whose medium the platform does not report; a solid-state volume may use every stream (ADR 0016, ADR 0022).
-- The stream count is configurable in Settings from one up to the number of logical CPUs, and a change applies to hashing in progress.
+- The budget is configurable in Settings (**Background work**) from one up to the number of logical CPUs, and a change applies to work in progress. While AI analysis runs a request on the CPU, the budget shrinks to two.
 - Each stream reads the next buffer while the previous one is hashed.
 - Progress reported per folder as files hashed out of files found, with a percentage (ADR 0012); byte progress is future work.
 - Pause/resume per folder, persisted across restarts, with every completed hash persisted immediately (ADR 0012).
@@ -424,7 +424,7 @@ For each unique content asset:
 
 Preview cache keys contain the content hash and preview-generator version. If one duplicate location is offline or corrupt, retry from another location with the same hash.
 
-Run at most two preview workers concurrently, enforce per-file time and memory limits, and restart a worker after a native crash without terminating the UI.
+Preview workers take slots from the background budget shared with hashing (§3.2) and count toward the per-volume read limits. They are also capped at one per 512 MB of available memory (ADR 0028). Enforce per-file time and memory limits, and restart a worker after a native crash without terminating the UI.
 
 ### 5.2 Cache lifecycle
 

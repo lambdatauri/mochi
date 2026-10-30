@@ -175,11 +175,13 @@ impl Library {
             writer,
             cache,
         };
+        let concurrency = IndexingConcurrency::default();
+        let limiter = concurrency.work_limiter.clone();
         let (mut runner, sources) = indexing_runner(
             library.writer.clone(),
             config(),
             Arc::new(SystemClock),
-            IndexingConcurrency::default(),
+            concurrency,
         )
         .unwrap();
         register_previews(
@@ -187,6 +189,7 @@ impl Library {
             library.writer.clone(),
             library.cache.clone(),
             Arc::new(FakeGenerator),
+            limiter,
         )
         .unwrap();
         let (shutdown, signal) = shutdown_channel();

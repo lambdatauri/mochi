@@ -9,8 +9,8 @@ use std::time::Instant;
 use mochi_core::{PathCodec, StorageMedium};
 use mochi_db::{DatabaseWriter, DbError, SourceRecord, WriterError, hash_request_from_payload};
 use mochi_indexer::{
-    HashJobError, HashLimiter, HashLimits, HashOutcome, HashThroughput, StreamingContentHasher,
-    hash_location, host_parallelism,
+    HashJobError, HashOutcome, HashThroughput, StreamingContentHasher, Work, WorkLimiter,
+    WorkLimits, hash_location, host_parallelism,
 };
 use mochi_jobs::{JobContext, JobHandler, JobOutcome};
 use mochi_platform::{
@@ -22,22 +22,40 @@ use uuid::Uuid;
 /// none were chosen. A stored choice above this computer's maximum, such as
 /// one carried over from a larger machine, is lowered to it.
 #[must_use]
-pub fn hash_limits(streams: Option<u32>) -> HashLimits {
-    match streams {
-        None => HashLimits::default(),
-        Some(streams) => HashLimits::with_streams(
+pub fn work_limits(streams: Option<u32>) -> WorkLimits {
+    let limits = match streams {
+        None => WorkLimits::default(),
+        Some(streams) => WorkLimits::with_streams(
             usize::try_from(streams)
                 .unwrap_or(usize::MAX)
-                .clamp(1, HashLimits::max_streams(host_parallelism())),
+                .clamp(1, WorkLimits::max_streams(host_parallelism())),
         ),
-    }
+    };
+    limits.with_previews(preview_cap(
+        limits.global,
+        mochi_platform::available_memory(),
+    ))
+}
+
+/// Memory set aside per preview worker. One measured at about 145 MB on
+/// 24 to 61 MP RAWs with embedded previews; a full decode needs more.
+const PREVIEW_MEMORY: u64 = 512 * 1024 * 1024;
+
+/// Preview workers that fit in `available` memory, at most `streams` and at
+/// least one. Unknown memory leaves the budget alone.
+fn preview_cap(streams: usize, available: Option<u64>) -> usize {
+    available.map_or(streams, |bytes| {
+        usize::try_from(bytes / PREVIEW_MEMORY)
+            .unwrap_or(usize::MAX)
+            .clamp(1, streams.max(1))
+    })
 }
 
 /// Hashes one location per job, bounded per physical volume by a shared
-/// [`HashLimiter`]. Outcome messages are persisted, so they never name a path.
+/// [`WorkLimiter`]. Outcome messages are persisted, so they never name a path.
 pub struct HashJobHandler {
     writer: DatabaseWriter,
-    limiter: Arc<HashLimiter>,
+    limiter: Arc<WorkLimiter>,
     throughput: Arc<HashThroughput>,
     /// Filesystem trust is decided per source root and volume, because
     /// deciding it lists every mounted disk.
@@ -50,7 +68,7 @@ impl HashJobHandler {
     #[must_use]
     pub fn new(
         writer: DatabaseWriter,
-        limiter: Arc<HashLimiter>,
+        limiter: Arc<WorkLimiter>,
         throughput: Arc<HashThroughput>,
     ) -> Self {
         Self {
@@ -127,7 +145,10 @@ impl JobHandler for HashJobHandler {
             Err(_) => return JobOutcome::Retry("the source is unavailable".to_owned()),
         };
         let medium = self.medium(volume, &root);
-        let Some(_permit) = self.limiter.acquire(volume, medium, context.cancel_flag()) else {
+        let Some(_permit) = self
+            .limiter
+            .acquire(Work::Hash, volume, medium, context.cancel_flag())
+        else {
             return JobOutcome::Interrupted;
         };
         if context.is_cancelled() {
@@ -179,16 +200,25 @@ impl JobHandler for HashJobHandler {
 
 #[cfg(test)]
 mod tests {
-    use mochi_indexer::{HashLimits, host_parallelism};
+    use mochi_indexer::{WorkLimits, host_parallelism};
 
-    use super::hash_limits;
+    use super::{PREVIEW_MEMORY, preview_cap, work_limits};
 
     #[test]
     fn stored_streams_are_kept_within_this_computer() {
-        let max = HashLimits::max_streams(host_parallelism());
-        assert_eq!(hash_limits(None), HashLimits::default());
-        assert_eq!(hash_limits(Some(1)), HashLimits::with_streams(1));
-        assert_eq!(hash_limits(Some(0)), HashLimits::with_streams(1));
-        assert_eq!(hash_limits(Some(u32::MAX)), HashLimits::with_streams(max));
+        let max = WorkLimits::max_streams(host_parallelism());
+        assert_eq!(work_limits(None).global, WorkLimits::default().global);
+        assert_eq!(work_limits(Some(1)).global, 1);
+        assert_eq!(work_limits(Some(0)).global, 1);
+        assert_eq!(work_limits(Some(u32::MAX)).global, max);
+        assert!(work_limits(Some(4)).previews <= 4);
+    }
+
+    #[test]
+    fn preview_workers_fit_in_available_memory() {
+        assert_eq!(preview_cap(16, Some(64 * PREVIEW_MEMORY)), 16);
+        assert_eq!(preview_cap(16, Some(3 * PREVIEW_MEMORY + 1)), 3);
+        assert_eq!(preview_cap(16, Some(10)), 1);
+        assert_eq!(preview_cap(16, None), 16);
     }
 }

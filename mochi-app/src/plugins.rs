@@ -94,8 +94,10 @@ impl JobHandler for PluginJobHandler {
             self.monitor.set(RuntimeStatus::Starting(setup.preferred));
         }
         let started = Instant::now();
+        let busy = self.monitor.busy();
         let result = self.analyzer.ask(&setup, &image, set);
         self.monitor.set(self.analyzer.status());
+        drop(busy);
         let scores = match result {
             Ok((scores, _)) => scores,
             Err(error) => {

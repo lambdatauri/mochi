@@ -351,12 +351,14 @@ function IndexingSection() {
 
   return (
     <section className="settings-section" aria-labelledby="indexing-title">
-      <h2 id="indexing-title">Indexing</h2>
-      <p className="muted">How many photos Mochi reads and fingerprints at once. More is faster on
-        solid-state drives but leaves less of the computer for other work. Spinning and network
-        drives are always read one photo at a time.</p>
+      <h2 id="indexing-title">Background work</h2>
+      <p className="muted">How many photos Mochi fingerprints and makes previews for at once,
+        shared between the two. More is faster on solid-state drives but leaves less of the
+        computer for other work. Spinning and network drives are always read one photo at a time,
+        previews are also limited by free memory, and both slow down while AI analysis runs on
+        the processor.</p>
       {error !== null && <p className="form-error" role="alert">{error}</p>}
-      {hashing !== null && <label className="form-field">Files read at once
+      {hashing !== null && <label className="form-field">Photos processed at once
         <select value={hashing.streams ?? AUTOMATIC} disabled={saving}
           onChange={(event) => void choose(event.target.value)}>
           <option value={AUTOMATIC}>Automatic ({hashing.automatic}, about half the processor)</option>
@@ -364,7 +366,7 @@ function IndexingSection() {
             <option key={streams} value={streams}>{streams}</option>)}
         </select>
       </label>}
-      <p className="muted small">Changes apply right away, including to indexing in progress.</p>
+      <p className="muted small">Changes apply right away, including to work in progress.</p>
     </section>
   );
 }

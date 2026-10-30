@@ -27,7 +27,7 @@ mod volumes;
 pub use accent::{parse_accent_dword, parse_accent_palette, system_accent_palette};
 pub use capabilities::{
     Architecture, DetectOptions, MemoryInfo, NvidiaProbe, OsFamily, OsInfo, PlatformCapabilities,
-    available_space, detect,
+    available_memory, available_space, detect,
 };
 pub use classify::NativeEntryClassifier;
 pub use containment::ChildContainment;

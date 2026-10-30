@@ -304,7 +304,7 @@ it("sizes hashing automatically and saves a chosen number of files read at once"
     set_hash_streams: (args) => ({ streams: (args as { streams: number | null }).streams, automatic: 4, max: 8 }),
   });
   render(<ThemeProvider><ToastProvider><SettingsView /></ToastProvider></ThemeProvider>);
-  const select = await screen.findByRole("combobox", { name: /Files read at once/ });
+  const select = await screen.findByRole("combobox", { name: /Photos processed at once/ });
   expect(select).toHaveValue("automatic");
   expect(within(select).getAllByRole("option")).toHaveLength(9);
   const user = userEvent.setup();
