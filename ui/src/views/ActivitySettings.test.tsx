@@ -243,6 +243,39 @@ it("analyzes selected images from the Library selection bar", async () => {
   expect(onOpenActivity).toHaveBeenCalled();
 });
 
+it("analyzes one image, or the whole selection, from a tile's right-click menu", async () => {
+  const tile = (id: string, name: string) =>
+    ({ id, name, displayPath: name, fileCopies: 1, online: true, orphaned: false, preview: "ready" });
+  respond({
+    get_settings: () => settings,
+    list_assets: () => ({ assets: [tile("a1", "one.cr3"), tile("a2", "two.cr3"), tile("a3", "three.cr3")], next: null }),
+    get_library_facets: () => ({
+      years: [], months: [], cameraModels: [], lenses: [], iso: [], apertures: [],
+      focalLengths: [], tags: [], categories: [],
+    }),
+    analyze_assets: (args) => ({
+      queued: (args as { scope: { assetIds: string[] } }).scope.assetIds.length, alreadyAnalyzed: 0, alreadyQueued: 0,
+    }),
+  });
+  render(<ThemeProvider><ToastProvider>
+    <LibraryView dashboard={dashboard(analysis({}))} initialFilter={emptyFilter()}
+      onFilterChange={() => undefined} onOpenGroup={() => undefined} onOpenActivity={() => undefined}
+      onOpenFolders={() => undefined} />
+  </ToastProvider></ThemeProvider>);
+  const user = userEvent.setup();
+  await user.pointer({ keys: "[MouseRight]", target: await screen.findByTitle("three.cr3") });
+  await user.click(screen.getByRole("menuitem", { name: "Analyze image" }));
+  expect(invoke).toHaveBeenCalledWith("analyze_assets", { scope: { kind: "assets", assetIds: ["a3"] } });
+
+  await user.click(screen.getByRole("checkbox", { name: /one\.cr3/ }));
+  await user.click(screen.getByRole("checkbox", { name: /two\.cr3/ }));
+  await user.pointer({ keys: "[MouseRight]", target: screen.getByTitle("two.cr3") });
+  await user.click(screen.getByRole("menuitem", { name: "Analyze 2 selected images" }));
+  expect(invoke).toHaveBeenCalledWith("analyze_assets", { scope: { kind: "assets", assetIds: ["a1", "a2"] } });
+  expect(await screen.findByText("Queued 2 images for analysis.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText("2 selected")).not.toBeInTheDocument());
+});
+
 it("keeps a saved backend when the theme changes afterwards", async () => {
   respond({
     get_settings: () => settings,
@@ -271,7 +304,7 @@ it("sizes hashing automatically and saves a chosen number of files read at once"
     set_hash_streams: (args) => ({ streams: (args as { streams: number | null }).streams, automatic: 4, max: 8 }),
   });
   render(<ThemeProvider><ToastProvider><SettingsView /></ToastProvider></ThemeProvider>);
-  const select = await screen.findByRole("combobox", { name: /Files read at once/ });
+  const select = await screen.findByRole("combobox", { name: /Photos processed at once/ });
   expect(select).toHaveValue("automatic");
   expect(within(select).getAllByRole("option")).toHaveLength(9);
   const user = userEvent.setup();
@@ -362,4 +395,44 @@ it("downloads the approved AI files, shows progress, and refreshes when done", a
   expect(await screen.findByText("AI is set up and will run on the NVIDIA GPU.")).toBeInTheDocument();
   await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === "get_system_capabilities").length)
     .toBeGreaterThan(1));
+});
+
+it("lists analysis plugins, switches one off, and runs one on analyzed images", async () => {
+  const aurora = {
+    id: "aurora", name: "Aurora colour", summary: "Tags green aurora and red aurora",
+    tags: ["green aurora", "red aurora"], enabled: true, images: 12, pending: 0,
+  };
+  const moon = {
+    id: "moon", name: "Moon phase", summary: "Tags the Moon's phase from the capture time",
+    tags: ["new moon", "full moon"], enabled: true, images: 0, pending: 0,
+  };
+  respond({
+    get_settings: () => settings,
+    get_system_capabilities: () => capabilities,
+    list_model_profiles: () => [],
+    get_hashing_settings: () => ({ streams: null, automatic: 4, max: 8 }),
+    list_analysis_plugins: () => [aurora, moon],
+    set_analysis_plugin_enabled: (args) => {
+      const { id, enabled } = args as { id: string; enabled: boolean };
+      return [aurora, moon].map((plugin) => (plugin.id === id ? { ...plugin, enabled } : plugin));
+    },
+    run_analysis_plugin: () => ({ queued: 3, computed: 0, skipped: 12 }),
+  });
+  render(<ThemeProvider><ToastProvider><SettingsView /></ToastProvider></ThemeProvider>);
+  const section = await screen.findByRole("region", { name: "Analysis plugins" });
+  expect(await within(section).findByText("Aurora colour")).toBeInTheDocument();
+  expect(within(section).getByText(/green aurora, red aurora/)).toBeInTheDocument();
+  expect(within(section).getByText("12 images with results.")).toBeInTheDocument();
+
+  const user = userEvent.setup();
+  await user.click(within(section).getByRole("button", { name: "Run Aurora colour on analyzed images" }));
+  expect(invoke).toHaveBeenCalledWith("run_analysis_plugin", { id: "aurora" });
+  expect(await screen.findByText("Aurora colour: 3 images queued for analysis.")).toBeInTheDocument();
+
+  await user.click(within(section).getByRole("checkbox", { name: "Use Moon phase" }));
+  expect(invoke).toHaveBeenCalledWith("set_analysis_plugin_enabled", { id: "moon", enabled: false });
+  await waitFor(() =>
+    expect(within(section).getByRole("checkbox", { name: "Use Moon phase" })).not.toBeChecked());
+  expect(within(section).getByRole("checkbox", { name: "Use Aurora colour" })).toBeChecked();
+  expect(within(section).getByRole("button", { name: "Run Moon phase on analyzed images" })).toBeDisabled();
 });

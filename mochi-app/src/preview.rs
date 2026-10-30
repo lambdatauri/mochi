@@ -23,8 +23,11 @@ use mochi_db::{
     DatabaseWriter, DbError, MAX_JOB_ATTEMPTS, PreviewRecord, StoredPreviewImage,
     preview_asset_from_payload,
 };
+use mochi_indexer::{Work, WorkLimiter};
 use mochi_jobs::{JobContext, JobHandler, JobOutcome};
 use mochi_platform::{NativePathCodec, path_from_key, path_key};
+
+use crate::volumes::VolumeMedia;
 
 /// Longest response line accepted from a worker.
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
@@ -213,6 +216,9 @@ pub struct PreviewJobHandler {
     writer: DatabaseWriter,
     cache: PreviewCache,
     generator: Arc<dyn PreviewGenerator>,
+    /// Shared with hashing: one budget, and per-volume limits on reads.
+    limiter: Arc<WorkLimiter>,
+    media: VolumeMedia,
     next_request: AtomicU64,
 }
 
@@ -222,11 +228,14 @@ impl PreviewJobHandler {
         writer: DatabaseWriter,
         cache: PreviewCache,
         generator: Arc<dyn PreviewGenerator>,
+        limiter: Arc<WorkLimiter>,
     ) -> Self {
         Self {
             writer,
             cache,
             generator,
+            limiter,
+            media: VolumeMedia::default(),
             next_request: AtomicU64::new(1),
         }
     }
@@ -290,7 +299,7 @@ impl JobHandler for PreviewJobHandler {
             ) else {
                 continue;
             };
-            match self.attempt(asset_id, &root.join(relative), &paths) {
+            match self.attempt(context, asset_id, &root.join(relative), &paths) {
                 Attempt::Done(outcome) => return outcome,
                 Attempt::Next(failure, trouble) => {
                     worker_trouble |= trouble;
@@ -314,10 +323,27 @@ impl JobHandler for PreviewJobHandler {
 impl PreviewJobHandler {
     fn attempt(
         &self,
+        context: &JobContext,
         asset_id: uuid::Uuid,
         source: &Path,
         paths: &mochi_cache::PreviewPaths,
     ) -> Attempt {
+        let Ok((volume, medium)) = self.media.locate(source) else {
+            // This copy is unreachable; try another.
+            return Attempt::Next(
+                PreviewFailure {
+                    kind: PreviewErrorKind::Io,
+                    message: "the original could not be read".to_owned(),
+                },
+                false,
+            );
+        };
+        let Some(_permit) =
+            self.limiter
+                .acquire(Work::Preview, volume, medium, context.cancel_flag())
+        else {
+            return Attempt::Done(JobOutcome::Interrupted);
+        };
         let Ok(outputs) = self.cache.temporary_outputs() else {
             return Attempt::Done(JobOutcome::Retry(
                 "the preview cache is unavailable".to_owned(),
@@ -430,6 +456,8 @@ pub struct ConversionJobHandler {
     writer: DatabaseWriter,
     cache: PreviewCache,
     generator: Arc<dyn PreviewGenerator>,
+    limiter: Arc<WorkLimiter>,
+    media: VolumeMedia,
     next_request: AtomicU64,
 }
 
@@ -439,11 +467,14 @@ impl ConversionJobHandler {
         writer: DatabaseWriter,
         cache: PreviewCache,
         generator: Arc<dyn PreviewGenerator>,
+        limiter: Arc<WorkLimiter>,
     ) -> Self {
         Self {
             writer,
             cache,
             generator,
+            limiter,
+            media: VolumeMedia::default(),
             // Apart from generation requests, for readable worker logs.
             next_request: AtomicU64::new(1 << 32),
         }
@@ -480,6 +511,16 @@ impl JobHandler for ConversionJobHandler {
         if context.is_cancelled() {
             return JobOutcome::Interrupted;
         }
+        let input = self.cache.resolve(&preview.path);
+        let Ok((volume, medium)) = self.media.locate(&input) else {
+            return JobOutcome::Retry("the preview cache is unavailable".to_owned());
+        };
+        let Some(_permit) =
+            self.limiter
+                .acquire(Work::Preview, volume, medium, context.cancel_flag())
+        else {
+            return JobOutcome::Interrupted;
+        };
         let Ok(outputs) = self.cache.temporary_outputs() else {
             return JobOutcome::Retry("the preview cache is unavailable".to_owned());
         };

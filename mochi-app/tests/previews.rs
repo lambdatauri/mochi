@@ -139,11 +139,13 @@ impl Library {
             idle_poll: Duration::from_millis(20),
             recovery_interval: Duration::from_secs(1),
         };
+        let concurrency = IndexingConcurrency::default();
+        let limiter = concurrency.work_limiter.clone();
         let (mut runner, sources) = indexing_runner(
             self.writer.clone(),
             config,
             Arc::new(SystemClock),
-            IndexingConcurrency::default(),
+            concurrency,
         )
         .unwrap();
         register_previews(
@@ -151,6 +153,7 @@ impl Library {
             self.writer.clone(),
             self.cache.clone(),
             generator,
+            limiter,
         )
         .unwrap();
         let (shutdown, signal) = shutdown_channel();
@@ -536,19 +539,23 @@ async fn real_library_end_to_end() {
         idle_poll: Duration::from_millis(50),
         recovery_interval: Duration::from_secs(5),
     };
-    let (mut runner, sources) = indexing_runner(
-        writer.clone(),
-        config,
-        Arc::new(SystemClock),
-        IndexingConcurrency::default(),
-    )
-    .unwrap();
+    let concurrency = IndexingConcurrency::default();
+    let limiter = concurrency.work_limiter.clone();
+    let (mut runner, sources) =
+        indexing_runner(writer.clone(), config, Arc::new(SystemClock), concurrency).unwrap();
     let generator = Arc::new(ProcessPreviewGenerator::new(
         WorkerCommand::new(worker),
         Duration::from_secs(60),
         2,
     ));
-    register_previews(&mut runner, writer.clone(), cache.clone(), generator).unwrap();
+    register_previews(
+        &mut runner,
+        writer.clone(),
+        cache.clone(),
+        generator,
+        limiter,
+    )
+    .unwrap();
     let (shutdown, signal) = shutdown_channel();
     let running = tokio::spawn(runner.run(signal));
     let started = std::time::Instant::now();

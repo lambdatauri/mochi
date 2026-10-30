@@ -49,11 +49,20 @@ pub(crate) fn affected_assets(
         for row in statement.query_map([keyword], |row| row.get::<_, String>(0))? {
             assets.insert(row?);
         }
+        // Plugin tags are derived from scores, so no stored row names them.
+        for plugin in mochi_core::plugins::PLUGINS {
+            if plugin.possible_tags().contains(&keyword.as_str()) {
+                assets.extend(crate::plugins::assets_with_results(connection, plugin.id)?);
+            }
+        }
     }
     Ok(assets)
 }
 
-fn mark_dirty(connection: &Connection, assets: &BTreeSet<String>) -> Result<(), DbError> {
+pub(crate) fn mark_dirty(
+    connection: &Connection,
+    assets: &BTreeSet<String>,
+) -> Result<(), DbError> {
     let mut statement =
         connection.prepare("INSERT OR IGNORE INTO projection_dirty(asset_id) VALUES (?1)")?;
     for asset in assets {
@@ -83,7 +92,7 @@ pub(crate) fn enqueue_job_row(
 
 /// Keep at most one queued drain. A drain that is already running may have
 /// finished its last pass, so a new one is queued next to it.
-fn enqueue_drain(connection: &Connection) -> Result<(), DbError> {
+pub(crate) fn enqueue_drain(connection: &Connection) -> Result<(), DbError> {
     let payload = serde_json::to_string(&ProjectionJob::DrainDirty)?;
     let queued: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM jobs WHERE kind = ?1 AND payload_json = ?2 \

@@ -12,6 +12,10 @@ serde_json = "1.0"
 sysinfo = "0.32.1"
 thiserror.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# Safe `statvfs` of one path, so free space never waits on other mounts.
+rustix = { version = "1.1", features = ["fs", "process"] }
+
 [target.'cfg(windows)'.dependencies]
 winapi-util = "0.1.11"
 win32job = "2.0.3"

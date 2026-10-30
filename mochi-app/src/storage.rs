@@ -24,6 +24,7 @@ use tauri_plugin_dialog::DialogExt;
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::analysis::AI_JOB_KINDS;
 use crate::ipc::{
     ExportedDatabaseDto, StorageDto, StorageFolderDto, StorageMovePlanDto, StorageMoveStatusDto,
 };
@@ -516,8 +517,9 @@ fn paused_kinds(kind: StorageKind) -> &'static [JobKind] {
             JobKind::PreviewGeneration,
             JobKind::PreviewConversion,
             JobKind::AiAnalysis,
+            JobKind::AiPlugin,
         ],
-        StorageKind::Models => &[JobKind::AiAnalysis],
+        StorageKind::Models => &[JobKind::AiAnalysis, JobKind::AiPlugin],
     }
 }
 
@@ -548,7 +550,7 @@ async fn run_move(
             for kind in paused_kinds(pending.kind) {
                 state
                     .control
-                    .set_kind_paused(*kind, *kind == JobKind::AiAnalysis && analysis_paused);
+                    .set_kind_paused(*kind, AI_JOB_KINDS.contains(kind) && analysis_paused);
             }
             state.waker.wake();
             status.running = false;

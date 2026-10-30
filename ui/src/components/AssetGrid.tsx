@@ -1,9 +1,11 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent,
+  type ReactNode } from "react";
 
 import { imageUrl } from "../api";
 import type { AssetTileDto } from "../bindings/AssetTileDto";
 import { TILE_SIZE } from "../layout";
+import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 
 const GAP = 8;
 /** Caption row height under each tile image. */
@@ -29,19 +31,25 @@ export type AssetGridProps = {
   resetKey?: unknown;
   /** Tile width and image height in CSS pixels. */
   tileSize?: number;
+  /** Items of a tile's right-click menu; without it the tile has none. */
+  contextMenu?: ((asset: AssetTileDto) => ContextMenuItem[]) | undefined;
 };
 
-function Tile({ asset, active, selected, showSelection, onOpen, onToggleSelect }: {
+type OpenMenu = { x: number; y: number; items: ContextMenuItem[] };
+
+function Tile({ asset, active, selected, showSelection, onOpen, onToggleSelect, onContextMenu }: {
   asset: AssetTileDto;
   active: boolean;
   selected: boolean;
   showSelection: boolean;
   onOpen: (id: string) => void;
   onToggleSelect?: ((id: string, modifiers: SelectModifiers) => void) | undefined;
+  onContextMenu?: ((asset: AssetTileDto, event: MouseEvent<HTMLDivElement>) => void) | undefined;
 }) {
   const className = ["tile", active && "selected", selected && "checked"].filter(Boolean).join(" ");
   return (
     <div className={className} title={asset.displayPath}
+      onContextMenu={onContextMenu && ((event) => onContextMenu(asset, event))}
       onClick={(event) => {
         if (event.target instanceof HTMLInputElement) return;
         if (onToggleSelect && (event.shiftKey || event.ctrlKey || event.metaKey)) {
@@ -74,9 +82,22 @@ function Tile({ asset, active, selected, showSelection, onOpen, onToggleSelect }
 }
 
 export function AssetGrid({ assets, total, hasMore, loadMore, activeId, onOpen, selectedIds,
-  onToggleSelect, empty, resetKey, tileSize = TILE_SIZE.fallback }: AssetGridProps) {
+  onToggleSelect, empty, resetKey, tileSize = TILE_SIZE.fallback, contextMenu }: AssetGridProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const [menu, setMenu] = useState<OpenMenu | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const openMenu = contextMenu && ((asset: AssetTileDto, event: MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    // The keyboard's menu key reports no pointer position; open at the tile.
+    const tile = event.currentTarget.getBoundingClientRect();
+    const fromKeyboard = event.clientX === 0 && event.clientY === 0;
+    setMenu({
+      x: fromKeyboard ? tile.left + tile.width / 2 : event.clientX,
+      y: fromKeyboard ? tile.top + tile.height / 2 : event.clientY,
+      items: contextMenu(asset),
+    });
+  });
 
   useEffect(() => {
     if (scroller.current !== null) scroller.current.scrollTop = 0;
@@ -130,7 +151,7 @@ export function AssetGrid({ assets, total, hasMore, loadMore, activeId, onOpen, 
                 <Tile key={asset.id} asset={asset} active={asset.id === activeId}
                   selected={selectedIds?.has(asset.id) ?? false}
                   showSelection={(selectedIds?.size ?? 0) > 0}
-                  onOpen={onOpen} onToggleSelect={onToggleSelect} />
+                  onOpen={onOpen} onToggleSelect={onToggleSelect} onContextMenu={openMenu} />
               )) ?? Array.from({ length: Math.min(columns, (total ?? 0) - row.index * columns) },
                 (_, index) => (
                   <div key={index} className="tile placeholder" aria-hidden="true">
@@ -142,6 +163,7 @@ export function AssetGrid({ assets, total, hasMore, loadMore, activeId, onOpen, 
           ))}
         </div>
       )}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
     </div>
   );
 }

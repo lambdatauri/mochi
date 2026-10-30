@@ -132,7 +132,7 @@ Avoid platform conditionals in domain crates. Windows, macOS, and Linux behavior
 | Capability | Windows | macOS | Linux |
 |---|---|---|---|
 | File identity | Volume GUID/serial and NTFS file ID | Device ID and inode/resource identity | Device ID and inode |
-| Child cleanup | Windows Job Object | Process group | Process group |
+| Child cleanup | Windows Job Object | Process group | Child registry, killed at quit and at next launch (ADR 0027) |
 | Credential storage | Credential Manager | Keychain | Secret Service |
 | GPU paths | CUDA, Vulkan, CPU | Metal, CPU | CUDA, Vulkan, CPU |
 | Source monitoring | Volume/device notifications | Disk Arbitration | udev/mount monitoring |
@@ -181,6 +181,7 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `analyze_assets`
 - `cancel_analysis`
 - `list_analysis_batches`
+- `list_analysis_plugins`, `set_analysis_plugin_enabled`, `run_analysis_plugin` (ADR 0025)
 - `get_library_facets`
 - `list_groups`, `get_group`, `create_group`, `rename_group`, `delete_group`, `add_to_group`, `remove_from_group`, `set_group_tags`
 - `get_system_capabilities`
@@ -241,6 +242,8 @@ Principal tables:
   - Preset/custom/server identity and runtime requirements.
 - `analyses`
   - Content asset, preview hash, model identity, prompt version, structured result, status, duration, attempts, and error.
+- `plugin_results`
+  - Content asset, analysis plugin, result version, model identity, scores, and duration (§6.6).
 - `keywords`
   - Normalized and display forms plus optional hierarchy.
 - `asset_keywords`
@@ -297,9 +300,9 @@ Before its hash is known, a discovered location is shown in the UI as a provisio
 
 Use a bounded buffer with source-aware concurrency:
 
-- Simultaneous hash streams scale with the computer: by default one per two logical CPUs, rounded up and at least two, so hashing alone uses about half the processor (ADR 0022).
+- Hashing and preview generation share one background budget that scales with the computer: by default one slot per two logical CPUs, rounded up and at least two, so background work uses about half the processor (ADR 0022, ADR 0028). While either kind waits with nothing running, the other cannot take the last free slot.
 - At most one hash stream per physical volume that is rotational or whose medium the platform does not report; a solid-state volume may use every stream (ADR 0016, ADR 0022).
-- The stream count is configurable in Settings from one up to the number of logical CPUs, and a change applies to hashing in progress.
+- The budget is configurable in Settings (**Background work**) from one up to the number of logical CPUs, and a change applies to work in progress. While AI analysis runs a request on the CPU, the budget shrinks to two.
 - Each stream reads the next buffer while the previous one is hashed.
 - Progress reported per folder as files hashed out of files found, with a percentage (ADR 0012); byte progress is future work.
 - Pause/resume per folder, persisted across restarts, with every completed hash persisted immediately (ADR 0012).
@@ -421,7 +424,7 @@ For each unique content asset:
 
 Preview cache keys contain the content hash and preview-generator version. If one duplicate location is offline or corrupt, retry from another location with the same hash.
 
-Run at most two preview workers concurrently, enforce per-file time and memory limits, and restart a worker after a native crash without terminating the UI.
+Preview workers take slots from the background budget shared with hashing (§3.2) and count toward the per-volume read limits. They are also capped at one per 512 MB of available memory (ADR 0028). Enforce per-file time and memory limits, and restart a worker after a native crash without terminating the UI.
 
 ### 5.2 Cache lifecycle
 
@@ -486,7 +489,7 @@ Do not silently substitute another model if Bonsai's required vision path fails.
 
 - Bind to `127.0.0.1` on a random port.
 - Generate a per-launch bearer token.
-- Launch in a Windows Job Object or Unix process group.
+- Launch in a Windows Job Object. On Linux, record the runtime in a child registry, kill it when Mochi quits, and kill any a crash left running at the next launch, only while it still runs the recorded program (ADR 0027).
 - Load one model and process one image at a time.
 - Send preview bytes as a data URL. The runtime cannot decode WebP, so a WebP preview is decoded in Rust and sent as lossless PNG; a not-yet-converted JPEG is sent unchanged (ADR 0011).
 - Terminate the sidecar with Mochi.
@@ -564,7 +567,7 @@ Users can edit AI results per image and in bulk, generate analysis on demand (§
 **Projection.** `asset_keywords`, `asset_categories`, and `search_documents` are derived:
 
 - Lightroom keywords, minus `hide` rules and per-image removes;
-- plus current-analysis AI tags, after `map`, minus `block`, minus per-image removes;
+- plus current-analysis AI tags and enabled analysis-plugin tags (§6.6), after `map`, minus `block`, minus per-image removes;
 - plus user-added tags, after `map`.
 
 The description is the override when present, otherwise the AI description. Each keyword keeps its origin for display. User-added tags are normalized like AI tags (§6.4); Lightroom keywords keep their spelling.
@@ -574,6 +577,16 @@ The description is the override when present, otherwise the AI description. Each
 **Recomputation.** A per-image edit recomputes that asset's projection in the same transaction. A vocabulary rule creates a persisted, idempotent recompute job that processes affected assets in batches through the keyword index; search may show the prior projection until a batch reaches an asset.
 
 **Bulk edits.** `bulk_edit` adds or removes tags, sets or unsets categories, or clears description overrides for the same scopes as `analyze_assets`, plus the current search and filters. Scopes are resolved in Rust and frozen at request time. Up to 500 assets apply in one transaction; larger scopes run as a persisted job in chunks of 500. The most recent bulk edit records the prior state of every row it changed, and `undo_bulk_edit` restores it exactly. Only one level of bulk undo is kept.
+
+### 6.6 Analysis plugins
+
+An analysis plugin is a built-in follow-up that runs when an image's current analysis tags trigger it (ADR 0025). The registry lives in `mochi-core`; Mochi loads no third-party plugin code.
+
+- A **question plugin** asks the active model a fixed set of yes/no questions in one request and reads the probability of `true` for each from the token log-probabilities. Per-question cutoffs turn probabilities into tags. It runs as a persisted `ai_plugin` job on its own single worker, paused and cancelled with AI analysis.
+- A **computed plugin** derives tags from stored metadata without a model. It runs in the transaction that records the analysis.
+- `aurora` asks whether an aurora is visible and whether it is green or red, and tags `green aurora` and `red aurora`. `moon` tags one of eight Moon phases from the capture time.
+- `plugin_results` stores scores keyed by asset, plugin, result version, and model identity. Tags are derived in the §6.5 projection, so a cutoff change needs no new model run. A plugin's tags count only while it is enabled and the current analysis still triggers it.
+- Recording an analysis queues the plugins it triggers. Adding, changing, enabling, or disabling a plugin never queues work by itself; **Run on analyzed images** in Settings does.
 
 ## 7. Persistent jobs and user interface
 
@@ -587,6 +600,7 @@ Persist these job types:
 - Preview generation.
 - Preview conversion (JPEG to WebP, ADR 0011).
 - AI analysis.
+- Analysis plugin questions (§6.6).
 - Search projection.
 - XMP write-back.
 - Cache relocation.
@@ -626,6 +640,7 @@ Library:
 - Dynamic facets built from the indexed data, grouped as Date (capture year and month, camera clock), Camera (model, lens), Exposure (ISO, aperture, focal-length buckets), Tags, and Categories. Values are OR-ed within a facet and AND-ed across facets; each count reflects all active filters, including the facet's own selection, and values with no matches are hidden unless selected. Active filters show as removable chips (ADR 0008). Counts are served from a disposable in-memory projection rebuilt from SQLite, and the panel dims while counts for a new selection are pending (ADR 0013).
 - A checkbox on each tile for multi-selection, with **Create group** and **Add to group** in the selection bar.
 - Multi-selection with an **Analyze** action and a folder tree with **Analyze folder**.
+- A right-click menu on each tile, also opened with the menu key, offers **Open details** and **Analyze image**. On a tile inside a multi-photo selection it offers **Analyze N selected images** instead.
 - **Select all matching** extends a selection to the current search and filters without loading every ID into the UI.
 - Bulk action bar: **Add tags**, **Remove tags** (lists tags in the selection with counts), **Set categories**, **Analyze missing**, **Re-analyze**, **Clear description overrides**, and **Undo last bulk edit**. Every bulk action shows affected images and, when write-back applies, affected sidecars before confirmation.
 - Filters for edited by me, unanalyzed, older-model analysis, has hidden tags, and tag origin.
@@ -667,6 +682,7 @@ Settings screen:
 
 - Appearance: System, Light, or Dark. On Windows the accent follows the system accent color whenever a shade keeps AA contrast (ADR 0017).
 - AI model: model profiles with verification and install state; only verified profiles can be activated (§6.3). **Download and set up** fetches the pinned model and the runtimes this computer can use after the user approves the listed files, sizes, sources, and destination (ADR 0009); files the user already has can be set up from a folder instead.
+- Analysis plugins: each plugin with an on/off switch, what it tags, how many images have results, and **Run on analyzed images** (§6.6).
 - Processing hardware: detected CPU, memory, and GPU, each backend's availability or disabled reason, measured or reference rate, quality note, and a recommendation computed in Rust. Changing the backend never re-queues work.
 - Storage: the cache, AI models, and data folders with **Change** and **Use default** for the first two, a review of each move (size, free space, warnings, and whether to remove the old copies), and move progress with cancel (§5.2).
 - Library data: **Export library** (§7.2).

@@ -15,8 +15,11 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use thiserror::Error;
 
+use mochi_core::plugins::{QuestionSet, Scores};
+
 use crate::analysis::{self, Analysis};
 use crate::artifacts::Backend;
+use crate::questions;
 
 const MODEL_ALIAS: &str = "mochi-bonsai";
 const CONTEXT_TOKENS: &str = "8192";
@@ -201,12 +204,34 @@ impl LlamaServer {
         Err(InferenceError::Malformed)
     }
 
+    /// Ask an analysis plugin's yes/no questions about one preview and read
+    /// the probability of `true` for each; malformed output is retried once.
+    pub fn ask(&mut self, image: &[u8], set: &QuestionSet) -> Result<Scores, InferenceError> {
+        let body = questions::request_body(image, MODEL_ALIAS, set);
+        for _ in 0..2 {
+            let response = self.post(body.clone())?;
+            if let Some(scores) = questions::probabilities(&response, set) {
+                return Ok(scores);
+            }
+        }
+        Err(InferenceError::Malformed)
+    }
+
     fn complete(&mut self, body: &Value) -> Result<String, InferenceError> {
+        let value = self.post(body.to_string())?;
+        value["choices"][0]["message"]["content"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or(InferenceError::Malformed)
+    }
+
+    fn post(&mut self, body: String) -> Result<Value, InferenceError> {
         let response = self
             .client
             .post(format!("{}/v1/chat/completions", self.base_url))
             .bearer_auth(&self.token)
-            .json(body)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body)
             .send()
             .map_err(|error| {
                 if error.is_timeout() {
@@ -220,11 +245,7 @@ impl LlamaServer {
         if !response.status().is_success() {
             return Err(InferenceError::Http(response.status().as_u16()));
         }
-        let value: Value = response.json().map_err(|_| InferenceError::Malformed)?;
-        value["choices"][0]["message"]["content"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or(InferenceError::Malformed)
+        response.json().map_err(|_| InferenceError::Malformed)
     }
 }
 

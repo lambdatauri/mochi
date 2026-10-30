@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mochi_core::{FileIdentity, FileIdentityProvider, FileLocatorFingerprint};
-use sysinfo::Disks;
 
 use crate::paths::{CaseSensitivity, is_within};
 
@@ -52,14 +51,9 @@ impl NativeFileIdentityProvider {
     /// Decide once per scan whether the root's filesystem is trustworthy.
     pub fn for_source_root(root: &Path) -> io::Result<Self> {
         let root = fs::canonicalize(root)?;
-        let disks = Disks::new_with_refreshed_list();
-        let mounts = disks
-            .list()
-            .iter()
-            .filter_map(|disk| {
-                let mount = fs::canonicalize(disk.mount_point()).ok()?;
-                Some((mount, disk.file_system().to_string_lossy().into_owned()))
-            })
+        let mounts = crate::mounts::local_mounts()
+            .into_iter()
+            .map(|mount| (mount.mount_point, mount.file_system))
             .collect::<Vec<_>>();
         let Some((mount, file_system)) = containing_mount(&root, &mounts) else {
             return Ok(Self::untrusted());
@@ -67,9 +61,9 @@ impl NativeFileIdentityProvider {
         if !filesystem_is_trusted(file_system) {
             return Ok(Self::untrusted());
         }
-        // Mount tables can omit filesystems (sysinfo hides network mounts on
-        // Linux), so a shorter local mount may match a root on another
-        // volume. Requiring the same volume closes that gap.
+        // Only local disks are listed, so a shorter local mount may match a
+        // root on a network or FUSE volume. Requiring the same volume closes
+        // that gap.
         let root_volume = volume_id(&root)?;
         if root_volume != volume_id(mount)? {
             return Ok(Self::untrusted());

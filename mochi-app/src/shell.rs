@@ -14,7 +14,7 @@ use mochi_db::{
     Database, DatabaseWriter, DbError, FacetIndex, PreviewRecord, ReadPool, ReadPoolOptions,
     SourceRemovalMode, WriterError,
 };
-use mochi_indexer::{HashLimiter, HashThroughput};
+use mochi_indexer::{HashThroughput, WorkLimiter};
 use mochi_inference::InferenceService;
 use mochi_jobs::{
     Clock, JobWaker, RunnerConfig, RunnerControl, ShutdownTrigger, SystemClock, shutdown_channel,
@@ -25,12 +25,13 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
-use crate::analysis::{AiPaths, AnalysisJobHandler, RuntimeMonitor};
+use crate::analysis::{AI_JOB_KINDS, AiPaths, AnalysisJobHandler, RuntimeMonitor};
 use crate::ipc::{
     AddedSourceDto, AssetDetailDto, DashboardDto, FolderHashingDto, RelocateOutcomeDto,
     RemovedSourceDto, SourceDto, SourceRemovalImpactDto, SystemAccentDto,
 };
 use crate::monitor::{SourceAvailability, SourceMonitor};
+use crate::plugins::PluginJobHandler;
 use crate::storage::{Folder, StorageFolders};
 use crate::{
     AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, RelocateSourceError,
@@ -53,6 +54,8 @@ pub struct AppState {
     pub(crate) writer: DatabaseWriter,
     pub(crate) facets: FacetIndex,
     pub(crate) inference: Arc<InferenceService>,
+    /// Stops the AI runtime when Mochi quits.
+    containment: Arc<ChildContainment>,
     pub(crate) monitor: Arc<RuntimeMonitor>,
     pub(crate) control: RunnerControl,
     pub(crate) waker: JobWaker,
@@ -63,7 +66,7 @@ pub struct AppState {
     pub(crate) storage_control: Arc<crate::storage::StorageControl>,
     pub(crate) legacy_folders: crate::legacy_folders::LegacyStatus,
     /// Bounds hashing; Settings changes it while jobs run.
-    pub(crate) hash_limiter: Arc<HashLimiter>,
+    pub(crate) work_limiter: Arc<WorkLimiter>,
     pub(crate) hash_throughput: Arc<HashThroughput>,
     sources: SourceService,
     /// Offline reasons and re-attach candidates from the source monitor.
@@ -612,8 +615,8 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         models_dir: storage.models.path.clone(),
     };
 
-    let concurrency = IndexingConcurrency::with_hash_limits(crate::hash_limits(hash_streams));
-    let hash_limiter = concurrency.hash_limiter.clone();
+    let concurrency = IndexingConcurrency::with_work_limits(crate::work_limits(hash_streams));
+    let work_limiter = concurrency.work_limiter.clone();
     let hash_throughput = concurrency.hash_throughput.clone();
     let (mut runner, sources) = indexing_runner(
         writer.clone(),
@@ -628,23 +631,47 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     let generator = Arc::new(ProcessPreviewGenerator::new(
         WorkerCommand::new(worker),
         PREVIEW_TIMEOUT,
-        crate::PREVIEW_WORKERS,
+        crate::preview_workers(),
     ));
-    register_previews(&mut runner, writer.clone(), cache.clone(), generator)?;
+    register_previews(
+        &mut runner,
+        writer.clone(),
+        cache.clone(),
+        generator,
+        work_limiter.clone(),
+    )?;
 
-    // `llama-server` children die with the application (plan §2.3).
-    let containment = ChildContainment::new()?;
+    // `llama-server` children die with the application (plan §2.3,
+    // ADR 0027). Runtimes a crash left running are stopped first.
+    let containment = Arc::new(ChildContainment::new(&paths.logs_dir().join("children"))?);
+    let left = containment.terminate_all();
+    if left > 0 {
+        tracing::info!(count = left, "stopped AI runtimes left by an earlier run");
+    }
+    let contain = containment.clone();
     let inference = Arc::new(InferenceService::new(Arc::new(move |child| {
-        if let Err(error) = containment.contain(child) {
+        if let Err(error) = contain.contain(child) {
             tracing::warn!(%error, "could not contain the AI runtime");
         }
     })));
-    let monitor = Arc::new(RuntimeMonitor::default());
+    let monitor = Arc::new(RuntimeMonitor::with_limiter(work_limiter.clone()));
     runner.register(
         JobKind::AiAnalysis,
         // One image at a time on the single inference worker (plan §7.4).
         1,
         Arc::new(AnalysisJobHandler::new(
+            writer.clone(),
+            cache.clone(),
+            ai_paths.clone(),
+            inference.clone(),
+            monitor.clone(),
+        )),
+    )?;
+    runner.register(
+        JobKind::AiPlugin,
+        // Shares the single runtime; requests are serialized by the service.
+        1,
+        Arc::new(PluginJobHandler::new(
             writer.clone(),
             cache.clone(),
             ai_paths.clone(),
@@ -671,7 +698,9 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         .ok()
         .and_then(Result::ok)
         .is_some_and(|settings| settings.analysis_paused);
-    control.set_kind_paused(JobKind::AiAnalysis, paused || storage.cache.unavailable);
+    for kind in AI_JOB_KINDS {
+        control.set_kind_paused(kind, paused || storage.cache.unavailable);
+    }
     if storage.cache.unavailable {
         // Never scatter previews into the default while the chosen cache is away.
         control.set_kind_paused(JobKind::PreviewGeneration, true);
@@ -705,6 +734,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         writer,
         facets,
         inference,
+        containment,
         monitor,
         control,
         waker,
@@ -713,7 +743,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         downloads: Arc::default(),
         storage,
         storage_control: Arc::default(),
-        hash_limiter,
+        work_limiter,
         hash_throughput,
         legacy_folders,
         sources,
@@ -814,6 +844,9 @@ pub fn run() {
             ai_commands::pause_analysis,
             ai_commands::resume_analysis,
             ai_commands::cancel_analysis,
+            ai_commands::list_analysis_plugins,
+            ai_commands::set_analysis_plugin_enabled,
+            ai_commands::run_analysis_plugin,
             ai_downloads::get_download_plan,
             ai_downloads::get_download_status,
             ai_downloads::start_ai_download,
@@ -833,6 +866,9 @@ pub fn run() {
         if let Some(state) = handle.try_state::<AppState>() {
             // Running jobs stop and are released for the next launch.
             state.shutdown.shutdown();
+            // The process exits without dropping the runtime, so stop it
+            // here; an analysis in progress is retried next launch.
+            state.containment.terminate_all();
         }
     });
 }

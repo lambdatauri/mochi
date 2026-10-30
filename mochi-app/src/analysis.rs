@@ -8,11 +8,13 @@ use std::time::Instant;
 
 use mochi_cache::PreviewCache;
 use mochi_core::PathKey;
+use mochi_core::plugins::{QuestionSet, Scores};
 use mochi_core::preview::PreviewFormat;
 use mochi_db::{
     Database, DatabaseWriter, DbError, MAX_JOB_ATTEMPTS, NewAnalysis, PreviewRecord, RuntimeRecord,
     analysis_asset_from_payload,
 };
+use mochi_indexer::WorkLimiter;
 use mochi_inference::artifacts::BONSAI_MODEL_IDENTITY;
 use mochi_inference::{
     Analysis, Backend, InferenceError, InferenceService, InferenceSetup, InstalledFile,
@@ -21,6 +23,13 @@ use mochi_inference::{
 use mochi_jobs::{JobContext, JobHandler, JobOutcome};
 use mochi_platform::path_from_key;
 use serde::{Deserialize, Serialize};
+
+/// Job kinds that run the model: analyses and analysis-plugin questions.
+/// They pause, resume, and cancel together.
+pub const AI_JOB_KINDS: [mochi_core::JobKind; 2] = [
+    mochi_core::JobKind::AiAnalysis,
+    mochi_core::JobKind::AiPlugin,
+];
 
 /// The id of the pinned default model profile.
 pub const BONSAI_PROFILE_ID: &str = "bonsai-27b-q1_0";
@@ -34,31 +43,89 @@ pub trait Analyzer: Send + Sync + 'static {
         image: &[u8],
     ) -> Result<(Analysis, Backend), InferenceError>;
 
+    /// Ask an analysis plugin's yes/no questions (ADR 0025).
+    fn ask(
+        &self,
+        setup: &InferenceSetup,
+        image: &[u8],
+        set: &QuestionSet,
+    ) -> Result<(Scores, Backend), InferenceError>;
+
     /// The runtime state. May block while an analysis is in progress.
     fn status(&self) -> RuntimeStatus;
 }
 
 /// The last known runtime state, readable without waiting for a running
-/// analysis (the service holds its lock for the whole request).
-pub struct RuntimeMonitor(Mutex<RuntimeStatus>);
+/// analysis (the service holds its lock for the whole request). While a
+/// request runs on the CPU, it shrinks the shared background budget so
+/// hashing and previews do not starve it (ADR 0028).
+#[derive(Default)]
+pub struct RuntimeMonitor {
+    state: Mutex<MonitorState>,
+    limiter: Option<Arc<WorkLimiter>>,
+}
 
-impl Default for RuntimeMonitor {
-    fn default() -> Self {
-        Self(Mutex::new(RuntimeStatus::Stopped))
-    }
+#[derive(Default)]
+struct MonitorState {
+    status: RuntimeStatus,
+    /// Requests in flight.
+    busy: usize,
 }
 
 impl RuntimeMonitor {
+    /// A monitor that shrinks `limiter` during CPU analysis.
+    #[must_use]
+    pub fn with_limiter(limiter: Arc<WorkLimiter>) -> Self {
+        Self {
+            state: Mutex::default(),
+            limiter: Some(limiter),
+        }
+    }
+
     #[must_use]
     pub fn get(&self) -> RuntimeStatus {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.lock().status.clone()
     }
 
     pub fn set(&self, status: RuntimeStatus) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = status;
+        let mut state = self.lock();
+        state.status = status;
+        self.apply(&state);
+    }
+
+    /// Mark a model request in flight until the guard drops.
+    #[must_use]
+    pub fn busy(&self) -> BusyGuard<'_> {
+        let mut state = self.lock();
+        state.busy += 1;
+        self.apply(&state);
+        BusyGuard(self)
+    }
+
+    fn apply(&self, state: &MonitorState) {
+        if let Some(limiter) = &self.limiter {
+            let on_cpu = matches!(
+                state.status,
+                RuntimeStatus::Starting(Backend::Cpu)
+                    | RuntimeStatus::Ready(Backend::Cpu)
+                    | RuntimeStatus::FellBack { .. }
+            );
+            limiter.set_reduced(state.busy > 0 && on_cpu);
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, MonitorState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+pub struct BusyGuard<'a>(&'a RuntimeMonitor);
+
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.busy -= 1;
+        self.0.apply(&state);
     }
 }
 
@@ -69,6 +136,15 @@ impl Analyzer for InferenceService {
         image: &[u8],
     ) -> Result<(Analysis, Backend), InferenceError> {
         InferenceService::analyze(self, setup, image)
+    }
+
+    fn ask(
+        &self,
+        setup: &InferenceSetup,
+        image: &[u8],
+        set: &QuestionSet,
+    ) -> Result<(Scores, Backend), InferenceError> {
+        InferenceService::ask(self, setup, image, set)
     }
 
     fn status(&self) -> RuntimeStatus {
@@ -232,7 +308,25 @@ struct Prepared {
     setup: Result<(InferenceSetup, String), SetupError>,
 }
 
-fn retry_or_fail(context: &JobContext, message: &str) -> JobOutcome {
+/// The cached preview as the runtime can read it, and its SHA-256.
+pub(crate) fn read_preview(
+    cache: &PreviewCache,
+    record: Option<PreviewRecord>,
+) -> Result<(Vec<u8>, String), &'static str> {
+    let Some(PreviewRecord::Ready { preview, .. }) = record else {
+        return Err("the image has no preview yet");
+    };
+    if !cache.verify(&preview.path, &preview.image) {
+        return Err("the cached preview is missing or changed");
+    }
+    let stored = std::fs::read(cache.resolve(&preview.path))
+        .map_err(|_| "the cached preview could not be read")?;
+    let image = model_image(&preview.path, stored)
+        .map_err(|_| "the cached preview could not be decoded")?;
+    Ok((image, preview.image.sha256))
+}
+
+pub(crate) fn retry_or_fail(context: &JobContext, message: &str) -> JobOutcome {
     if context.claim().attempt < MAX_JOB_ATTEMPTS {
         JobOutcome::Retry(message.to_owned())
     } else {
@@ -270,17 +364,9 @@ impl JobHandler for AnalysisJobHandler {
             Ok(setup) => setup,
             Err(error) => return JobOutcome::Failed(error.to_string()),
         };
-        let Some(PreviewRecord::Ready { preview, .. }) = prepared.preview else {
-            return retry_or_fail(context, "the image has no preview yet");
-        };
-        if !self.cache.verify(&preview.path, &preview.image) {
-            return retry_or_fail(context, "the cached preview is missing or changed");
-        }
-        let Ok(stored) = std::fs::read(self.cache.resolve(&preview.path)) else {
-            return retry_or_fail(context, "the cached preview could not be read");
-        };
-        let Ok(image) = model_image(&preview.path, stored) else {
-            return retry_or_fail(context, "the cached preview could not be decoded");
+        let (image, sha256) = match read_preview(&self.cache, prepared.preview) {
+            Ok(read) => read,
+            Err(message) => return retry_or_fail(context, message),
         };
         if context.is_cancelled() {
             return JobOutcome::Interrupted;
@@ -292,8 +378,10 @@ impl JobHandler for AnalysisJobHandler {
             self.monitor.set(RuntimeStatus::Starting(setup.preferred));
         }
         let started = Instant::now();
+        let busy = self.monitor.busy();
         let result = self.analyzer.analyze(&setup, &image);
         self.monitor.set(self.analyzer.status());
+        drop(busy);
         let (analysis, backend) = match result {
             Ok(result) => result,
             Err(error) => {
@@ -303,7 +391,6 @@ impl JobHandler for AnalysisJobHandler {
         };
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::debug!(backend = backend.as_str(), duration_ms, "analysis finished");
-        let sha256 = preview.image.sha256;
         let stored = self.writer.call_blocking(move |db| {
             db.record_analysis(
                 asset_id,
@@ -361,7 +448,39 @@ pub fn active_model_identity(db: &Database) -> Result<Option<String>, DbError> {
 
 #[cfg(test)]
 mod tests {
-    use super::model_image;
+    use std::sync::Arc;
+
+    use mochi_core::StorageMedium::SolidState;
+    use mochi_indexer::{Work, WorkLimiter, WorkLimits};
+    use mochi_inference::{Backend, RuntimeStatus};
+
+    use super::{RuntimeMonitor, model_image};
+
+    /// Permits the limiter grants right now, up to eight.
+    fn free(limiter: &WorkLimiter) -> usize {
+        let held: Vec<_> = (0..8)
+            .map_while(|_| limiter.try_acquire(Work::Hash, 1, SolidState))
+            .collect();
+        held.len()
+    }
+
+    #[test]
+    fn cpu_analysis_shrinks_background_work_only_while_a_request_runs() {
+        let limiter = Arc::new(WorkLimiter::new(WorkLimits::with_streams(8)));
+        let monitor = RuntimeMonitor::with_limiter(limiter.clone());
+        monitor.set(RuntimeStatus::Ready(Backend::Cpu));
+        assert_eq!(free(&limiter), 8, "an idle runtime keeps the full budget");
+        let busy = monitor.busy();
+        assert_eq!(free(&limiter), WorkLimits::MIN_STREAMS);
+        drop(busy);
+        assert_eq!(free(&limiter), 8);
+        monitor.set(RuntimeStatus::Ready(Backend::Cuda));
+        let busy = monitor.busy();
+        assert_eq!(free(&limiter), 8, "GPU analysis leaves the processor free");
+        monitor.set(RuntimeStatus::FellBack { reason: "x".into() });
+        assert_eq!(free(&limiter), WorkLimits::MIN_STREAMS);
+        drop(busy);
+    }
     use mochi_core::CacheRelativePath;
 
     #[test]

@@ -1189,6 +1189,53 @@ dto! {
 }
 
 dto! {
+    /// An analysis plugin as Settings shows it (ADR 0025).
+    pub struct AnalysisPluginDto {
+        pub id: String,
+        pub name: String,
+        pub summary: String,
+        /// Every tag the plugin can add.
+        pub tags: Vec<String>,
+        pub enabled: bool,
+        /// Images with a result of the plugin's current version.
+        #[ts(type = "number")]
+        pub images: u64,
+        /// Queued or running model questions.
+        #[ts(type = "number")]
+        pub pending: u64,
+    }
+}
+
+impl From<mochi_db::PluginStatus> for AnalysisPluginDto {
+    fn from(status: mochi_db::PluginStatus) -> Self {
+        Self {
+            id: status.id.to_owned(),
+            name: status.name.to_owned(),
+            summary: status.summary.to_owned(),
+            tags: status.tags.into_iter().map(str::to_owned).collect(),
+            enabled: status.enabled,
+            images: status.images,
+            pending: status.pending,
+        }
+    }
+}
+
+dto! {
+    /// What **Run on analyzed images** did.
+    pub struct PluginRunDto {
+        /// Images queued for the model's questions.
+        #[ts(type = "number")]
+        pub queued: u64,
+        /// Images tagged right away by a computed plugin.
+        #[ts(type = "number")]
+        pub computed: u64,
+        /// Images that already had a result or a queued job.
+        #[ts(type = "number")]
+        pub skipped: u64,
+    }
+}
+
+dto! {
     pub struct AnalysisRequestDto {
         #[ts(type = "number")]
         pub queued: u64,

@@ -10,8 +10,10 @@ use std::time::Duration;
 use mochi_app::analysis::{
     AiPaths, AnalysisJobHandler, Analyzer, BONSAI_PROFILE_ID, RuntimeMonitor, files_json,
 };
+use mochi_app::plugins::PluginJobHandler;
 use mochi_app::{IndexingConcurrency, indexing_runner, register_previews};
 use mochi_cache::PreviewCache;
+use mochi_core::plugins::{QuestionSet, Scores};
 use mochi_core::preview::{
     EncodedImage, GeneratedPreview, GeneratorFailure, PREVIEW_GENERATOR_VERSION, PreviewGenerator,
     PreviewOrigin, PreviewRequest, PreviewResult, RawMetadata,
@@ -85,6 +87,9 @@ struct FakeAnalyzer {
     calls: AtomicUsize,
     inputs: Mutex<Vec<(Vec<u8>, Backend)>>,
     malformed: bool,
+    /// Analyses see an aurora, so the aurora plugin's questions follow.
+    aurora: bool,
+    questions: AtomicUsize,
 }
 
 impl Analyzer for FakeAnalyzer {
@@ -104,11 +109,36 @@ impl Analyzer for FakeAnalyzer {
         Ok((
             Analysis {
                 description: "An oak at dusk.".to_owned(),
-                tags: vec!["oak".to_owned(), "dusk".to_owned()],
+                tags: if self.aurora {
+                    vec!["aurora borealis".to_owned(), "night sky".to_owned()]
+                } else {
+                    vec!["oak".to_owned(), "dusk".to_owned()]
+                },
                 categories: vec!["nature".to_owned()],
             },
             setup.preferred,
         ))
+    }
+
+    fn ask(
+        &self,
+        setup: &InferenceSetup,
+        image: &[u8],
+        set: &QuestionSet,
+    ) -> Result<(Scores, Backend), InferenceError> {
+        self.questions.fetch_add(1, Ordering::SeqCst);
+        assert!(image.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(set.questions.len(), 10);
+        let scores = [
+            ("aurora", 0.95),
+            ("green", 0.99),
+            ("red", 0.2),
+            ("purple", 0.9),
+        ]
+        .into_iter()
+        .map(|(key, p)| (key.to_owned(), p))
+        .collect();
+        Ok((scores, setup.preferred))
     }
 
     fn status(&self) -> RuntimeStatus {
@@ -145,11 +175,13 @@ impl Library {
             writer,
             cache,
         };
+        let concurrency = IndexingConcurrency::default();
+        let limiter = concurrency.work_limiter.clone();
         let (mut runner, sources) = indexing_runner(
             library.writer.clone(),
             config(),
             Arc::new(SystemClock),
-            IndexingConcurrency::default(),
+            concurrency,
         )
         .unwrap();
         register_previews(
@@ -157,6 +189,7 @@ impl Library {
             library.writer.clone(),
             library.cache.clone(),
             Arc::new(FakeGenerator),
+            limiter,
         )
         .unwrap();
         let (shutdown, signal) = shutdown_channel();
@@ -282,6 +315,19 @@ impl Library {
                     self.writer.clone(),
                     self.cache.clone(),
                     self.paths(),
+                    analyzer.clone(),
+                    Arc::new(RuntimeMonitor::default()),
+                )),
+            )
+            .unwrap();
+        runner
+            .register(
+                JobKind::AiPlugin,
+                1,
+                Arc::new(PluginJobHandler::new(
+                    self.writer.clone(),
+                    self.cache.clone(),
+                    self.paths(),
                     analyzer,
                     Arc::new(RuntimeMonitor::default()),
                 )),
@@ -331,6 +377,47 @@ async fn requested_images_are_analyzed_once_from_their_preview() {
         .unwrap()
         .unwrap();
     assert_eq!((again.queued, again.already_analyzed), (0, 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_aurora_analysis_runs_the_aurora_plugin_and_tags_its_colours() {
+    let library = Library::indexed().await;
+    library.set_up_ai().await;
+    let asset = library.only_asset().await;
+    library.request(asset).await;
+
+    let analyzer = Arc::new(FakeAnalyzer {
+        aurora: true,
+        ..FakeAnalyzer::default()
+    });
+    let runner = library.runner(analyzer.clone());
+    let (shutdown, signal) = shutdown_channel();
+    let running = tokio::spawn(runner.run(signal));
+    library
+        .wait_until(move |db| {
+            db.has_plugin_result(asset, "aurora", MODEL_IDENTITY)
+                .unwrap()
+        })
+        .await;
+    shutdown.shutdown();
+    running.await.unwrap();
+
+    assert_eq!(analyzer.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(analyzer.questions.load(Ordering::SeqCst), 1);
+    // Tags come from the plugin's cutoffs; purple is stored but never tagged.
+    let found = library
+        .writer
+        .call(|db| {
+            Ok::<_, mochi_db::DbError>((
+                db.search_assets("green aurora", None, 10)?.len(),
+                db.search_assets("red aurora", None, 10)?.len(),
+                db.search_assets("purple", None, 10)?.len(),
+            ))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found, (1, 1, 0));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

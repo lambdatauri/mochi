@@ -114,7 +114,7 @@ pub fn schema() -> Value {
 /// The media type of an image `llama-server` can read: PNG by its
 /// signature, otherwise JPEG. WebP previews are decoded to PNG first
 /// because the runtime's image loader cannot read WebP (ADR 0011).
-fn media_type(image: &[u8]) -> &'static str {
+pub(crate) fn media_type(image: &[u8]) -> &'static str {
     if image.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
     } else {

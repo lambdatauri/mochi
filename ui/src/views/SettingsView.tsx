@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage, onAiSetupProgress, onStorageMoveProgress, type StorageKind } from "../api";
 import type { AiSetupProgressDto } from "../bindings/AiSetupProgressDto";
 import type { AiSetupResultDto } from "../bindings/AiSetupResultDto";
+import type { AnalysisPluginDto } from "../bindings/AnalysisPluginDto";
 import type { BackendOptionDto } from "../bindings/BackendOptionDto";
 import type { HashingSettingsDto } from "../bindings/HashingSettingsDto";
 import type { ModelProfileDto } from "../bindings/ModelProfileDto";
@@ -350,12 +351,14 @@ function IndexingSection() {
 
   return (
     <section className="settings-section" aria-labelledby="indexing-title">
-      <h2 id="indexing-title">Indexing</h2>
-      <p className="muted">How many photos Mochi reads and fingerprints at once. More is faster on
-        solid-state drives but leaves less of the computer for other work. Spinning and network
-        drives are always read one photo at a time.</p>
+      <h2 id="indexing-title">Background work</h2>
+      <p className="muted">How many photos Mochi fingerprints and makes previews for at once,
+        shared between the two. More is faster on solid-state drives but leaves less of the
+        computer for other work. Spinning and network drives are always read one photo at a time,
+        previews are also limited by free memory, and both slow down while AI analysis runs on
+        the processor.</p>
       {error !== null && <p className="form-error" role="alert">{error}</p>}
-      {hashing !== null && <label className="form-field">Files read at once
+      {hashing !== null && <label className="form-field">Photos processed at once
         <select value={hashing.streams ?? AUTOMATIC} disabled={saving}
           onChange={(event) => void choose(event.target.value)}>
           <option value={AUTOMATIC}>Automatic ({hashing.automatic}, about half the processor)</option>
@@ -363,7 +366,83 @@ function IndexingSection() {
             <option key={streams} value={streams}>{streams}</option>)}
         </select>
       </label>}
-      <p className="muted small">Changes apply right away, including to indexing in progress.</p>
+      <p className="muted small">Changes apply right away, including to work in progress.</p>
+    </section>
+  );
+}
+
+function pluginRunMessage(name: string, run: { queued: number; computed: number; skipped: number }): string {
+  if (run.queued > 0) return `${name}: ${plural(run.queued, "image")} queued for analysis.`;
+  if (run.computed > 0) return `${name}: ${plural(run.computed, "image")} tagged.`;
+  return `${name}: every analyzed image that needs it already has a result.`;
+}
+
+function PluginsSection() {
+  const { showToast } = useToast();
+  const [plugins, setPlugins] = useState<AnalysisPluginDto[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api.analysisPlugins().then((loaded) => { if (active) setPlugins(loaded); },
+      (reason: unknown) => { if (active) setError(errorMessage(reason)); });
+    return () => { active = false; };
+  }, []);
+
+  const toggle = async (plugin: AnalysisPluginDto, enabled: boolean) => {
+    setBusy(plugin.id);
+    try {
+      setPlugins(await api.setAnalysisPluginEnabled(plugin.id, enabled));
+      setError(null);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const run = async (plugin: AnalysisPluginDto) => {
+    setBusy(plugin.id);
+    try {
+      showToast({ message: pluginRunMessage(plugin.name, await api.runAnalysisPlugin(plugin.id)) });
+      setPlugins(await api.analysisPlugins());
+      setError(null);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className="settings-section" aria-labelledby="plugins-title">
+      <h2 id="plugins-title">Analysis plugins</h2>
+      <p className="muted">Plugins look closer when an analysis finds their subject, and add
+        their own tags. Turning one off hides its tags; nothing is analyzed again.</p>
+      {error !== null && <p className="form-error" role="alert">{error}</p>}
+      {plugins !== null && <div className="folder-rows">
+        {plugins.map((plugin) => <div className="folder-row" key={plugin.id}>
+          <div className="folder-row-text">
+            <div className="option-card-header"><strong>{plugin.name}</strong>
+              {plugin.pending > 0 && <span className="status-pill">{plural(plugin.pending, "image")} queued</span>}
+            </div>
+            <p className="muted small">{plugin.summary}: {plugin.tags.join(", ")}.</p>
+            <p className="muted small">{plural(plugin.images, "image")} with results.</p>
+          </div>
+          <div className="card-actions">
+            <label className="toggle-field">
+              <input type="checkbox" checked={plugin.enabled} disabled={busy !== null}
+                aria-label={`Use ${plugin.name}`}
+                onChange={(event) => void toggle(plugin, event.target.checked)} />
+              On
+            </label>
+            <button type="button" disabled={busy !== null || !plugin.enabled}
+              onClick={() => void run(plugin)}
+              aria-label={`Run ${plugin.name} on analyzed images`}>Run on analyzed images</button>
+          </div>
+        </div>)}
+      </div>}
     </section>
   );
 }
@@ -564,6 +643,7 @@ export function SettingsView() {
     <Appearance />
     <ModelSection setup={setup} download={download} />
     <HardwareSection setup={setup} download={download} />
+    <PluginsSection />
     <IndexingSection />
     <StorageSection />
     {download.dialog}

@@ -11,7 +11,7 @@ mod throughput;
 mod walk;
 
 pub use hash::{HashError, StreamingContentHasher};
-pub use limiter::{HashLimiter, HashLimits, HashPermit, host_parallelism};
+pub use limiter::{Work, WorkLimiter, WorkLimits, WorkPermit, host_parallelism};
 pub use reconcile::{
     HashJobError, HashOutcome, ReconcileCounts, ReconcileError, ReconcileOutcome, SourceScan,
     hash_location, reconcile_source,

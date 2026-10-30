@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-analysis-plugin-enabled"
+description = "Enables the set_analysis_plugin_enabled command without any pre-configured scope."
+commands.allow = ["set_analysis_plugin_enabled"]
+
+[[permission]]
+identifier = "deny-set-analysis-plugin-enabled"
+description = "Denies the set_analysis_plugin_enabled command without any pre-configured scope."
+commands.deny = ["set_analysis_plugin_enabled"]

@@ -25,7 +25,8 @@ const HASH_PROGRESS_BYTES_MIGRATION: &str =
     include_str!("../migrations/0014_hash_progress_bytes.sql");
 const HASH_CLAIM_BY_SOURCE_MIGRATION: &str =
     include_str!("../migrations/0015_hash_claim_by_source.sql");
-const SCHEMA_VERSION: i64 = 15;
+const ANALYSIS_PLUGINS_MIGRATION: &str = include_str!("../migrations/0016_analysis_plugins.sql");
+const SCHEMA_VERSION: i64 = 16;
 
 mod ai;
 pub use ai::{
@@ -53,6 +54,8 @@ mod jobs;
 pub use jobs::{JobCursor, JobOrigin, JobRow, JobTarget, MAX_JOB_ATTEMPTS};
 mod projection_queue;
 pub use projection_queue::{ProjectionJob, projection_job_from_payload};
+mod plugins;
+pub use plugins::{PluginJob, PluginRun, PluginStatus, plugin_job_from_payload};
 mod probes;
 pub use probes::{CapabilityProbe, ProbeKey, ProbeOutcome};
 mod reconcile;
@@ -125,6 +128,8 @@ pub enum DbError {
     Annotation(#[from] mochi_core::annotations::AnnotationError),
     #[error("the image does not exist")]
     UnknownAsset,
+    #[error("the analysis plugin does not exist")]
+    UnknownPlugin,
     #[error("a bulk edit is limited to 10,000 images")]
     ScopeTooLarge,
     #[error("a bulk edit is still being applied")]
@@ -221,6 +226,7 @@ impl Database {
             (13, SOURCE_VOLUMES_MIGRATION),
             (14, HASH_PROGRESS_BYTES_MIGRATION),
             (15, HASH_CLAIM_BY_SOURCE_MIGRATION),
+            (16, ANALYSIS_PLUGINS_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -573,7 +579,8 @@ mod tests {
             .connection
             .execute_batch(
                 // Recreate a version-5 database: undo every later migration.
-                "ALTER TABLE library_sources DROP COLUMN volume_label; \
+                "DROP TABLE plugin_results; \
+                 ALTER TABLE library_sources DROP COLUMN volume_label; \
                  ALTER TABLE library_sources DROP COLUMN volume_relative_key; \
                  DROP INDEX jobs_source_progress; \
                  ALTER TABLE library_sources DROP COLUMN indexing_paused; \
