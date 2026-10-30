@@ -1,4 +1,5 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import type { AssetTileDto } from "../bindings/AssetTileDto";
 import { AssetGrid } from "./AssetGrid";
@@ -60,4 +61,34 @@ it("sizes the scroll range to every matching image and pages toward placeholders
     loadMore={loadMore} onOpen={() => undefined} />);
   expect(range.style.height).toBe(`${3 * 230}px`);
   expect(container.querySelectorAll(".tile.placeholder")).toHaveLength(0);
+});
+
+it("opens a tile's right-click menu, moves through it with arrows, and closes on Escape", async () => {
+  const chosen = vi.fn();
+  render(<AssetGrid assets={assets} hasMore={false} loadMore={() => undefined} onOpen={() => undefined}
+    contextMenu={(asset) => [
+      { label: "Open details", onSelect: () => chosen("open", asset.id) },
+      { label: "Analyze image", onSelect: () => chosen("analyze", asset.id) },
+    ]} />);
+  fireEvent.contextMenu(screen.getByTitle("IMG_3.CR2"), { clientX: 40, clientY: 50 });
+  const menu = screen.getByRole("menu");
+  expect(screen.getByRole("menuitem", { name: "Open details" })).toHaveFocus();
+  const user = userEvent.setup();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("menuitem", { name: "Analyze image" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(menu).not.toBeInTheDocument();
+  expect(chosen).not.toHaveBeenCalled();
+
+  fireEvent.contextMenu(screen.getByTitle("IMG_5.CR2"), { clientX: 40, clientY: 50 });
+  await user.click(screen.getByRole("menuitem", { name: "Analyze image" }));
+  expect(chosen).toHaveBeenCalledWith("analyze", "a5");
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+it("keeps the browser's own menu where no menu is given", () => {
+  render(<AssetGrid assets={assets} hasMore={false} loadMore={() => undefined} onOpen={() => undefined} />);
+  const shown = fireEvent.contextMenu(screen.getByTitle("IMG_1.CR2"));
+  expect(shown).toBe(true);
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 });

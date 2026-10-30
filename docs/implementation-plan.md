@@ -640,6 +640,7 @@ Library:
 - Dynamic facets built from the indexed data, grouped as Date (capture year and month, camera clock), Camera (model, lens), Exposure (ISO, aperture, focal-length buckets), Tags, and Categories. Values are OR-ed within a facet and AND-ed across facets; each count reflects all active filters, including the facet's own selection, and values with no matches are hidden unless selected. Active filters show as removable chips (ADR 0008). Counts are served from a disposable in-memory projection rebuilt from SQLite, and the panel dims while counts for a new selection are pending (ADR 0013).
 - A checkbox on each tile for multi-selection, with **Create group** and **Add to group** in the selection bar.
 - Multi-selection with an **Analyze** action and a folder tree with **Analyze folder**.
+- A right-click menu on each tile, also opened with the menu key, offers **Open details** and **Analyze image**. On a tile inside a multi-photo selection it offers **Analyze N selected images** instead.
 - **Select all matching** extends a selection to the current search and filters without loading every ID into the UI.
 - Bulk action bar: **Add tags**, **Remove tags** (lists tags in the selection with counts), **Set categories**, **Analyze missing**, **Re-analyze**, **Clear description overrides**, and **Undo last bulk edit**. Every bulk action shows affected images and, when write-back applies, affected sidecars before confirmation.
 - Filters for edited by me, unanalyzed, older-model analysis, has hidden tags, and tag origin.

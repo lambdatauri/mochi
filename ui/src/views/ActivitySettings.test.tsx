@@ -243,6 +243,39 @@ it("analyzes selected images from the Library selection bar", async () => {
   expect(onOpenActivity).toHaveBeenCalled();
 });
 
+it("analyzes one image, or the whole selection, from a tile's right-click menu", async () => {
+  const tile = (id: string, name: string) =>
+    ({ id, name, displayPath: name, fileCopies: 1, online: true, orphaned: false, preview: "ready" });
+  respond({
+    get_settings: () => settings,
+    list_assets: () => ({ assets: [tile("a1", "one.cr3"), tile("a2", "two.cr3"), tile("a3", "three.cr3")], next: null }),
+    get_library_facets: () => ({
+      years: [], months: [], cameraModels: [], lenses: [], iso: [], apertures: [],
+      focalLengths: [], tags: [], categories: [],
+    }),
+    analyze_assets: (args) => ({
+      queued: (args as { scope: { assetIds: string[] } }).scope.assetIds.length, alreadyAnalyzed: 0, alreadyQueued: 0,
+    }),
+  });
+  render(<ThemeProvider><ToastProvider>
+    <LibraryView dashboard={dashboard(analysis({}))} initialFilter={emptyFilter()}
+      onFilterChange={() => undefined} onOpenGroup={() => undefined} onOpenActivity={() => undefined}
+      onOpenFolders={() => undefined} />
+  </ToastProvider></ThemeProvider>);
+  const user = userEvent.setup();
+  await user.pointer({ keys: "[MouseRight]", target: await screen.findByTitle("three.cr3") });
+  await user.click(screen.getByRole("menuitem", { name: "Analyze image" }));
+  expect(invoke).toHaveBeenCalledWith("analyze_assets", { scope: { kind: "assets", assetIds: ["a3"] } });
+
+  await user.click(screen.getByRole("checkbox", { name: /one\.cr3/ }));
+  await user.click(screen.getByRole("checkbox", { name: /two\.cr3/ }));
+  await user.pointer({ keys: "[MouseRight]", target: screen.getByTitle("two.cr3") });
+  await user.click(screen.getByRole("menuitem", { name: "Analyze 2 selected images" }));
+  expect(invoke).toHaveBeenCalledWith("analyze_assets", { scope: { kind: "assets", assetIds: ["a1", "a2"] } });
+  expect(await screen.findByText("Queued 2 images for analysis.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText("2 selected")).not.toBeInTheDocument());
+});
+
 it("keeps a saved backend when the theme changes afterwards", async () => {
   respond({
     get_settings: () => settings,

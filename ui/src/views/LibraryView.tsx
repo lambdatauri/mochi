@@ -11,7 +11,7 @@ import { Dialog } from "../components/Dialog";
 import { ResizeHandle } from "../components/ResizeHandle";
 import { TagInput } from "../components/TagInput";
 import { useToast } from "../components/Toast";
-import { useAnalyze } from "../useAnalyze";
+import { assetMenuItems, useAnalyze } from "../useAnalyze";
 import { emptyFilter, filterChips, isFilterEmpty, toggleFilterValue, type FilterField } from "../filters";
 import { formatCount, plural } from "../format";
 import { FILTER_PANE, TILE_SIZE, usePaneWidth } from "../layout";
@@ -278,6 +278,9 @@ export function LibraryView({
       {error && <p className="notice" role="alert">{error}</p>}
       <AssetGrid assets={assets} total={total} hasMore={hasMore} loadMore={loadMore} activeId={activeId}
         onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle} resetKey={filter} tileSize={tileSize}
+        contextMenu={(asset) => assetMenuItems({
+          asset, selectedIds, analyzing, onOpen: setActiveId, analyze, onSelectionAnalyzed: clearSelection,
+        })}
         empty={loading || error || !isFilterEmpty(filter) ? <p className="muted">{loading ? "Loading…"
           : error ? "Images could not be loaded." : "No images match your filters."}</p>
           : <div className="empty">

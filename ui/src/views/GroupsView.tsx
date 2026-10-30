@@ -10,7 +10,7 @@ import { AssetGrid } from "../components/AssetGrid";
 import { Dialog } from "../components/Dialog";
 import { TagInput } from "../components/TagInput";
 import { useToast } from "../components/Toast";
-import { useAnalyze } from "../useAnalyze";
+import { assetMenuItems, useAnalyze } from "../useAnalyze";
 import { plural } from "../format";
 import { AssetPanel } from "./AssetPanel";
 
@@ -189,6 +189,10 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
           <button type="button" onClick={() => setSelectedIds(new Set())}>Clear</button></div>}
         <h2>Images</h2><AssetGrid assets={assets} total={assetTotal} hasMore={nextAsset !== null} loadMore={loadAssets}
           activeId={activeId} onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle}
+          contextMenu={(asset) => assetMenuItems({
+            asset, selectedIds, analyzing, onOpen: setActiveId, analyze,
+            onSelectionAnalyzed: () => setSelectedIds(new Set()),
+          })}
           empty={<p className="muted">No images in this group.</p>} />
       </>}
     </div>
