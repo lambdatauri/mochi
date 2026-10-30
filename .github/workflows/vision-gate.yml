@@ -1,0 +1,56 @@
+# Scene-pack ONNX Runtime gate (ADR 0029, plan §6.7). Exports SigLIP 2
+# ViT-B/16-256 to ONNX, checks parity with PyTorch, and times CPU inference
+# on public sample images. Manual only: it runs on shared self-hosted runners.
+name: Vision gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      images:
+        description: Images timed per runtime and thread count
+        default: "100"
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: ONNX CPU gate (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runs-on: [self-hosted, Windows, X64]
+            python: gate-venv/Scripts/python.exe
+          - os: linux
+            runs-on: [self-hosted, Linux, X64]
+            python: gate-venv/bin/python
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 90
+    env:
+      UV_PYTHON: "3.12"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      GATE_IMAGES: ${{ inputs.images }}
+      GATE_OUT: vision-gate-${{ matrix.os }}.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Create the gate environment
+        run: |
+          uv venv gate-venv
+          uv pip install --python ${{ matrix.python }} torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --python ${{ matrix.python }} -r scripts/vision-gate-requirements.txt
+
+      # The script reads GATE_IMAGES itself, so the input never becomes command text.
+      - name: Run the gate
+        run: ${{ matrix.python }} scripts/vision_onnx_gate.py --out ${{ env.GATE_OUT }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vision-gate-${{ matrix.os }}
+          path: ${{ env.GATE_OUT }}
