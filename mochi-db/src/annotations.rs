@@ -94,6 +94,7 @@ impl Database {
                 params![id, keyword, i64::try_from(position).unwrap_or(i64::MAX)],
             )?;
         }
+        crate::plugins::after_analysis(&transaction, &asset, &tags, analysis.model_identity)?;
         refresh(&transaction, &asset)?;
         transaction.commit()?;
         Ok(Uuid::parse_str(&id)?)
@@ -288,6 +289,23 @@ fn current_analysis(
     )))
 }
 
+/// The normalized tags of an asset's current analysis, without plugin tags.
+pub(crate) fn current_analysis_tags(
+    connection: &Connection,
+    asset: &str,
+) -> Result<Vec<String>, DbError> {
+    let mut statement = connection.prepare(
+        "SELECT k.normalized FROM analysis_tags t JOIN keywords k ON k.id = t.keyword_id \
+         WHERE t.analysis_id = (SELECT id FROM analyses WHERE asset_id = ?1 \
+                                ORDER BY completed_at DESC, rowid DESC LIMIT 1) \
+         ORDER BY t.position",
+    )?;
+    let tags = statement
+        .query_map([asset], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(tags)
+}
+
 /// Every stored layer of one asset, plus its current analysis.
 pub(crate) fn load_layers(
     connection: &Connection,
@@ -327,6 +345,11 @@ pub(crate) fn load_layers(
             layers.ai_tags = tags
                 .query_map([&current.id], |row| row.get(0))?
                 .collect::<Result<Vec<String>, _>>()?;
+            for tag in crate::plugins::plugin_tags(connection, asset, &layers.ai_tags)? {
+                if !layers.ai_tags.contains(&tag) {
+                    layers.ai_tags.push(tag);
+                }
+            }
             Some(current)
         }
         None => None,

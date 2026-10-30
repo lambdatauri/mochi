@@ -9,6 +9,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use mochi_core::plugins::{QuestionSet, Scores};
+
 use crate::analysis::Analysis;
 use crate::artifacts::{self, Backend, InstalledFile};
 use crate::server::{self, InferenceError, LaunchConfig, LlamaServer};
@@ -99,6 +101,25 @@ impl InferenceService {
         setup: &InferenceSetup,
         jpeg: &[u8],
     ) -> Result<(Analysis, Backend), InferenceError> {
+        self.run(setup, |server| server.analyze(jpeg))
+    }
+
+    /// Ask an analysis plugin's questions about one preview, starting the
+    /// runtime if needed. Serialized with analyses on the same runtime.
+    pub fn ask(
+        &self,
+        setup: &InferenceSetup,
+        image: &[u8],
+        set: &QuestionSet,
+    ) -> Result<(Scores, Backend), InferenceError> {
+        self.run(setup, |server| server.ask(image, set))
+    }
+
+    fn run<T>(
+        &self,
+        setup: &InferenceSetup,
+        request: impl FnOnce(&mut LlamaServer) -> Result<T, InferenceError>,
+    ) -> Result<(T, Backend), InferenceError> {
         let mut state = self.lock();
         if state
             .server
@@ -112,7 +133,7 @@ impl InferenceService {
         }
         let server = state.server.as_mut().expect("server was just started");
         let backend = server.backend();
-        let result = server.analyze(jpeg);
+        let result = request(server);
         state.last_used = Instant::now();
         if matches!(result, Err(InferenceError::Crashed)) {
             state.server = None;
@@ -120,7 +141,7 @@ impl InferenceService {
                 reason: "the AI runtime stopped unexpectedly".to_owned(),
             };
         }
-        result.map(|analysis| (analysis, backend))
+        result.map(|value| (value, backend))
     }
 
     /// Stop the runtime after `idle` without work. Returns whether it stopped.

@@ -9,6 +9,7 @@ pub mod annotations;
 mod identity;
 mod jobs;
 mod paths;
+pub mod plugins;
 pub mod preview;
 mod scan;
 pub mod sequences;
@@ -92,6 +93,8 @@ pub enum JobKind {
     /// Re-encoding a cached JPEG preview as WebP (ADR 0011).
     PreviewConversion,
     AiAnalysis,
+    /// An analysis plugin's model questions (ADR 0025).
+    AiPlugin,
     SearchProjection,
     XmpWriteback,
     CacheRelocation,
@@ -108,6 +111,7 @@ impl JobKind {
             Self::PreviewGeneration => "preview_generation",
             Self::PreviewConversion => "preview_conversion",
             Self::AiAnalysis => "ai_analysis",
+            Self::AiPlugin => "ai_plugin",
             Self::SearchProjection => "search_projection",
             Self::XmpWriteback => "xmp_writeback",
             Self::CacheRelocation => "cache_relocation",
@@ -124,6 +128,7 @@ impl JobKind {
             "preview_generation" => Self::PreviewGeneration,
             "preview_conversion" => Self::PreviewConversion,
             "ai_analysis" => Self::AiAnalysis,
+            "ai_plugin" => Self::AiPlugin,
             "search_projection" => Self::SearchProjection,
             "xmp_writeback" => Self::XmpWriteback,
             "cache_relocation" => Self::CacheRelocation,

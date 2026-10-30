@@ -363,3 +363,43 @@ it("downloads the approved AI files, shows progress, and refreshes when done", a
   await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === "get_system_capabilities").length)
     .toBeGreaterThan(1));
 });
+
+it("lists analysis plugins, switches one off, and runs one on analyzed images", async () => {
+  const aurora = {
+    id: "aurora", name: "Aurora colour", summary: "Tags green aurora and red aurora",
+    tags: ["green aurora", "red aurora"], enabled: true, images: 12, pending: 0,
+  };
+  const moon = {
+    id: "moon", name: "Moon phase", summary: "Tags the Moon's phase from the capture time",
+    tags: ["new moon", "full moon"], enabled: true, images: 0, pending: 0,
+  };
+  respond({
+    get_settings: () => settings,
+    get_system_capabilities: () => capabilities,
+    list_model_profiles: () => [],
+    get_hashing_settings: () => ({ streams: null, automatic: 4, max: 8 }),
+    list_analysis_plugins: () => [aurora, moon],
+    set_analysis_plugin_enabled: (args) => {
+      const { id, enabled } = args as { id: string; enabled: boolean };
+      return [aurora, moon].map((plugin) => (plugin.id === id ? { ...plugin, enabled } : plugin));
+    },
+    run_analysis_plugin: () => ({ queued: 3, computed: 0, skipped: 12 }),
+  });
+  render(<ThemeProvider><ToastProvider><SettingsView /></ToastProvider></ThemeProvider>);
+  const section = await screen.findByRole("region", { name: "Analysis plugins" });
+  expect(await within(section).findByText("Aurora colour")).toBeInTheDocument();
+  expect(within(section).getByText(/green aurora, red aurora/)).toBeInTheDocument();
+  expect(within(section).getByText("12 images with results.")).toBeInTheDocument();
+
+  const user = userEvent.setup();
+  await user.click(within(section).getByRole("button", { name: "Run Aurora colour on analyzed images" }));
+  expect(invoke).toHaveBeenCalledWith("run_analysis_plugin", { id: "aurora" });
+  expect(await screen.findByText("Aurora colour: 3 images queued for analysis.")).toBeInTheDocument();
+
+  await user.click(within(section).getByRole("checkbox", { name: "Use Moon phase" }));
+  expect(invoke).toHaveBeenCalledWith("set_analysis_plugin_enabled", { id: "moon", enabled: false });
+  await waitFor(() =>
+    expect(within(section).getByRole("checkbox", { name: "Use Moon phase" })).not.toBeChecked());
+  expect(within(section).getByRole("checkbox", { name: "Use Aurora colour" })).toBeChecked();
+  expect(within(section).getByRole("button", { name: "Run Moon phase on analyzed images" })).toBeDisabled();
+});

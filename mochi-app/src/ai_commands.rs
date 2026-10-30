@@ -5,7 +5,6 @@ use std::sync::atomic::AtomicBool;
 
 use std::path::Path;
 
-use mochi_core::JobKind;
 use mochi_db::{
     AnalysisProgress, BackendPreference, DatabaseWriter, DbError, JobOrigin, LibraryFilter,
     ModelProfileRecord, PooledReader, RuntimeRecord, SettingsPatch, Theme,
@@ -19,11 +18,14 @@ use mochi_platform::{Architecture, NvidiaProbe, OsFamily, PlatformCapabilities, 
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::analysis::{BONSAI_PROFILE_ID, RuntimeMonitor, active_model_identity, files_json};
+use crate::analysis::{
+    AI_JOB_KINDS, BONSAI_PROFILE_ID, RuntimeMonitor, active_model_identity, files_json,
+};
 use crate::ipc::{
-    AiSetupProgressDto, AiSetupResultDto, AnalysisRequestDto, AnalysisScopeDto, AnalysisStatusDto,
-    BackendDto, BackendOptionDto, GpuDto, HashingSettingsDto, ModelProfileDto, ModelStateDto,
-    RequiredFileDto, RuntimeStateDto, SettingsDto, SystemCapabilitiesDto, ThemeDto,
+    AiSetupProgressDto, AiSetupResultDto, AnalysisPluginDto, AnalysisRequestDto, AnalysisScopeDto,
+    AnalysisStatusDto, BackendDto, BackendOptionDto, GpuDto, HashingSettingsDto, ModelProfileDto,
+    ModelStateDto, PluginRunDto, RequiredFileDto, RuntimeStateDto, SettingsDto,
+    SystemCapabilitiesDto, ThemeDto,
 };
 use crate::shell::{AppState, CommandResult, parse_id, read};
 
@@ -722,7 +724,9 @@ async fn set_paused(state: &State<'_, AppState>, paused: bool) -> CommandResult<
         .map(|_| ())
     })
     .await?;
-    state.control.set_kind_paused(JobKind::AiAnalysis, paused);
+    for kind in AI_JOB_KINDS {
+        state.control.set_kind_paused(kind, paused);
+    }
     Ok(())
 }
 
@@ -744,10 +748,69 @@ pub async fn resume_analysis(state: State<'_, AppState>) -> CommandResult<()> {
 #[tauri::command]
 pub async fn cancel_analysis(state: State<'_, AppState>) -> CommandResult<u64> {
     let cancelled = write(&state, |db| {
-        db.cancel_jobs_of_kind(JobKind::AiAnalysis, None)
+        let mut cancelled = 0;
+        for kind in AI_JOB_KINDS {
+            cancelled += db.cancel_jobs_of_kind(kind, None)?;
+        }
+        Ok(cancelled)
     })
     .await?;
     Ok(u64::try_from(cancelled).unwrap_or(u64::MAX))
+}
+
+/// Every analysis plugin with its switch and result counts (ADR 0025).
+#[tauri::command]
+pub async fn list_analysis_plugins(
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<AnalysisPluginDto>> {
+    let plugins = read(&state, |reader| reader.plugin_overview()).await?;
+    Ok(plugins.into_iter().map(AnalysisPluginDto::from).collect())
+}
+
+/// Turn a plugin on or off. Its tags appear or disappear as the affected
+/// images are re-projected; no model work is queued.
+#[tauri::command]
+pub async fn set_analysis_plugin_enabled(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> CommandResult<Vec<AnalysisPluginDto>> {
+    if mochi_core::plugins::plugin(&id).is_none() {
+        return Err("unknown analysis plugin".to_owned());
+    }
+    let plugins = write(&state, move |db| {
+        db.set_plugin_enabled(&id, enabled)?;
+        db.plugin_overview()
+    })
+    .await?;
+    state.waker.wake();
+    Ok(plugins.into_iter().map(AnalysisPluginDto::from).collect())
+}
+
+/// **Run on analyzed images**: give every analyzed image that shows the
+/// plugin's subject a result, computed now or queued for the active model.
+#[tauri::command]
+pub async fn run_analysis_plugin(
+    state: State<'_, AppState>,
+    id: String,
+) -> CommandResult<PluginRunDto> {
+    if mochi_core::plugins::plugin(&id).is_none() {
+        return Err("unknown analysis plugin".to_owned());
+    }
+    let run = write(&state, move |db| {
+        let Some(identity) = active_model_identity(db)? else {
+            return Ok(None);
+        };
+        db.run_plugin_on_analyzed(&id, &identity).map(Some)
+    })
+    .await?
+    .ok_or_else(|| "Set up the AI model in Settings before running plugins.".to_owned())?;
+    state.waker.wake();
+    Ok(PluginRunDto {
+        queued: run.queued,
+        computed: run.computed,
+        skipped: run.skipped,
+    })
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@
 pub mod analysis;
 pub mod artifacts;
 pub mod download;
+pub mod questions;
 pub mod server;
 pub mod service;
 pub mod setup;

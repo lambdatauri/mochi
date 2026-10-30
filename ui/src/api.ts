@@ -7,6 +7,7 @@ import type { AddedSourceDto } from "./bindings/AddedSourceDto";
 import type { AiDownloadStatusDto } from "./bindings/AiDownloadStatusDto";
 import type { AiSetupProgressDto } from "./bindings/AiSetupProgressDto";
 import type { AiSetupResultDto } from "./bindings/AiSetupResultDto";
+import type { AnalysisPluginDto } from "./bindings/AnalysisPluginDto";
 import type { AnalysisRequestDto } from "./bindings/AnalysisRequestDto";
 import type { AnalysisScopeDto } from "./bindings/AnalysisScopeDto";
 import type { AssetDetailDto } from "./bindings/AssetDetailDto";
@@ -30,6 +31,7 @@ import type { JobStateDto } from "./bindings/JobStateDto";
 import type { LibraryFacetsDto } from "./bindings/LibraryFacetsDto";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import type { ModelProfileDto } from "./bindings/ModelProfileDto";
+import type { PluginRunDto } from "./bindings/PluginRunDto";
 import type { RelocateOutcomeDto } from "./bindings/RelocateOutcomeDto";
 import type { RemovedSourceDto } from "./bindings/RemovedSourceDto";
 import type { SourceDto } from "./bindings/SourceDto";
@@ -102,6 +104,10 @@ export const api = {
   pauseAnalysis: () => invoke<null>("pause_analysis"),
   resumeAnalysis: () => invoke<null>("resume_analysis"),
   cancelAnalysis: () => invoke<number>("cancel_analysis"),
+  analysisPlugins: () => invoke<AnalysisPluginDto[]>("list_analysis_plugins"),
+  setAnalysisPluginEnabled: (id: string, enabled: boolean) =>
+    invoke<AnalysisPluginDto[]>("set_analysis_plugin_enabled", { id, enabled }),
+  runAnalysisPlugin: (id: string) => invoke<PluginRunDto>("run_analysis_plugin", { id }),
   storage: () => invoke<StorageDto>("get_storage"),
   planStorageMove: (kind: StorageKind, useDefault: boolean) =>
     invoke<StorageMovePlanDto | null>("plan_storage_move", { kind, useDefault }),

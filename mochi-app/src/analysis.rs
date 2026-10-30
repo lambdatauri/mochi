@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use mochi_cache::PreviewCache;
 use mochi_core::PathKey;
+use mochi_core::plugins::{QuestionSet, Scores};
 use mochi_core::preview::PreviewFormat;
 use mochi_db::{
     Database, DatabaseWriter, DbError, MAX_JOB_ATTEMPTS, NewAnalysis, PreviewRecord, RuntimeRecord,
@@ -22,6 +23,13 @@ use mochi_jobs::{JobContext, JobHandler, JobOutcome};
 use mochi_platform::path_from_key;
 use serde::{Deserialize, Serialize};
 
+/// Job kinds that run the model: analyses and analysis-plugin questions.
+/// They pause, resume, and cancel together.
+pub const AI_JOB_KINDS: [mochi_core::JobKind; 2] = [
+    mochi_core::JobKind::AiAnalysis,
+    mochi_core::JobKind::AiPlugin,
+];
+
 /// The id of the pinned default model profile.
 pub const BONSAI_PROFILE_ID: &str = "bonsai-27b-q1_0";
 
@@ -33,6 +41,14 @@ pub trait Analyzer: Send + Sync + 'static {
         setup: &InferenceSetup,
         image: &[u8],
     ) -> Result<(Analysis, Backend), InferenceError>;
+
+    /// Ask an analysis plugin's yes/no questions (ADR 0025).
+    fn ask(
+        &self,
+        setup: &InferenceSetup,
+        image: &[u8],
+        set: &QuestionSet,
+    ) -> Result<(Scores, Backend), InferenceError>;
 
     /// The runtime state. May block while an analysis is in progress.
     fn status(&self) -> RuntimeStatus;
@@ -69,6 +85,15 @@ impl Analyzer for InferenceService {
         image: &[u8],
     ) -> Result<(Analysis, Backend), InferenceError> {
         InferenceService::analyze(self, setup, image)
+    }
+
+    fn ask(
+        &self,
+        setup: &InferenceSetup,
+        image: &[u8],
+        set: &QuestionSet,
+    ) -> Result<(Scores, Backend), InferenceError> {
+        InferenceService::ask(self, setup, image, set)
     }
 
     fn status(&self) -> RuntimeStatus {
@@ -232,7 +257,25 @@ struct Prepared {
     setup: Result<(InferenceSetup, String), SetupError>,
 }
 
-fn retry_or_fail(context: &JobContext, message: &str) -> JobOutcome {
+/// The cached preview as the runtime can read it, and its SHA-256.
+pub(crate) fn read_preview(
+    cache: &PreviewCache,
+    record: Option<PreviewRecord>,
+) -> Result<(Vec<u8>, String), &'static str> {
+    let Some(PreviewRecord::Ready { preview, .. }) = record else {
+        return Err("the image has no preview yet");
+    };
+    if !cache.verify(&preview.path, &preview.image) {
+        return Err("the cached preview is missing or changed");
+    }
+    let stored = std::fs::read(cache.resolve(&preview.path))
+        .map_err(|_| "the cached preview could not be read")?;
+    let image = model_image(&preview.path, stored)
+        .map_err(|_| "the cached preview could not be decoded")?;
+    Ok((image, preview.image.sha256))
+}
+
+pub(crate) fn retry_or_fail(context: &JobContext, message: &str) -> JobOutcome {
     if context.claim().attempt < MAX_JOB_ATTEMPTS {
         JobOutcome::Retry(message.to_owned())
     } else {
@@ -270,17 +313,9 @@ impl JobHandler for AnalysisJobHandler {
             Ok(setup) => setup,
             Err(error) => return JobOutcome::Failed(error.to_string()),
         };
-        let Some(PreviewRecord::Ready { preview, .. }) = prepared.preview else {
-            return retry_or_fail(context, "the image has no preview yet");
-        };
-        if !self.cache.verify(&preview.path, &preview.image) {
-            return retry_or_fail(context, "the cached preview is missing or changed");
-        }
-        let Ok(stored) = std::fs::read(self.cache.resolve(&preview.path)) else {
-            return retry_or_fail(context, "the cached preview could not be read");
-        };
-        let Ok(image) = model_image(&preview.path, stored) else {
-            return retry_or_fail(context, "the cached preview could not be decoded");
+        let (image, sha256) = match read_preview(&self.cache, prepared.preview) {
+            Ok(read) => read,
+            Err(message) => return retry_or_fail(context, message),
         };
         if context.is_cancelled() {
             return JobOutcome::Interrupted;
@@ -303,7 +338,6 @@ impl JobHandler for AnalysisJobHandler {
         };
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         tracing::debug!(backend = backend.as_str(), duration_ms, "analysis finished");
-        let sha256 = preview.image.sha256;
         let stored = self.writer.call_blocking(move |db| {
             db.record_analysis(
                 asset_id,

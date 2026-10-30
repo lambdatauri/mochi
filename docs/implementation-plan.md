@@ -181,6 +181,7 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `analyze_assets`
 - `cancel_analysis`
 - `list_analysis_batches`
+- `list_analysis_plugins`, `set_analysis_plugin_enabled`, `run_analysis_plugin` (ADR 0025)
 - `get_library_facets`
 - `list_groups`, `get_group`, `create_group`, `rename_group`, `delete_group`, `add_to_group`, `remove_from_group`, `set_group_tags`
 - `get_system_capabilities`
@@ -241,6 +242,8 @@ Principal tables:
   - Preset/custom/server identity and runtime requirements.
 - `analyses`
   - Content asset, preview hash, model identity, prompt version, structured result, status, duration, attempts, and error.
+- `plugin_results`
+  - Content asset, analysis plugin, result version, model identity, scores, and duration (§6.6).
 - `keywords`
   - Normalized and display forms plus optional hierarchy.
 - `asset_keywords`
@@ -564,7 +567,7 @@ Users can edit AI results per image and in bulk, generate analysis on demand (§
 **Projection.** `asset_keywords`, `asset_categories`, and `search_documents` are derived:
 
 - Lightroom keywords, minus `hide` rules and per-image removes;
-- plus current-analysis AI tags, after `map`, minus `block`, minus per-image removes;
+- plus current-analysis AI tags and enabled analysis-plugin tags (§6.6), after `map`, minus `block`, minus per-image removes;
 - plus user-added tags, after `map`.
 
 The description is the override when present, otherwise the AI description. Each keyword keeps its origin for display. User-added tags are normalized like AI tags (§6.4); Lightroom keywords keep their spelling.
@@ -574,6 +577,16 @@ The description is the override when present, otherwise the AI description. Each
 **Recomputation.** A per-image edit recomputes that asset's projection in the same transaction. A vocabulary rule creates a persisted, idempotent recompute job that processes affected assets in batches through the keyword index; search may show the prior projection until a batch reaches an asset.
 
 **Bulk edits.** `bulk_edit` adds or removes tags, sets or unsets categories, or clears description overrides for the same scopes as `analyze_assets`, plus the current search and filters. Scopes are resolved in Rust and frozen at request time. Up to 500 assets apply in one transaction; larger scopes run as a persisted job in chunks of 500. The most recent bulk edit records the prior state of every row it changed, and `undo_bulk_edit` restores it exactly. Only one level of bulk undo is kept.
+
+### 6.6 Analysis plugins
+
+An analysis plugin is a built-in follow-up that runs when an image's current analysis tags trigger it (ADR 0025). The registry lives in `mochi-core`; Mochi loads no third-party plugin code.
+
+- A **question plugin** asks the active model a fixed set of yes/no questions in one request and reads the probability of `true` for each from the token log-probabilities. Per-question cutoffs turn probabilities into tags. It runs as a persisted `ai_plugin` job on its own single worker, paused and cancelled with AI analysis.
+- A **computed plugin** derives tags from stored metadata without a model. It runs in the transaction that records the analysis.
+- `aurora` asks whether an aurora is visible and whether it is green or red, and tags `green aurora` and `red aurora`. `moon` tags one of eight Moon phases from the capture time.
+- `plugin_results` stores scores keyed by asset, plugin, result version, and model identity. Tags are derived in the §6.5 projection, so a cutoff change needs no new model run. A plugin's tags count only while it is enabled and the current analysis still triggers it.
+- Recording an analysis queues the plugins it triggers. Adding, changing, enabling, or disabling a plugin never queues work by itself; **Run on analyzed images** in Settings does.
 
 ## 7. Persistent jobs and user interface
 
@@ -587,6 +600,7 @@ Persist these job types:
 - Preview generation.
 - Preview conversion (JPEG to WebP, ADR 0011).
 - AI analysis.
+- Analysis plugin questions (§6.6).
 - Search projection.
 - XMP write-back.
 - Cache relocation.
@@ -667,6 +681,7 @@ Settings screen:
 
 - Appearance: System, Light, or Dark. On Windows the accent follows the system accent color whenever a shade keeps AA contrast (ADR 0017).
 - AI model: model profiles with verification and install state; only verified profiles can be activated (§6.3). **Download and set up** fetches the pinned model and the runtimes this computer can use after the user approves the listed files, sizes, sources, and destination (ADR 0009); files the user already has can be set up from a folder instead.
+- Analysis plugins: each plugin with an on/off switch, what it tags, how many images have results, and **Run on analyzed images** (§6.6).
 - Processing hardware: detected CPU, memory, and GPU, each backend's availability or disabled reason, measured or reference rate, quality note, and a recommendation computed in Rust. Changing the backend never re-queues work.
 - Storage: the cache, AI models, and data folders with **Change** and **Use default** for the first two, a review of each move (size, free space, warnings, and whether to remove the old copies), and move progress with cancel (§5.2).
 - Library data: **Export library** (§7.2).

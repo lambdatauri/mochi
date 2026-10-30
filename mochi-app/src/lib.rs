@@ -13,6 +13,7 @@ mod hashing;
 pub mod ipc;
 mod legacy_folders;
 pub mod monitor;
+pub mod plugins;
 mod preview;
 mod scanning;
 mod sequences;

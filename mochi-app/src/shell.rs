@@ -25,12 +25,13 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
-use crate::analysis::{AiPaths, AnalysisJobHandler, RuntimeMonitor};
+use crate::analysis::{AI_JOB_KINDS, AiPaths, AnalysisJobHandler, RuntimeMonitor};
 use crate::ipc::{
     AddedSourceDto, AssetDetailDto, DashboardDto, FolderHashingDto, RelocateOutcomeDto,
     RemovedSourceDto, SourceDto, SourceRemovalImpactDto, SystemAccentDto,
 };
 use crate::monitor::{SourceAvailability, SourceMonitor};
+use crate::plugins::PluginJobHandler;
 use crate::storage::{Folder, StorageFolders};
 use crate::{
     AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, RelocateSourceError,
@@ -652,6 +653,18 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
             monitor.clone(),
         )),
     )?;
+    runner.register(
+        JobKind::AiPlugin,
+        // Shares the single runtime; requests are serialized by the service.
+        1,
+        Arc::new(PluginJobHandler::new(
+            writer.clone(),
+            cache.clone(),
+            ai_paths.clone(),
+            inference.clone(),
+            monitor.clone(),
+        )),
+    )?;
     let cancel_writer = writer.clone();
     runner.set_cancel_callback(move |claim, now| {
         let writer = cancel_writer.clone();
@@ -671,7 +684,9 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         .ok()
         .and_then(Result::ok)
         .is_some_and(|settings| settings.analysis_paused);
-    control.set_kind_paused(JobKind::AiAnalysis, paused || storage.cache.unavailable);
+    for kind in AI_JOB_KINDS {
+        control.set_kind_paused(kind, paused || storage.cache.unavailable);
+    }
     if storage.cache.unavailable {
         // Never scatter previews into the default while the chosen cache is away.
         control.set_kind_paused(JobKind::PreviewGeneration, true);
@@ -814,6 +829,9 @@ pub fn run() {
             ai_commands::pause_analysis,
             ai_commands::resume_analysis,
             ai_commands::cancel_analysis,
+            ai_commands::list_analysis_plugins,
+            ai_commands::set_analysis_plugin_enabled,
+            ai_commands::run_analysis_plugin,
             ai_downloads::get_download_plan,
             ai_downloads::get_download_status,
             ai_downloads::start_ai_download,
