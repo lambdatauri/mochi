@@ -2183,6 +2183,7 @@ dependencies = [
  "minisign",
  "minisign-verify",
  "mochi-core",
+ "rustix",
  "serde",
  "serde_json",
  "sysinfo",

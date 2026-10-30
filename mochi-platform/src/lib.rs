@@ -16,6 +16,7 @@ mod cpu;
 mod file_identity;
 mod libraries;
 mod manifest;
+mod mounts;
 mod nvidia;
 mod paths;
 mod process;

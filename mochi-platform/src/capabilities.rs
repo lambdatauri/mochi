@@ -211,13 +211,7 @@ mod tests {
 /// Free bytes on the volume that holds `path`, the longest matching mount
 /// point. `None` when no mounted volume contains it.
 pub fn available_space(path: &std::path::Path) -> Option<u64> {
-    let disks = sysinfo::Disks::new_with_refreshed_list();
-    disks
-        .list()
-        .iter()
-        .filter(|disk| path.starts_with(disk.mount_point()))
-        .max_by_key(|disk| disk.mount_point().as_os_str().len())
-        .map(sysinfo::Disk::available_space)
+    crate::mounts::available_space(path)
 }
 
 #[cfg(test)]
