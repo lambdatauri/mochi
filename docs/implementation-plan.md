@@ -13,6 +13,7 @@ The implementation stack is:
 - **React, TypeScript, and Vite** for the shared user interface.
 - **LibRaw** in an isolated worker process for RAW metadata and preview extraction.
 - A managed **`llama.cpp` server sidecar** for local inference.
+- **ONNX Runtime** in an isolated vision worker process for the opt-in scene and animal packs (§6.7, ADR 0029).
 - **SQLite with FTS5** for the library index and text search.
 - **BLAKE3-256 over the complete RAW file** as the canonical content identity.
 
@@ -75,6 +76,7 @@ Use a Cargo workspace containing:
 - `mochi-inference`: runtime/model manifests and inference providers.
 - `mochi-platform`: Windows, macOS, and Linux adapters.
 - `mochi-preview-worker`: isolated LibRaw executable.
+- `mochi-vision-worker`: isolated ONNX Runtime executable for the vision packs (§6.7).
 - `ui`: React and TypeScript frontend.
 
 Use these primary dependencies:
@@ -182,6 +184,8 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `cancel_analysis`
 - `list_analysis_batches`
 - `list_analysis_plugins`, `set_analysis_plugin_enabled`, `run_analysis_plugin` (ADR 0025)
+- `list_ai_packs`, `install_ai_pack`, `set_ai_pack_enabled`, `remove_ai_pack`, `run_ai_pack` (§6.7)
+- `list_places`, `save_place`, `delete_place`, `set_folder_place`, `set_group_place` (§6.7)
 - `get_library_facets`
 - `list_groups`, `get_group`, `create_group`, `rename_group`, `delete_group`, `add_to_group`, `remove_from_group`, `set_group_tags`
 - `get_system_capabilities`
@@ -244,6 +248,12 @@ Principal tables:
   - Content asset, preview hash, model identity, prompt version, structured result, status, duration, attempts, and error.
 - `plugin_results`
   - Content asset, analysis plugin, result version, model identity, scores, and duration (§6.6).
+- `asset_embeddings`
+  - Content asset, vision model identity, preprocessing version, half-precision vector, and preview hash as provenance (§6.7).
+- `animal_detections` and `species_results`
+  - Per content asset and detector: boxes and confidence; per box and classifier: ranked taxa and scores (§6.7).
+- `places`, `folder_places`, `group_places`
+  - User places, captive or wild, with a species list or region, and their assignment to folders and groups (§6.7).
 - `keywords`
   - Normalized and display forms plus optional hierarchy.
 - `asset_keywords`
@@ -265,7 +275,7 @@ Principal tables:
 - `jobs`, `artifact_installations`, `settings`, and `schema_migrations`.
 - `capability_probes`, keyed by capability fingerprint, signed matrix version, artifact/model/projector identity, prompt version, app version, and backend; retain outcome, timing, timestamp, and diagnostic.
 
-Do not add a vector database or semantic embeddings in the MVP.
+Do not add a vector database. Image embeddings for the opt-in scene pack are stored in SQLite and compared in memory (§6.7, ADR 0029).
 
 ### 3.2 Full-content hashing
 
@@ -585,8 +595,45 @@ An analysis plugin is a built-in follow-up that runs when an image's current ana
 - A **question plugin** asks the active model a fixed set of yes/no questions in one request and reads the probability of `true` for each from the token log-probabilities. Per-question cutoffs turn probabilities into tags. It runs as a persisted `ai_plugin` job on its own single worker, paused and cancelled with AI analysis.
 - A **computed plugin** derives tags from stored metadata without a model. It runs in the transaction that records the analysis.
 - `aurora` asks whether an aurora is visible and whether it is green or red, and tags `green aurora` and `red aurora`. `moon` tags one of eight Moon phases from the capture time.
+- `aurora` moves to the scene pack (§6.7, ADR 0029). It stays available until the scene pack ships; while both are enabled, the plugin's tags are hidden.
 - `plugin_results` stores scores keyed by asset, plugin, result version, and model identity. Tags are derived in the §6.5 projection, so a cutoff change needs no new model run. A plugin's tags count only while it is enabled and the current analysis still triggers it.
 - Recording an analysis queues the plugins it triggers. Adding, changing, enabling, or disabling a plugin never queues work by itself; **Run on analyzed images** in Settings does.
+
+### 6.7 Vision packs
+
+AI features are opt-in packs (ADR 0029). Mochi indexes, previews, and searches text with none enabled. Each pack is off by default and has its own consent, download, verification, and **Remove** (§6.3):
+
+| Pack | Models | Adds | Requires |
+|---|---|---|---|
+| Scene tags & search | SigLIP 2 ViT-B/16-256 image and text encoders | Scene and aurora tags, search by meaning | – |
+| Animal identification | Animal detector, BioCLIP 2 image encoder, trimmed species table | Animal, group, and species tags | Scene pack |
+| Descriptions | Bonsai (§6.1–6.6) | Description, tags, categories, question plugins | – |
+
+Turning a pack off hides its tags through the §6.5 projection and keeps its stored results, so turning it on again needs no re-run. **Remove** deletes its artifacts and results.
+
+**Runtime.** The scene and animal models run in ONNX Runtime inside `mochi-vision-worker`, a supervised process that talks newline-delimited JSON over stdio and is restarted after a crash, like the LibRaw worker. It is never linked into the Tauri process. The CPU execution provider is always available; a GPU provider is offered only after its own native gate. Models and the ONNX Runtime library are pinned and verified as runtime artifacts (§6.3).
+
+**Scene pack.**
+
+- Each logical asset is embedded once per model from its preview and stored in `asset_embeddings`. Clearing or regenerating a preview does not invalidate it.
+- A versioned, built-in concept set lists each tag's text prompt and cutoff. Scores are the model's sigmoid of the image–text similarity. Tags are derived in the §6.5 projection with the AI origin, so changing a prompt or cutoff re-scores stored embeddings without running the image model.
+- `aurora`, `green aurora`, and `red aurora` are concepts, replacing the Bonsai question plugin (§6.6).
+- Search by meaning encodes the query text in the worker and ranks assets by similarity in memory, combined with the existing filters. No vector database is used.
+
+**Animal pack.**
+
+- Candidates are assets whose scene scores for animal concepts pass a cutoff. The detector runs only on them.
+- Boxes with confidence ≥ 0.5 are cropped and classified against the species table, excluding taxa too small to photograph.
+- Below a species score of about 0.5, the broader name is tagged ("bird", "deer"). Tags use regional common names.
+- A **place** on a folder or group selects the prior. A captive place's species list boosts its species without excluding others; a wild place applies a regional range filter.
+
+**Scheduling.** Pack jobs follow each source's analysis mode and the `analyze_assets` scopes (§7.4). Enabling a pack asks before queueing existing images, showing the count and an estimate from the measured local rate. Pack jobs pause and cancel with AI analysis and run on their own worker, whose CPU threads come from the background budget (ADR 0028).
+
+**Release gates.** A pack is offered on a platform only after:
+
+1. A native ONNX Runtime smoke test and measured throughput on that platform, starting with Windows x64.
+2. Owner-labelled quality sets that fix the concept and species cutoffs.
+3. A licence review of every model and table. In particular, the MegaDetector v5 weights are MIT but derive from AGPL-3.0 YOLOv5, and the BioCLIP 2 species table comes from TreeOfLife-200M, whose sources carry mixed licences.
 
 ## 7. Persistent jobs and user interface
 
@@ -601,6 +648,7 @@ Persist these job types:
 - Preview conversion (JPEG to WebP, ADR 0011).
 - AI analysis.
 - Analysis plugin questions (§6.6).
+- Image embedding and animal identification (§6.7).
 - Search projection.
 - XMP write-back.
 - Cache relocation.
@@ -635,7 +683,7 @@ Dashboard:
 Library:
 
 - Virtualized thumbnail grid.
-- Full-text search across description, tags, categories, filename, and folder.
+- Full-text search across description, tags, categories, filename, and folder. With the scene pack enabled, a **Search by meaning** option ranks images by the query's similarity (§6.7).
 - Source, folder, status, category, and tag filters.
 - Dynamic facets built from the indexed data, grouped as Date (capture year and month, camera clock), Camera (model, lens), Exposure (ISO, aperture, focal-length buckets), Tags, and Categories. Values are OR-ed within a facet and AND-ed across facets; each count reflects all active filters, including the facet's own selection, and values with no matches are hidden unless selected. Active filters show as removable chips (ADR 0008). Counts are served from a disposable in-memory projection rebuilt from SQLite, and the panel dims while counts for a new selection are pending (ADR 0013).
 - A checkbox on each tile for multi-selection, with **Create group** and **Add to group** in the selection bar.
@@ -683,6 +731,8 @@ Settings screen:
 - Appearance: System, Light, or Dark. On Windows the accent follows the system accent color whenever a shade keeps AA contrast (ADR 0017).
 - AI model: model profiles with verification and install state; only verified profiles can be activated (§6.3). **Download and set up** fetches the pinned model and the runtimes this computer can use after the user approves the listed files, sizes, sources, and destination (ADR 0009); files the user already has can be set up from a folder instead.
 - Analysis plugins: each plugin with an on/off switch, what it tags, how many images have results, and **Run on analyzed images** (§6.6).
+- AI packs: each pack with what it adds, download size, install state, on/off switch, how many images have results, **Run on existing images**, and **Remove**. The animal pack is unavailable until the scene pack is installed (§6.7).
+- Places: create captive or wild places, edit a captive place's species list, and assign places to folders and groups (§6.7).
 - Processing hardware: detected CPU, memory, and GPU, each backend's availability or disabled reason, measured or reference rate, quality note, and a recommendation computed in Rust. Changing the backend never re-queues work.
 - Storage: the cache, AI models, and data folders with **Change** and **Use default** for the first two, a review of each move (size, free space, warnings, and whether to remove the old copies), and move progress with cancel (§5.2).
 - Library data: **Export library** (§7.2).
@@ -780,6 +830,7 @@ Keep application updates separate from model/runtime updates.
 3. **Preview and XMP:** validate the LibRaw worker against the RAW corpus; implement XMP import. Enable write-back per platform only after its separate no-lost-update gate passes.
 4. **Application integration:** supervise the verified inference sidecar, connect the processing pipeline, add narrow Tauri commands and the UI, and test restart and duplicate reuse end to end.
 5. **Native release gates:** package and smoke-test each supported OS/backend on its native runner before claiming support. Apple Silicon Metal compatibility is required before macOS release.
+6. **Vision packs:** pass the §6.7 gates (native ONNX Runtime CPU on Windows first, owner-labelled cutoffs, licence review) before building the vision worker, the pack jobs, and their UI. The scene pack comes before the animal pack, which depends on it.
 
 ## 10. Major risks and exclusions
 
@@ -795,6 +846,8 @@ Keep application updates separate from model/runtime updates.
 - **LibRaw FFI:** isolate all unsafe/native behavior in the preview worker.
 - **macOS security:** validate notarization and hardened-runtime behavior for downloaded sidecars before macOS release.
 - **Linux fragmentation:** publish a supported distribution/backend matrix and retain CPU fallback.
+- **Vision model licences:** the animal detector's AGPL-3.0 YOLOv5 lineage and the species table's mixed-licence sources must clear review, or be replaced, before the animal pack ships (§6.7).
+- **Second runtime:** ONNX Runtime adds a native library and worker process to package, sign, and supervise on every platform.
 
 ### Explicit MVP exclusions
 
@@ -803,8 +856,9 @@ Keep application updates separate from model/runtime updates.
 - Embedded DNG/JPEG/TIFF metadata writes.
 - Destructive two-way keyword deletion. Mochi removes only entries it wrote (§4.2) and never deletes Lightroom keywords.
 - Lightroom ratings, flags, and color-label synchronization.
-- Semantic/vector search.
+- A vector database. Search by meaning uses the scene pack's embeddings in SQLite (§6.7).
 - Face recognition.
+- Training models on the user's labels.
 - Visually similar duplicate detection.
 - RAW editing or XMP develop-setting changes.
 - Cloud inference.

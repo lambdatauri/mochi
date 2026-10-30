@@ -27,6 +27,7 @@ The first implementation milestone is the Bonsai/`llama.cpp` feasibility gate de
 - Keep platform-specific behavior behind traits in `mochi-platform`; do not leak Windows paths or APIs into shared crates.
 - Isolate LibRaw and its unsafe FFI in `mochi-preview-worker`. Avoid `unsafe` elsewhere unless an architectural change is explicitly approved and documented.
 - Run `llama.cpp` as a supervised sidecar. Do not link it into the Tauri application process.
+- Run the opt-in vision packs' ONNX Runtime models in the supervised `mochi-vision-worker` process, never in the Tauri application process (ADR 0029).
 - SQLite is authoritative. In-memory queues and UI events are projections, not sources of truth.
 - Store cache-relative paths in the database and resolve native absolute paths through `PlatformPaths`.
 
@@ -44,6 +45,7 @@ The approved workspace is expected to grow into:
 - `mochi-inference`
 - `mochi-platform`
 - `mochi-preview-worker`
+- `mochi-vision-worker`
 - `ui`
 
 Do not create all crates as empty placeholders. Add a crate when the active milestone needs it, keeping dependencies directed toward `mochi-core` rather than between infrastructure crates.
