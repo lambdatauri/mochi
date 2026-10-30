@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-analysis-plugins"
+description = "Enables the list_analysis_plugins command without any pre-configured scope."
+commands.allow = ["list_analysis_plugins"]
+
+[[permission]]
+identifier = "deny-list-analysis-plugins"
+description = "Denies the list_analysis_plugins command without any pre-configured scope."
+commands.deny = ["list_analysis_plugins"]

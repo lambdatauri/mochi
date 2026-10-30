@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-run-analysis-plugin"
+description = "Enables the run_analysis_plugin command without any pre-configured scope."
+commands.allow = ["run_analysis_plugin"]
+
+[[permission]]
+identifier = "deny-run-analysis-plugin"
+description = "Denies the run_analysis_plugin command without any pre-configured scope."
+commands.deny = ["run_analysis_plugin"]
