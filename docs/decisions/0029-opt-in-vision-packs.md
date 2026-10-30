@@ -1,6 +1,6 @@
 # ADR 0029: Opt-in vision packs for scene tags, search, and animals
 
-Status: accepted, with release gates pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
+Status: accepted. Gate 1 passed for the scene pack on Windows x64 CPU; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
 
 ## Context
 
@@ -44,6 +44,31 @@ A pack is offered on a platform only after:
    - **MegaDetector v5** weights are MIT, but the model is built on Ultralytics YOLOv5 (AGPL-3.0). If running the exported model is not clearly free of AGPL obligations, replace the detector with a permissively licensed one before shipping.
    - **BioCLIP 2** weights are MIT; the species names and text embeddings come from TreeOfLife-200M, whose source data carry mixed licences.
    - **SigLIP 2** is Apache-2.0.
+
+## Gate results
+
+**Gate 1, scene pack, ONNX Runtime CPU.** `.github/workflows/vision-gate.yml` runs `scripts/vision_onnx_gate.py`:
+
+- It exports SigLIP 2 ViT-B/16-256 to ONNX and compares ONNX Runtime 1.31.1 with PyTorch 2.15.0 (CPU build).
+- It times decode, preprocessing, and the image encoder on 100 public sample photos (scikit-image) re-encoded as 1536 px WebP previews, in batches of 8.
+- Times are milliseconds per image, including the Python WebP decode.
+
+| Machine | Runtime | 4 threads | 8 threads | Parity with PyTorch |
+|---|---|---|---|---|
+| Windows Server 2025, Xeon E5-2680 v4, 8 vCPU, 16 GB (`shared-windows-113`, run 41120239509) | ONNX fp32 | 246 | 184 | exact: cosine 1.0, identical probabilities |
+| | ONNX dynamic int8 | 256 | 174 | fails: image cosine 0.76, top label changes |
+| | PyTorch fp32 | 266 | 182 | reference |
+| Linux, Ryzen 9 5900XT (owner's machine, 48 images) | ONNX fp32 | 151 | 110 | exact |
+| | ONNX dynamic int8 | 97 | 73 | fails, as on Windows |
+| Linux `shared-linux-114` | – | – | – | pending: the first run failed installing a CUDA-built torchvision next to the CPU torch |
+
+- **Windows x64 CPU passes gate 1 for the scene pack** in fp32. The owner's 119,006 previews would take about 8 h at 4 threads on this 2016 server CPU, and about 6 h at 8. This is a gate result, not a support claim: packaging and end-to-end smoke tests come with the worker.
+- **Dynamic int8 is rejected.** Default, MatMul-only, per-channel, and reduced-range variants all left image cosine at 0.75–0.77, and on the Broadwell Xeon int8 is no faster. Static, calibrated quantization is untested.
+- **WebP decode is a large share on Windows:** Pillow took 54 ms per preview on the Xeon against 13 ms on the Ryzen. Mochi decodes in Rust, so the worker's decode is measured separately.
+- **The text encoder is about 1.13 GB in fp32** against 372 MB for the image encoder. Concept prompts can ship as precomputed vectors; only search by meaning needs the text encoder.
+- The runners are shared with other projects, so their timings can include load from other jobs.
+
+Gates 2 and 3 are open.
 
 ## Consequences
 
