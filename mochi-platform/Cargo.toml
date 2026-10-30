@@ -14,7 +14,7 @@ thiserror.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Safe `statvfs` of one path, so free space never waits on other mounts.
-rustix = { version = "1.1", features = ["fs"] }
+rustix = { version = "1.1", features = ["fs", "process"] }
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = "0.1.11"

@@ -132,7 +132,7 @@ Avoid platform conditionals in domain crates. Windows, macOS, and Linux behavior
 | Capability | Windows | macOS | Linux |
 |---|---|---|---|
 | File identity | Volume GUID/serial and NTFS file ID | Device ID and inode/resource identity | Device ID and inode |
-| Child cleanup | Windows Job Object | Process group | Process group |
+| Child cleanup | Windows Job Object | Process group | Child registry, killed at quit and at next launch (ADR 0027) |
 | Credential storage | Credential Manager | Keychain | Secret Service |
 | GPU paths | CUDA, Vulkan, CPU | Metal, CPU | CUDA, Vulkan, CPU |
 | Source monitoring | Volume/device notifications | Disk Arbitration | udev/mount monitoring |
@@ -489,7 +489,7 @@ Do not silently substitute another model if Bonsai's required vision path fails.
 
 - Bind to `127.0.0.1` on a random port.
 - Generate a per-launch bearer token.
-- Launch in a Windows Job Object or Unix process group.
+- Launch in a Windows Job Object. On Linux, record the runtime in a child registry, kill it when Mochi quits, and kill any a crash left running at the next launch, only while it still runs the recorded program (ADR 0027).
 - Load one model and process one image at a time.
 - Send preview bytes as a data URL. The runtime cannot decode WebP, so a WebP preview is decoded in Rust and sent as lossless PNG; a not-yet-converted JPEG is sent unchanged (ADR 0011).
 - Terminate the sidecar with Mochi.

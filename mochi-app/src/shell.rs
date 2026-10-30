@@ -54,6 +54,8 @@ pub struct AppState {
     pub(crate) writer: DatabaseWriter,
     pub(crate) facets: FacetIndex,
     pub(crate) inference: Arc<InferenceService>,
+    /// Stops the AI runtime when Mochi quits.
+    containment: Arc<ChildContainment>,
     pub(crate) monitor: Arc<RuntimeMonitor>,
     pub(crate) control: RunnerControl,
     pub(crate) waker: JobWaker,
@@ -633,10 +635,16 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     ));
     register_previews(&mut runner, writer.clone(), cache.clone(), generator)?;
 
-    // `llama-server` children die with the application (plan §2.3).
-    let containment = ChildContainment::new()?;
+    // `llama-server` children die with the application (plan §2.3,
+    // ADR 0027). Runtimes a crash left running are stopped first.
+    let containment = Arc::new(ChildContainment::new(&paths.logs_dir().join("children"))?);
+    let left = containment.terminate_all();
+    if left > 0 {
+        tracing::info!(count = left, "stopped AI runtimes left by an earlier run");
+    }
+    let contain = containment.clone();
     let inference = Arc::new(InferenceService::new(Arc::new(move |child| {
-        if let Err(error) = containment.contain(child) {
+        if let Err(error) = contain.contain(child) {
             tracing::warn!(%error, "could not contain the AI runtime");
         }
     })));
@@ -720,6 +728,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         writer,
         facets,
         inference,
+        containment,
         monitor,
         control,
         waker,
@@ -851,6 +860,9 @@ pub fn run() {
         if let Some(state) = handle.try_state::<AppState>() {
             // Running jobs stop and are released for the next launch.
             state.shutdown.shutdown();
+            // The process exits without dropping the runtime, so stop it
+            // here; an analysis in progress is retried next launch.
+            state.containment.terminate_all();
         }
     });
 }
