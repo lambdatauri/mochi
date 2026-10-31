@@ -15,6 +15,7 @@ mod legacy_folders;
 pub mod monitor;
 pub mod plugins;
 mod preview;
+mod projection;
 mod scanning;
 mod sequences;
 pub mod shell;
@@ -28,6 +29,7 @@ pub use hashing::{HashJobHandler, work_limits};
 pub use preview::{
     ConversionJobHandler, PreviewJobHandler, ProcessPreviewGenerator, WorkerCommand,
 };
+pub use projection::ProjectionJobHandler;
 pub use scanning::ScanJobHandler;
 pub use sources::{
     AddSourceError, AddedSource, FolderMatch, RelocateSourceError, SourceService, match_folder,

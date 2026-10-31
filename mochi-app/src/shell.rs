@@ -682,6 +682,12 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
             monitor.clone(),
         )),
     )?;
+    // Rebuilds projections that rules and switches mark dirty (plan §6.5).
+    runner.register(
+        JobKind::SearchProjection,
+        1,
+        Arc::new(crate::ProjectionJobHandler::new(writer.clone())),
+    )?;
     // Debug builds only: a scene pack on disk stands in for its verified
     // download until that exists (ADR 0029).
     #[cfg(debug_assertions)]
@@ -721,6 +727,13 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     });
     let control = runner.control();
     let waker = runner.waker();
+    // A drain cut short by a crash or quit leaves assets dirty.
+    if !matches!(
+        writer.call_blocking(|db| db.resume_projection()),
+        Ok(Ok(()))
+    ) {
+        tracing::warn!("could not resume the search index rebuild");
+    }
     #[cfg(debug_assertions)]
     if dev_scene_pack.is_some() {
         let queued = writer.call_blocking(|db| {

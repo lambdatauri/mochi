@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mochi_app::{
-    IndexingConcurrency, SCENE_MODEL, VisionEmbeddingJobHandler, indexing_runner, register_previews,
+    IndexingConcurrency, ProjectionJobHandler, SCENE_MODEL, VisionEmbeddingJobHandler,
+    indexing_runner, register_previews,
 };
 use mochi_cache::PreviewCache;
 use mochi_core::preview::{
@@ -199,6 +200,13 @@ impl Library {
                 )),
             )
             .unwrap();
+        runner
+            .register(
+                JobKind::SearchProjection,
+                1,
+                Arc::new(ProjectionJobHandler::new(self.writer.clone())),
+            )
+            .unwrap();
         let (shutdown, signal) = shutdown_channel();
         let running = tokio::spawn(runner.run(signal));
         self.wait_until(|db| db.count_unfinished_jobs().unwrap() == 0)
@@ -288,4 +296,59 @@ async fn an_unusable_embedding_is_not_stored() {
         .unwrap()
         .unwrap();
     assert!(!stored);
+}
+
+/// The prompt vector of "a photo of fireworks." as an image embedding.
+fn looks_like_fireworks() -> Vec<f32> {
+    let bytes = include_bytes!("../../mochi-core/src/scene/prompts-v1.f32");
+    let row = mochi_core::scene::PROMPTS
+        .iter()
+        .position(|prompt| *prompt == "a photo of fireworks.")
+        .unwrap();
+    bytes[row * VISION_EMBEDDING_DIMS * 4..(row + 1) * VISION_EMBEDDING_DIMS * 4]
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_switch_rebuilds_search_through_the_projection_job() {
+    let library = Library::indexed().await;
+    library.queue().await;
+    library
+        .run(FakeEmbedder::answering(Ok(EmbedResult::Embedded(
+            looks_like_fireworks(),
+        ))))
+        .await;
+    let found = |library: &Library| {
+        let writer = library.writer.clone();
+        async move {
+            writer
+                .call(|db| {
+                    db.search_assets("fireworks", None, 10)
+                        .map(|hits| hits.len())
+                })
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    // Stored while the pack is off: nothing to find yet.
+    assert_eq!(found(&library).await, 0);
+
+    for (enabled, expected) in [(true, 1), (false, 0)] {
+        library
+            .writer
+            .call(move |db| db.set_scene_pack_enabled(enabled))
+            .await
+            .unwrap()
+            .unwrap();
+        // The switch only marks assets dirty; the queued job rebuilds them.
+        library
+            .run(FakeEmbedder::answering(Err(
+                VisionWorkerFailure::Unavailable,
+            )))
+            .await;
+        assert_eq!(found(&library).await, expected, "enabled: {enabled}");
+    }
 }
