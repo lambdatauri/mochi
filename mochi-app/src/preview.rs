@@ -3,13 +3,9 @@
 //! `preview_conversion` handler that re-encodes older JPEG previews as WebP
 //! (ADR 0011).
 
-use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use mochi_cache::{CacheError, PreviewCache, TemporaryOutputs};
@@ -28,101 +24,29 @@ use mochi_jobs::{JobContext, JobHandler, JobOutcome};
 use mochi_platform::{NativePathCodec, path_from_key, path_key};
 
 use crate::volumes::VolumeMedia;
-
-/// Longest response line accepted from a worker.
-const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
-
-/// How to start a worker process.
-#[derive(Clone, Debug)]
-pub struct WorkerCommand {
-    pub program: PathBuf,
-    pub args: Vec<OsString>,
-}
-
-impl WorkerCommand {
-    #[must_use]
-    pub fn new(program: impl Into<PathBuf>) -> Self {
-        Self {
-            program: program.into(),
-            args: Vec::new(),
-        }
-    }
-}
+pub use crate::worker_process::WorkerCommand;
+use crate::worker_process::{Message, ProcessFailure, WorkerPool};
 
 /// Supervises up to `max_workers` preview worker processes. A worker that
 /// times out, crashes, or breaks the protocol is killed and replaced on the
 /// next request, so one bad file cannot stall or crash the application.
 pub struct ProcessPreviewGenerator {
-    command: WorkerCommand,
-    timeout: Duration,
-    max_workers: usize,
-    idle: Mutex<Vec<WorkerProcess>>,
-    busy: Mutex<usize>,
-    released: Condvar,
+    pool: WorkerPool,
 }
 
 impl ProcessPreviewGenerator {
     #[must_use]
     pub fn new(command: WorkerCommand, timeout: Duration, max_workers: usize) -> Self {
         Self {
-            command,
-            timeout,
-            max_workers: max_workers.max(1),
-            idle: Mutex::new(Vec::new()),
-            busy: Mutex::new(0),
-            released: Condvar::new(),
+            pool: WorkerPool::new(command, timeout, max_workers, "mochi-preview-reader"),
         }
     }
 
-    fn acquire_slot(&self) {
-        let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
-        while *busy >= self.max_workers {
-            busy = self
-                .released
-                .wait(busy)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-        *busy += 1;
-    }
-
-    fn release_slot(&self) {
-        *self.busy.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
-        self.released.notify_one();
-    }
-
-    fn checkout(&self) -> Result<WorkerProcess, GeneratorFailure> {
-        let idle = self
-            .idle
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop();
-        match idle {
-            Some(worker) => Ok(worker),
-            None => WorkerProcess::spawn(&self.command),
-        }
-    }
-}
-
-impl ProcessPreviewGenerator {
     fn run(&self, request: &WorkerRequest) -> Result<PreviewResult, GeneratorFailure> {
-        self.acquire_slot();
-        let outcome = self.checkout().and_then(|mut worker| {
-            let response = worker.exchange(request, self.timeout);
-            match response {
-                Ok(response) if response.id == request.id() => {
-                    self.idle
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(worker);
-                    Ok(response.result)
-                }
-                // Dropping the worker kills it.
-                Ok(_) => Err(GeneratorFailure::Protocol),
-                Err(failure) => Err(failure),
-            }
-        });
-        self.release_slot();
-        outcome
+        self.pool
+            .run::<_, PreviewResponse>(request)
+            .map(|response| response.result)
+            .map_err(generator_failure)
     }
 }
 
@@ -136,77 +60,24 @@ impl PreviewGenerator for ProcessPreviewGenerator {
     }
 }
 
-struct WorkerProcess {
-    child: Child,
-    stdin: ChildStdin,
-    lines: Receiver<Option<String>>,
-}
-
-impl WorkerProcess {
-    fn spawn(command: &WorkerCommand) -> Result<Self, GeneratorFailure> {
-        let mut child = mochi_platform::background_command(&command.program)
-            .args(&command.args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| GeneratorFailure::Unavailable)?;
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(GeneratorFailure::Unavailable);
-        };
-        let (sender, lines) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("mochi-preview-reader".to_owned())
-            .spawn(move || {
-                let mut reader = BufReader::new(stdout);
-                loop {
-                    let mut line = Vec::new();
-                    let read = std::io::Read::take(&mut reader, MAX_RESPONSE_BYTES as u64 + 1)
-                        .read_until(b'\n', &mut line);
-                    let message = match read {
-                        Ok(0) | Err(_) => None,
-                        Ok(_) if line.len() > MAX_RESPONSE_BYTES => None,
-                        Ok(_) => String::from_utf8(line).ok(),
-                    };
-                    let stop = message.is_none();
-                    if sender.send(message).is_err() || stop {
-                        return;
-                    }
-                }
-            })
-            .map_err(|_| GeneratorFailure::Unavailable)?;
-        Ok(Self {
-            child,
-            stdin,
-            lines,
-        })
-    }
-
-    fn exchange(
-        &mut self,
-        request: &WorkerRequest,
-        timeout: Duration,
-    ) -> Result<PreviewResponse, GeneratorFailure> {
-        let mut line = serde_json::to_vec(request).map_err(|_| GeneratorFailure::Protocol)?;
-        line.push(b'\n');
-        self.stdin
-            .write_all(&line)
-            .and_then(|()| self.stdin.flush())
-            .map_err(|_| GeneratorFailure::Crashed)?;
-        match self.lines.recv_timeout(timeout) {
-            Ok(Some(line)) => serde_json::from_str(&line).map_err(|_| GeneratorFailure::Protocol),
-            Ok(None) | Err(RecvTimeoutError::Disconnected) => Err(GeneratorFailure::Crashed),
-            Err(RecvTimeoutError::Timeout) => Err(GeneratorFailure::TimedOut),
-        }
+impl Message for WorkerRequest {
+    fn id(&self) -> u64 {
+        WorkerRequest::id(self)
     }
 }
 
-impl Drop for WorkerProcess {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+impl Message for PreviewResponse {
+    fn id(&self) -> u64 {
+        self.id
+    }
+}
+
+const fn generator_failure(failure: ProcessFailure) -> GeneratorFailure {
+    match failure {
+        ProcessFailure::TimedOut => GeneratorFailure::TimedOut,
+        ProcessFailure::Crashed => GeneratorFailure::Crashed,
+        ProcessFailure::Unavailable => GeneratorFailure::Unavailable,
+        ProcessFailure::Protocol => GeneratorFailure::Protocol,
     }
 }
 

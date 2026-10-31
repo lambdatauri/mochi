@@ -88,6 +88,13 @@ pub enum VisionWorkerFailure {
     Protocol,
 }
 
+/// Embeds one preview per call; implementations bound their own
+/// concurrency. The production implementation supervises an isolated
+/// worker process.
+pub trait VisionEmbedder: Send + Sync {
+    fn embed(&self, request: &EmbedRequest) -> Result<EmbedResult, VisionWorkerFailure>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::{EmbedRequest, EmbedResponse, EmbedResult, VisionErrorKind, VisionFailure};

@@ -20,7 +20,9 @@ mod sequences;
 pub mod shell;
 mod sources;
 mod storage;
+mod vision;
 mod volumes;
+mod worker_process;
 
 pub use hashing::{HashJobHandler, work_limits};
 pub use preview::{
@@ -31,6 +33,7 @@ pub use sources::{
     AddSourceError, AddedSource, FolderMatch, RelocateSourceError, SourceService, match_folder,
     source_volume,
 };
+pub use vision::{ProcessVisionEmbedder, vision_worker_path};
 
 use std::sync::Arc;
 
