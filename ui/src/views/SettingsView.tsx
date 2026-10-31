@@ -19,6 +19,7 @@ import { useToast } from "../components/Toast";
 import { formatBytes, formatCount, plural } from "../format";
 import type { Theme } from "../types/settings";
 import { useSettings } from "../useSettings";
+import { ScenePackSection } from "./ScenePackSection";
 
 const themes: { value: Theme; label: string }[] = [
   { value: "system", label: "System" },
@@ -641,6 +642,7 @@ export function SettingsView() {
   return <section className="page settings-page">
     <h1>Settings</h1>
     <Appearance />
+    <ScenePackSection />
     <ModelSection setup={setup} download={download} />
     <HardwareSection setup={setup} download={download} />
     <PluginsSection />

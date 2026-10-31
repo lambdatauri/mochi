@@ -32,6 +32,7 @@ import type { LibraryFacetsDto } from "./bindings/LibraryFacetsDto";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import type { ModelProfileDto } from "./bindings/ModelProfileDto";
 import type { PluginRunDto } from "./bindings/PluginRunDto";
+import type { ScenePackDto } from "./bindings/ScenePackDto";
 import type { RelocateOutcomeDto } from "./bindings/RelocateOutcomeDto";
 import type { RemovedSourceDto } from "./bindings/RemovedSourceDto";
 import type { SourceDto } from "./bindings/SourceDto";
@@ -108,6 +109,15 @@ export const api = {
   setAnalysisPluginEnabled: (id: string, enabled: boolean) =>
     invoke<AnalysisPluginDto[]>("set_analysis_plugin_enabled", { id, enabled }),
   runAnalysisPlugin: (id: string) => invoke<PluginRunDto>("run_analysis_plugin", { id }),
+  scenePack: () => invoke<ScenePackDto>("get_scene_pack"),
+  scenePackPlan: () => invoke<DownloadPlanDto>("get_scene_pack_plan"),
+  scenePackInstallStatus: () => invoke<AiDownloadStatusDto | null>("get_scene_pack_install_status"),
+  startScenePackInstall: (artifactIds: string[]) =>
+    invoke<null>("start_scene_pack_install", { artifactIds }),
+  cancelScenePackInstall: () => invoke<null>("cancel_scene_pack_install"),
+  setScenePackEnabled: (enabled: boolean) => invoke<null>("set_scene_pack_enabled", { enabled }),
+  runScenePack: () => invoke<number>("run_scene_pack"),
+  removeScenePack: () => invoke<null>("remove_scene_pack"),
   storage: () => invoke<StorageDto>("get_storage"),
   planStorageMove: (kind: StorageKind, useDefault: boolean) =>
     invoke<StorageMovePlanDto | null>("plan_storage_move", { kind, useDefault }),
@@ -144,6 +154,11 @@ export const onAiDownloadProgress = (
   callback: (status: AiDownloadStatusDto) => void,
 ): Promise<UnlistenFn> =>
   listen<AiDownloadStatusDto>("ai-download-progress", (event) => callback(event.payload));
+
+export const onScenePackProgress = (
+  callback: (status: AiDownloadStatusDto) => void,
+): Promise<UnlistenFn> =>
+  listen<AiDownloadStatusDto>("scene-pack-progress", (event) => callback(event.payload));
 
 export const onStorageMoveProgress = (
   callback: (status: StorageMoveStatusDto) => void,

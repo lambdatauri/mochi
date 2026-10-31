@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
+import type { UnlistenFn } from "@tauri-apps/api/event";
+
 import { api, errorMessage, onAiDownloadProgress } from "../api";
 import type { AiDownloadStatusDto } from "../bindings/AiDownloadStatusDto";
 import type { DownloadPlanDto } from "../bindings/DownloadPlanDto";
@@ -21,8 +23,37 @@ export type AiDownload = {
   dialog: React.ReactNode;
 };
 
+/** The commands behind one downloadable set of pinned files. */
+export type DownloadSource = {
+  title: string;
+  intro: string;
+  /** Every listed file is required, so the user approves the set as a whole. */
+  allOrNothing: boolean;
+  plan: () => Promise<DownloadPlanDto>;
+  status: () => Promise<AiDownloadStatusDto | null>;
+  start: (artifactIds: string[]) => Promise<unknown>;
+  cancel: () => Promise<unknown>;
+  onProgress: (callback: (status: AiDownloadStatusDto) => void) => Promise<UnlistenFn>;
+};
+
+const BONSAI: DownloadSource = {
+  title: "Download and set up AI",
+  intro: "Mochi will download these pinned files, check each against its expected checksum, and set them up. Your photos are never uploaded.",
+  allOrNothing: false,
+  plan: api.downloadPlan,
+  status: api.downloadStatus,
+  start: api.startAiDownload,
+  cancel: api.cancelAiDownload,
+  onProgress: onAiDownloadProgress,
+};
+
 /** Mochi downloads, verifies, and sets up the pinned AI files after approval. */
 export function useAiDownload(onFinished: () => void): AiDownload {
+  return useDownload(BONSAI, onFinished);
+}
+
+/** Review, approve, and follow the download of `source`'s pinned files. */
+export function useDownload(source: DownloadSource, onFinished: () => void): AiDownload {
   const { showToast } = useToast();
   const [status, setStatus] = useState<AiDownloadStatusDto | null>(null);
   const [plan, setPlan] = useState<DownloadPlanDto | null>(null);
@@ -36,8 +67,8 @@ export function useAiDownload(onFinished: () => void): AiDownload {
 
   useEffect(() => {
     let active = true;
-    api.downloadStatus().then((current) => { if (active) setStatus(current); }, () => undefined);
-    const unlisten = onAiDownloadProgress((next) => {
+    source.status().then((current) => { if (active) setStatus(current); }, () => undefined);
+    const unlisten = source.onProgress((next) => {
       setStatus(next);
       if (!next.running && next.message !== null) {
         callbacks.current.showToast({ message: next.message });
@@ -45,11 +76,11 @@ export function useAiDownload(onFinished: () => void): AiDownload {
       }
     });
     return () => { active = false; void unlisten.then((stop) => stop()); };
-  }, []);
+  }, [source]);
 
   const review = (purposes?: string[]) => {
     setError(null);
-    api.downloadPlan().then((loaded) => {
+    source.plan().then((loaded) => {
       setPlan(loaded);
       setChosen(new Set(loaded.items
         .filter((item) => purposes === undefined || purposes.includes(item.purpose))
@@ -62,7 +93,7 @@ export function useAiDownload(onFinished: () => void): AiDownload {
     setPending(true);
     setError(null);
     try {
-      await api.startAiDownload(plan.items.filter((item) => chosen.has(item.artifactId)).map((item) => item.artifactId));
+      await source.start(plan.items.filter((item) => chosen.has(item.artifactId)).map((item) => item.artifactId));
       setStatus({ running: true, artifactId: null, description: "Starting download", stage: "downloading",
         done: 0, total: 0, overallDone: 0, overallTotal: 0, message: null, result: null });
       setPlan(null);
@@ -78,19 +109,17 @@ export function useAiDownload(onFinished: () => void): AiDownload {
   const hosts = [...new Set(selected.map((item) => item.source))];
 
   const dialog = plan && (
-    <Dialog title="Download and set up AI" onClose={() => { if (!pending) setPlan(null); }}>
+    <Dialog title={source.title} onClose={() => { if (!pending) setPlan(null); }}>
       {plan.items.length === 0 ? <>
         <p>Everything this computer can use is already set up.</p>
         <div className="dialog-actions"><button type="button" onClick={() => setPlan(null)}>Close</button></div>
       </> : <>
-        <p>
-          Mochi will download these pinned files, check each against its expected checksum, and set
-          them up. Your photos are never uploaded.
-        </p>
+        <p>{source.intro}</p>
         <ul className="download-list">
           {plan.items.map((item) => <li key={item.artifactId}>
             <label>
-              <input type="checkbox" checked={chosen.has(item.artifactId)} onChange={() => setChosen((current) => {
+              <input type="checkbox" checked={chosen.has(item.artifactId)} disabled={source.allOrNothing}
+                onChange={() => setChosen((current) => {
                 const next = new Set(current);
                 if (next.has(item.artifactId)) next.delete(item.artifactId); else next.add(item.artifactId);
                 return next;
@@ -125,12 +154,18 @@ export function useAiDownload(onFinished: () => void): AiDownload {
 }
 
 /** Progress for a running download, with Cancel. */
-export function DownloadProgress({ status }: { status: AiDownloadStatusDto | null }) {
+export function DownloadProgress({ status, onCancel = api.cancelAiDownload }: {
+  status: AiDownloadStatusDto | null;
+  onCancel?: () => Promise<unknown>;
+}) {
   // Mounted only while running, so the Cancel state resets for the next download.
-  return status?.running === true ? <RunningDownload status={status} /> : null;
+  return status?.running === true ? <RunningDownload status={status} onCancel={onCancel} /> : null;
 }
 
-function RunningDownload({ status }: { status: AiDownloadStatusDto }) {
+function RunningDownload({ status, onCancel }: {
+  status: AiDownloadStatusDto;
+  onCancel: () => Promise<unknown>;
+}) {
   const [cancelling, setCancelling] = useState(false);
   const overall = status.overallTotal > 0 ? status.overallDone / status.overallTotal : 0;
   return (
@@ -139,7 +174,7 @@ function RunningDownload({ status }: { status: AiDownloadStatusDto }) {
         <strong>{STAGES[status.stage] ?? "Working"}: {status.description}</strong>
         <button type="button" disabled={cancelling} onClick={() => {
           setCancelling(true);
-          void api.cancelAiDownload();
+          void onCancel();
         }}>{cancelling ? "Cancelling…" : "Cancel"}</button>
       </div>
       {status.total > 0 && <progress aria-label="Current file" max={status.total} value={status.done} />}
