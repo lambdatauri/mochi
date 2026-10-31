@@ -1,6 +1,6 @@
 # ADR 0029: Opt-in vision packs for scene tags, search, and animals
 
-Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
+Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU, and gate 2 fixed the aurora cutoff; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
 
 ## Context
 
@@ -73,7 +73,27 @@ A pack is offered on a platform only after:
 - **The text encoder is about 1.13 GB in fp32** against 372 MB for the image encoder. Concept prompts can ship as precomputed vectors; only search by meaning needs the text encoder.
 - The runners are shared with other projects, so their timings can include load from other jobs.
 
-Gates 2 and 3 are open.
+**Gate 2, aurora presence.** The prompt "a photo of the northern lights." was scored with ViT-B/16-256 on every analysed image.
+
+- **Disagreements with Bonsai.** The 55 images where SigLIP at 0.03 and Bonsai disagreed went to the owner, who labelled 31:
+  - All 27 SigLIP-only images the owner labelled are auroras, faint green glows that Bonsai missed.
+  - The 4 Bonsai-only images the owner labelled have no aurora.
+  - SigLIP was right and Bonsai wrong on every one of them. The owner left 23 very dark Bonsai-only frames unlabelled.
+- **Faint band.** The owner then labelled 18 of the 19 analysed images scoring 0.015–0.03 that nobody had labelled.
+  - From 0.021 to 0.03, all 4 are auroras.
+  - From 0.015 to 0.021, auroras and non-auroras score alike (7 and 7). A single prompt cannot separate them there.
+- **Combined reference.** The Codex labels of ADR 0025 plus the owner's 49 give 189 images, 162 of them auroras. One Codex label is counted as aurora: `_MG_2206` shows a green glow behind foreground wires that Codex called inconclusive.
+
+| Cutoff | Precision | Recall | False alarms | Missed |
+|---|---|---|---|---|
+| 0.015 | 0.959 | 1.000 | 7 | 0 |
+| **0.021** | **1.000** | **0.951** | **0** | **8** |
+| 0.03 | 1.000 | 0.926 | 0 | 12 |
+
+- **The scene pack tags `aurora` at a probability of 0.021 or more.** The 8 misses are very faint glows. Catching them needs a second prompt or a probe trained by the developers and shipped with Mochi; training on a user's labels inside the app stays out of scope.
+- The `green aurora` (0.036) and `red aurora` (about 0.10–0.16) cutoffs rest on the Codex labels only (121 green, 27 red), where they separated cleanly. Owner labels from a red-aurora night would confirm them.
+
+The rest of gate 2 (scene concept set, animal crops) and gate 3 are open.
 
 ## Consequences
 
