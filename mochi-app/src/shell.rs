@@ -41,6 +41,9 @@ use crate::{
 
 /// Per-file limit for the preview worker, including a half-size demosaic.
 const PREVIEW_TIMEOUT: Duration = Duration::from_secs(120);
+/// The first scene embedding waits for the worker to load its model.
+#[cfg(debug_assertions)]
+const VISION_TIMEOUT: Duration = Duration::from_secs(120);
 /// How often the interface is told to refresh while work is in progress.
 const REFRESH_INTERVAL: Duration = Duration::from_millis(750);
 const PREVIEW_SCHEME: &str = "mochi-preview";
@@ -679,6 +682,31 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
             monitor.clone(),
         )),
     )?;
+    // Debug builds only: a scene pack on disk stands in for its verified
+    // download until that exists (ADR 0029).
+    #[cfg(debug_assertions)]
+    let dev_scene_pack = crate::vision::dev_scene_pack();
+    #[cfg(debug_assertions)]
+    if let Some((runtime, model)) = &dev_scene_pack {
+        let embedder = Arc::new(crate::ProcessVisionEmbedder::new(
+            &crate::vision_worker_path(),
+            runtime,
+            model,
+            crate::vision_threads(),
+            VISION_TIMEOUT,
+        ));
+        runner.register(
+            JobKind::VisionEmbedding,
+            // One worker process; ONNX Runtime parallelizes inside it.
+            1,
+            Arc::new(crate::VisionEmbeddingJobHandler::new(
+                writer.clone(),
+                cache.clone(),
+                embedder,
+            )),
+        )?;
+        tracing::info!("development scene pack enabled");
+    }
     let cancel_writer = writer.clone();
     runner.set_cancel_callback(move |claim, now| {
         let writer = cancel_writer.clone();
@@ -693,6 +721,19 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     });
     let control = runner.control();
     let waker = runner.waker();
+    #[cfg(debug_assertions)]
+    if dev_scene_pack.is_some() {
+        let queued = writer.call_blocking(|db| {
+            db.queue_missing_embeddings(crate::SCENE_MODEL, mochi_db::JobOrigin::Automatic)
+        });
+        match queued {
+            Ok(Ok(queued)) => {
+                tracing::info!(queued, "queued scene embeddings");
+                waker.wake();
+            }
+            _ => tracing::warn!("could not queue scene embeddings"),
+        }
+    }
     let paused = writer
         .call_blocking(|db| db.settings())
         .ok()

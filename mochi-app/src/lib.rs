@@ -33,7 +33,10 @@ pub use sources::{
     AddSourceError, AddedSource, FolderMatch, RelocateSourceError, SourceService, match_folder,
     source_volume,
 };
-pub use vision::{ProcessVisionEmbedder, vision_worker_path};
+pub use vision::{
+    ProcessVisionEmbedder, SCENE_MODEL, VisionEmbeddingJobHandler, vision_threads,
+    vision_worker_path,
+};
 
 use std::sync::Arc;
 

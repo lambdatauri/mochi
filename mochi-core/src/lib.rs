@@ -96,6 +96,8 @@ pub enum JobKind {
     AiAnalysis,
     /// An analysis plugin's model questions (ADR 0025).
     AiPlugin,
+    /// A scene-pack image embedding (ADR 0029).
+    VisionEmbedding,
     SearchProjection,
     XmpWriteback,
     CacheRelocation,
@@ -113,6 +115,7 @@ impl JobKind {
             Self::PreviewConversion => "preview_conversion",
             Self::AiAnalysis => "ai_analysis",
             Self::AiPlugin => "ai_plugin",
+            Self::VisionEmbedding => "vision_embedding",
             Self::SearchProjection => "search_projection",
             Self::XmpWriteback => "xmp_writeback",
             Self::CacheRelocation => "cache_relocation",
@@ -130,6 +133,7 @@ impl JobKind {
             "preview_conversion" => Self::PreviewConversion,
             "ai_analysis" => Self::AiAnalysis,
             "ai_plugin" => Self::AiPlugin,
+            "vision_embedding" => Self::VisionEmbedding,
             "search_projection" => Self::SearchProjection,
             "xmp_writeback" => Self::XmpWriteback,
             "cache_relocation" => Self::CacheRelocation,

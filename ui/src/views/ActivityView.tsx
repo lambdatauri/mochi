@@ -25,6 +25,7 @@ const KIND_LABELS: Record<string, string> = {
   preview_conversion: "Preview conversion",
   ai_analysis: "Categorization",
   ai_plugin: "Analysis plugin",
+  vision_embedding: "Scene embedding",
   search_projection: "Search index",
   xmp_writeback: "XMP write-back",
   cache_relocation: "Cache move",

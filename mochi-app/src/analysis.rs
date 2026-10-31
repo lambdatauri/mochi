@@ -24,11 +24,12 @@ use mochi_jobs::{JobContext, JobHandler, JobOutcome};
 use mochi_platform::path_from_key;
 use serde::{Deserialize, Serialize};
 
-/// Job kinds that run the model: analyses and analysis-plugin questions.
-/// They pause, resume, and cancel together.
-pub const AI_JOB_KINDS: [mochi_core::JobKind; 2] = [
+/// Job kinds that run a model: analyses, analysis-plugin questions, and
+/// scene-pack embeddings. They pause, resume, and cancel together.
+pub const AI_JOB_KINDS: [mochi_core::JobKind; 3] = [
     mochi_core::JobKind::AiAnalysis,
     mochi_core::JobKind::AiPlugin,
+    mochi_core::JobKind::VisionEmbedding,
 ];
 
 /// The id of the pinned default model profile.
