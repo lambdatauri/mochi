@@ -1,6 +1,6 @@
 # ADR 0029: Opt-in vision packs for scene tags, search, and animals
 
-Status: accepted. Gate 1 passed for the scene pack on Windows x64 CPU; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
+Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
 
 ## Context
 
@@ -55,16 +55,21 @@ A pack is offered on a platform only after:
 
 | Machine | Runtime | 4 threads | 8 threads | Parity with PyTorch |
 |---|---|---|---|---|
-| Windows Server 2025, Xeon E5-2680 v4, 8 vCPU, 16 GB (`shared-windows-113`, run 41120239509) | ONNX fp32 | 246 | 184 | exact: cosine 1.0, identical probabilities |
+| Windows Server 2025, Xeon E5-2680 v4, 8 vCPU, 16 GB (`shared-windows-113`, run 41120239509; run 41163086033 repeated it within 1 ms) | ONNX fp32 | 246 | 184 | exact: cosine 1.0, identical probabilities |
 | | ONNX dynamic int8 | 256 | 174 | fails: image cosine 0.76, top label changes |
 | | PyTorch fp32 | 266 | 182 | reference |
 | Linux, Ryzen 9 5900XT (owner's machine, 48 images) | ONNX fp32 | 151 | 110 | exact |
 | | ONNX dynamic int8 | 97 | 73 | fails, as on Windows |
-| Linux `shared-linux-114` | – | – | – | pending: the first run failed installing a CUDA-built torchvision next to the CPU torch |
+| Linux (Proxmox VM), Xeon E5-2680 v4, 6 vCPU, 12 GB (`shared-linux-114`, run 41163086033) | ONNX fp32 | 221 | 265* | exact |
+| | ONNX dynamic int8 | 218 | 262* | fails, as on Windows |
+| | PyTorch fp32 | 225 | 244* | reference |
 
-- **Windows x64 CPU passes gate 1 for the scene pack** in fp32. The owner's 119,006 previews would take about 8 h at 4 threads on this 2016 server CPU, and about 6 h at 8. This is a gate result, not a support claim: packaging and end-to-end smoke tests come with the worker.
+\* Eight threads on six virtual CPUs oversubscribe the VM, so these are slower than 4 threads and not representative.
+
+- **Windows and Linux x64 CPU pass gate 1 for the scene pack** in fp32. The owner's 119,006 previews would take about 7–8 h at 4 threads on these 2016 server CPUs, and about 6 h at 8 on Windows. These are gate results, not support claims: packaging and end-to-end smoke tests come with the worker.
+- Run 41120239509 failed on Linux only because a CUDA-built torchvision was installed next to the CPU torch; the workflow now installs both from the CPU index.
 - **Dynamic int8 is rejected.** Default, MatMul-only, per-channel, and reduced-range variants all left image cosine at 0.75–0.77, and on the Broadwell Xeon int8 is no faster. Static, calibrated quantization is untested.
-- **WebP decode is a large share on Windows:** Pillow took 54 ms per preview on the Xeon against 13 ms on the Ryzen. Mochi decodes in Rust, so the worker's decode is measured separately.
+- **WebP decode is a large share on Windows:** Pillow took 54 ms per preview there, against 23 ms on the Linux VM with the same Xeon model and 13 ms on the Ryzen. Mochi decodes in Rust, so the worker's decode is measured separately.
 - **The text encoder is about 1.13 GB in fp32** against 372 MB for the image encoder. Concept prompts can ship as precomputed vectors; only search by meaning needs the text encoder.
 - The runners are shared with other projects, so their timings can include load from other jobs.
 
