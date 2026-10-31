@@ -14,6 +14,7 @@ pub mod preview;
 mod scan;
 pub mod sequences;
 pub mod theme;
+pub mod vision;
 
 pub use identity::{FileIdentity, FileIdentityProvider, FileLocatorFingerprint};
 pub use jobs::{JobClaim, JobRepository, JobState};

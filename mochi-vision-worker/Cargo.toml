@@ -1,0 +1,20 @@
+[package]
+name = "mochi-vision-worker"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+fast_image_resize = "6.1"
+# WebP previews, plus JPEG previews made before ADR 0011; both pure Rust.
+image = { version = "0.25", default-features = false, features = ["jpeg", "webp"] }
+mochi-core = { path = "../mochi-core" }
+mochi-platform = { path = "../mochi-platform" }
+# ONNX Runtime is a downloaded, verified artifact loaded at run time
+# (ADR 0029); no binaries are fetched or linked at build time.
+ort = { version = "=2.0.0-rc.14", default-features = false, features = ["load-dynamic", "std"] }
+serde_json = "1.0"
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27"

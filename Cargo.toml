@@ -1,5 +1,5 @@
 [workspace]
-members = ["mochi-app", "mochi-cache", "mochi-core", "mochi-db", "mochi-indexer", "mochi-inference", "mochi-jobs", "mochi-platform", "mochi-preview-worker", "mochi-xmp"]
+members = ["mochi-app", "mochi-cache", "mochi-core", "mochi-db", "mochi-indexer", "mochi-inference", "mochi-jobs", "mochi-platform", "mochi-preview-worker", "mochi-vision-worker", "mochi-xmp"]
 resolver = "3"
 
 [workspace.package]
