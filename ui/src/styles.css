@@ -128,7 +128,8 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .library { display: flex; height: 100%; }
 .library-main { flex: 1; min-width: 240px; display: flex; flex-direction: column; padding: 24px 0 0 28px; }
 .search-bar { display: flex; align-items: center; gap: 12px; padding: 0 20px 16px 0; }
-.search-bar input { flex: 1; width: 100%; max-width: 520px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
+/* Only the search field: the toolbar's checkbox and size slider keep their own sizes. */
+.search-bar input[type="search"] { flex: 1; width: 100%; max-width: 520px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
 .grid-scroller { flex: 1; overflow: auto; padding-right: 20px; }
 .tile.placeholder { opacity: 0.5; }
 .grid-row { position: absolute; top: 0; left: 0; display: flex; }
@@ -304,7 +305,7 @@ label.option-card-header { cursor: pointer; }
 .removal-options legend { font-weight: 600; margin-bottom: 8px; }
 .removal-options .option-card { cursor: pointer; }
 .option-card.danger-option.selected { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
-.toggle-field { display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer; }
+.toggle-field { display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer; white-space: nowrap; }
 .toggle-field input { accent-color: var(--accent); margin: 0; }
 .folder-rows { display: grid; gap: 12px; margin-top: 12px; }
 .folder-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
