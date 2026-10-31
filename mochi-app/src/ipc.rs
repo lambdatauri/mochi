@@ -1558,3 +1558,31 @@ dto! {
         pub size_bytes: u64,
     }
 }
+
+dto! {
+    /// The scene pack as Settings shows it (plan §6.7, ADR 0029).
+    pub struct ScenePackDto {
+        /// Whether this computer can run it at all.
+        pub available: bool,
+        pub installed: bool,
+        /// The worker passed its self-test and embeds images.
+        pub active: bool,
+        /// Scene tags are shown.
+        pub enabled: bool,
+        /// Why the installed pack could not start, if it could not.
+        pub problem: Option<String>,
+        /// Every tag the pack can add.
+        pub tags: Vec<String>,
+        #[ts(type = "number")]
+        pub embedded: u64,
+        /// Queued or running embeddings.
+        #[ts(type = "number")]
+        pub pending: u64,
+        /// Previewed images without an embedding.
+        #[ts(type = "number")]
+        pub missing: u64,
+        /// Rough time to embed the missing images on this computer.
+        #[ts(type = "number")]
+        pub estimated_seconds: u64,
+    }
+}

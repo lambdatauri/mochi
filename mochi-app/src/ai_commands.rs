@@ -276,7 +276,7 @@ pub(crate) fn analysis_status(
     })
 }
 
-async fn write<T, F>(state: &State<'_, AppState>, command: F) -> CommandResult<T>
+pub(crate) async fn write<T, F>(state: &State<'_, AppState>, command: F) -> CommandResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&mut mochi_db::Database) -> Result<T, DbError> + Send + 'static,

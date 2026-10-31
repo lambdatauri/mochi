@@ -117,7 +117,7 @@ pub(crate) fn needed_artifacts(
     (needed, note)
 }
 
-fn plan_dto(
+pub(crate) fn plan_dto(
     needed: &[&'static PinnedArtifact],
     note: Option<&str>,
     destination: &Path,

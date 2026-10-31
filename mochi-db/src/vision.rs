@@ -19,6 +19,36 @@ use crate::{Database, DbError, JobOrigin};
 
 /// Settings key of the scene pack's switch. Off unless set.
 const ENABLED_KEY: &str = "scene_pack_enabled";
+/// Settings key of the verified scene-pack installation.
+const INSTALLATION_KEY: &str = "scene_pack_installation";
+
+/// The scene pack's files as set up and verified. Paths are relative: the
+/// model to the models folder, the runtime directory to the cache root, so
+/// both survive a folder move.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneInstallation {
+    pub model_artifact: String,
+    pub model_file: String,
+    pub runtime_artifact: String,
+    pub runtime_dir: String,
+    /// The ONNX Runtime library's file name inside `runtime_dir`.
+    pub library: String,
+    /// Every installed runtime file and its SHA-256, re-checked at launch.
+    /// When it was recorded is the settings row's UTC `updated_at`.
+    pub runtime_files: Vec<(String, String)>,
+}
+
+/// How far the scene pack has got through the library.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SceneCounts {
+    /// Images with an embedding for this build's scene model.
+    pub embedded: u64,
+    /// Queued or running embedding jobs.
+    pub pending: u64,
+    /// Previewed images with a retained location and no embedding.
+    pub missing: u64,
+}
 
 /// The stored payload of `vision_embedding` jobs.
 #[derive(Serialize, Deserialize)]
@@ -154,7 +184,133 @@ pub(crate) fn scene_tags_for(
     Ok(bytes.map_or_else(Vec::new, |bytes| scene_tags(&decode(&bytes))))
 }
 
+pub(crate) fn scene_installation(
+    connection: &Connection,
+) -> Result<Option<SceneInstallation>, DbError> {
+    let stored: Option<String> = connection
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [INSTALLATION_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    stored
+        .map(|value| {
+            serde_json::from_str(&value)
+                .map_err(|_| DbError::InvalidStoredValue("settings.scene_pack_installation"))
+        })
+        .transpose()
+}
+
+fn counts(connection: &Connection, model: EmbeddingModel<'_>) -> Result<SceneCounts, DbError> {
+    let count = |sql: &str| -> Result<u64, DbError> {
+        let value: i64 = connection.query_row(
+            sql,
+            params![model.identity, model.preprocess_version],
+            |row| row.get(0),
+        )?;
+        Ok(u64::try_from(value).unwrap_or(0))
+    };
+    Ok(SceneCounts {
+        embedded: count(
+            "SELECT COUNT(*) FROM asset_embeddings \
+             WHERE model_identity = ?1 AND preprocess_version = ?2",
+        )?,
+        pending: {
+            let value: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM jobs WHERE kind = ?1 AND state IN ('queued', 'running')",
+                [JobKind::VisionEmbedding.as_str()],
+                |row| row.get(0),
+            )?;
+            u64::try_from(value).unwrap_or(0)
+        },
+        missing: count(
+            "SELECT COUNT(DISTINCT p.asset_id) FROM previews p WHERE p.status = 'ready' \
+             AND EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = p.asset_id) \
+             AND NOT EXISTS (SELECT 1 FROM asset_embeddings e WHERE e.asset_id = p.asset_id \
+                 AND e.model_identity = ?1 AND e.preprocess_version = ?2)",
+        )?,
+    })
+}
+
+impl crate::PooledReader {
+    pub fn scene_pack_installation(&self) -> Result<Option<SceneInstallation>, DbError> {
+        scene_installation(self)
+    }
+
+    pub fn scene_pack_enabled(&self) -> Result<bool, DbError> {
+        scene_pack_enabled(self)
+    }
+
+    pub fn scene_counts(&self, model: EmbeddingModel<'_>) -> Result<SceneCounts, DbError> {
+        counts(self, model)
+    }
+}
+
 impl Database {
+    pub fn scene_pack_installation(&self) -> Result<Option<SceneInstallation>, DbError> {
+        scene_installation(&self.connection)
+    }
+
+    /// Record the verified installation, or forget it with `None`.
+    pub fn set_scene_pack_installation(
+        &mut self,
+        installation: Option<&SceneInstallation>,
+    ) -> Result<(), DbError> {
+        match installation {
+            Some(installation) => {
+                self.connection.execute(
+                    "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE \
+                     SET value = excluded.value, \
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                    params![INSTALLATION_KEY, serde_json::to_string(installation)?],
+                )?;
+            }
+            None => {
+                self.connection
+                    .execute("DELETE FROM settings WHERE key = ?1", [INSTALLATION_KEY])?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn scene_counts(&self, model: EmbeddingModel<'_>) -> Result<SceneCounts, DbError> {
+        counts(&self.connection, model)
+    }
+
+    /// **Remove** (plan §6.7): turn the pack off, cancel its queued jobs,
+    /// delete every scene embedding, forget the installation, and re-project
+    /// the affected images. Files on disk are the caller's to delete.
+    pub fn remove_scene_pack(&mut self) -> Result<(), DbError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let assets: BTreeSet<String> = {
+            let mut statement =
+                transaction.prepare("SELECT DISTINCT asset_id FROM asset_embeddings")?;
+            statement
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?
+        };
+        transaction.execute(
+            "UPDATE jobs SET state = 'cancelled', \
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+             WHERE kind = ?1 AND state = 'queued'",
+            [JobKind::VisionEmbedding.as_str()],
+        )?;
+        transaction.execute("DELETE FROM asset_embeddings", [])?;
+        transaction.execute(
+            "DELETE FROM settings WHERE key IN (?1, ?2)",
+            params![ENABLED_KEY, INSTALLATION_KEY],
+        )?;
+        if !assets.is_empty() {
+            mark_dirty(&transaction, &assets)?;
+            enqueue_drain(&transaction)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     /// Queue an embedding for every asset that has a ready preview, a
     /// retained location, and no embedding for `model`. Returns how many
     /// jobs were queued.
@@ -605,6 +761,66 @@ mod tests {
         let tags = ai_tags(&mut db, first);
         assert!(tags.contains(&"red aurora".to_owned()));
         assert!(tags.contains(&"green aurora".to_owned()));
+    }
+
+    #[test]
+    fn the_installation_record_round_trips_and_can_be_forgotten() {
+        let (mut db, _, _) = library();
+        assert_eq!(db.scene_pack_installation().unwrap(), None);
+        let installation = super::SceneInstallation {
+            model_artifact: "siglip2-base-patch16-256-onnx".to_owned(),
+            model_file: "vision_model.onnx".to_owned(),
+            runtime_artifact: "onnxruntime-1.31.1-linux-x64".to_owned(),
+            runtime_dir: "runtimes/onnxruntime-1.31.1-linux-x64".to_owned(),
+            library: "libonnxruntime.so.1.31.1".to_owned(),
+            runtime_files: vec![("libonnxruntime.so.1.31.1".to_owned(), "ab".repeat(32))],
+        };
+        db.set_scene_pack_installation(Some(&installation)).unwrap();
+        assert_eq!(db.scene_pack_installation().unwrap(), Some(installation));
+        db.set_scene_pack_installation(None).unwrap();
+        assert_eq!(db.scene_pack_installation().unwrap(), None);
+    }
+
+    #[test]
+    fn counts_follow_previews_jobs_and_embeddings() {
+        let (mut db, first, second) = library();
+        ready_preview(&db, first);
+        ready_preview(&db, second);
+        let counts = |db: &Database| db.scene_counts(MODEL).unwrap();
+        assert_eq!(
+            counts(&db),
+            super::SceneCounts {
+                embedded: 0,
+                pending: 0,
+                missing: 2
+            }
+        );
+        db.queue_missing_embeddings(MODEL, JobOrigin::User).unwrap();
+        assert_eq!(counts(&db).pending, 2);
+        store(&mut db, first, &[1.0, 0.0]).unwrap();
+        assert_eq!(counts(&db).embedded, 1);
+        assert_eq!(counts(&db).missing, 1);
+    }
+
+    #[test]
+    fn remove_deletes_results_cancels_jobs_and_clears_tags() {
+        let (mut db, first, second) = library();
+        ready_preview(&db, second);
+        db.set_scene_pack_enabled(true).unwrap();
+        scene(&mut db, first, "a photo of fireworks.");
+        db.queue_missing_embeddings(MODEL, JobOrigin::User).unwrap();
+        assert!(ai_tags(&mut db, first).contains(&"fireworks".to_owned()));
+
+        db.remove_scene_pack().unwrap();
+        assert!(!db.scene_pack_enabled().unwrap());
+        assert_eq!(db.scene_pack_installation().unwrap(), None);
+        let scene_model = EmbeddingModel {
+            identity: mochi_core::vision::SCENE_MODEL_IDENTITY,
+            preprocess_version: mochi_core::vision::VISION_PREPROCESS_VERSION,
+        };
+        assert!(!db.has_embedding(first, scene_model).unwrap());
+        assert!(jobs(&db).iter().all(|(_, state)| state == "cancelled"));
+        assert!(ai_tags(&mut db, first).is_empty());
     }
 
     #[test]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-start-scene-pack-install"
+description = "Enables the start_scene_pack_install command without any pre-configured scope."
+commands.allow = ["start_scene_pack_install"]
+
+[[permission]]
+identifier = "deny-start-scene-pack-install"
+description = "Denies the start_scene_pack_install command without any pre-configured scope."
+commands.deny = ["start_scene_pack_install"]

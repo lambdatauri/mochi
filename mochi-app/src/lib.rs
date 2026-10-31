@@ -17,6 +17,7 @@ pub mod plugins;
 mod preview;
 mod projection;
 mod scanning;
+mod scene_pack;
 mod sequences;
 pub mod shell;
 mod sources;
