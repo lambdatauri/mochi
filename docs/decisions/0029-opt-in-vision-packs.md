@@ -1,6 +1,6 @@
 # ADR 0029: Opt-in vision packs for scene tags, search, and animals
 
-Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU, and gate 2 fixed the aurora cutoff; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
+Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU; gate 2 fixed the aurora cutoff and the first scene concept set; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
 
 ## Context
 
@@ -93,7 +93,44 @@ A pack is offered on a platform only after:
 - **The scene pack tags `aurora` at a probability of 0.021 or more.** The 8 misses are very faint glows. Catching them needs a second prompt or a probe trained by the developers and shipped with Mochi; training on a user's labels inside the app stays out of scope.
 - The `green aurora` (0.036) and `red aurora` (about 0.10–0.16) cutoffs rest on the Codex labels only (121 green, 27 red), where they separated cleanly. Owner labels from a red-aurora night would confirm them.
 
-The rest of gate 2 (scene concept set, animal crops) and gate 3 are open.
+**Gate 2, scene concept set.** The whole library (119,006 previews) was embedded with ViT-B/16-256 in 580 s on the owner's GPU. The owner labelled 14 candidate tags in two rounds, 621 labels in all. Each tag used the prompt "a photo of {subject}.".
+
+- **Round 1:** 24 images per tag, spread from the top of the score ranking into the tail.
+- **Round 2:** 24 images per kept tag around a provisional cutoff, in shuffled order with the cutoff hidden.
+
+How the cutoffs were set:
+
+- Each tag's labels were sorted by score into bands of 6.
+- Each band's yes-rate was weighted by the number of library images in that band.
+- The cutoff is the lowest band edge that keeps estimated precision at 0.90 or more.
+- Recall is counted only down to the lowest labelled score. The images below it were never sampled.
+- Each band rests on 6 labels, so the estimates are rough.
+
+| Tag | Cutoff | Precision | Recall in labelled range | Images tagged |
+|---|---|---|---|---|
+| baseball | 0.0017 | 0.98 | 1.00 | 439 |
+| bird | 0.0003 | 0.97 | 1.00 | 5,202 |
+| city skyline at night | 0.023 | 1.00 | 0.66 | 20,001 |
+| fireworks | 0.012 | 0.97 | 0.58 | 485 |
+| milky way | 0.061 | 0.95 | 0.49 | 2,867 |
+| construction cranes | 0.0025 | 1.00 | 0.44 | 670 |
+| waterfall | 0.063 | 1.00 | 0.27 | 490 |
+| mammal | 0.017 | 1.00 | 0.27 | 602 |
+| lake | 0.026 | 1.00 | 0.22 | 2,382 |
+| moon | 0.31 | 1.00 | 0.13 | 1,905 |
+| solar eclipse | 0.37 | 0.91 | 0.08 | 1,827 |
+
+- **The first concept set ships these 11 tags plus the three aurora tags, with precision-first cutoffs.** A tag that is missing is acceptable; a tag that is often wrong is not.
+- **Solar eclipse is scored against look-alikes.** Its score is its softmax share against "a crescent moon", "a full moon", "the sun", and "the moon behind clouds". This raised its round-1 AUC from 0.935 to 0.991, because crescent moons had scored as eclipses.
+- **Dropped:**
+  - **Star trails:** light painting, aircraft and satellite streaks, and car trails scored as high as real star trails.
+  - **Meteor:** single streaks are indistinguishable from satellites.
+  - **River:** its cutoff fell to about zero and would tag 30,547 images. It needs its own review before it ships.
+  - Look-alike prompts made star trails and meteor worse.
+- **Low recall comes from a mixed middle band.** For moon, solar eclipse, lake, waterfall, and mammal, matches and non-matches score alike across thousands of images, so no cutoff separates them. Raising recall needs another method, for example several prompts per tag or small classifiers shipped with Mochi.
+- **The animal-pack trigger needs its own cutoff.** At the mammal tag's cutoff, most mammals never reach the detector. The trigger must use a low, recall-oriented score across the animal concepts and let the detector decide. It is chosen separately from the tag cutoffs.
+
+Gate 2 is partly met: the scene pack's tags are precise, but five of them miss most matches. The animal crops for gate 2, and gate 3, are open.
 
 ## Consequences
 
@@ -102,4 +139,5 @@ The rest of gate 2 (scene concept set, animal crops) and gate 3 are open.
 - The trimmed downloads are estimates (scene pack about 0.2–0.75 GB, animal pack about 1 GB); they are measured when the ONNX artifacts are built.
 - Open questions:
   - Whether Bonsai tags and categories stay visible when the scene pack is on, and whether categories come from the scene pack.
-  - The exact concept set and the regional name table.
+  - The regional name table.
+  - How to raise recall for the low-recall tags. Classifiers trained on these labels come from the owner's photos, and whether they generalise to other libraries is untested.
