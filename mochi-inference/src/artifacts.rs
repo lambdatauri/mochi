@@ -182,6 +182,68 @@ pub const CATALOG: [PinnedArtifact; 7] = [
     },
 ];
 
+/// The scene pack's files (plan §6.7, ADR 0029): the image encoder and the
+/// ONNX Runtime CPU build for each target. Kept apart from [`CATALOG`] so
+/// Bonsai's setup never downloads them. If onnx-community removes the model,
+/// an identical copy is archived and can be served under the same hash.
+pub const SCENE_CATALOG: [PinnedArtifact; 3] = [
+    PinnedArtifact {
+        id: "siglip2-base-patch16-256-onnx",
+        kind: ArtifactKind::Model,
+        backend: None,
+        target: None,
+        system_libraries: &[],
+        file_name: "vision_model.onnx",
+        byte_length: 371_992_072,
+        sha256: "f5cb16728a704703f05516ded628397e11dbca4de2eb5db04b0c0bcee988aa7a",
+        description: "SigLIP 2 scene model (ONNX)",
+        url: "https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX/resolve/d1114256522a37ffa257a0a58017348ab0058db2/onnx/vision_model.onnx",
+    },
+    PinnedArtifact {
+        id: "onnxruntime-1.31.1-win-x64",
+        kind: ArtifactKind::Runtime,
+        backend: Some(Backend::Cpu),
+        target: Some(RuntimeTarget::WindowsX64),
+        system_libraries: &[],
+        file_name: "onnxruntime-win-x64-1.31.1.zip",
+        byte_length: 82_929_944,
+        sha256: "5869e26bb25314375f2d5ef1877e3ea06b1543d6c710e6e4a1ec2f7177ab4b2c",
+        description: "ONNX Runtime for CPU",
+        url: "https://github.com/microsoft/onnxruntime/releases/download/v1.31.1/onnxruntime-win-x64-1.31.1.zip",
+    },
+    PinnedArtifact {
+        id: "onnxruntime-1.31.1-linux-x64",
+        kind: ArtifactKind::Runtime,
+        backend: Some(Backend::Cpu),
+        target: Some(RuntimeTarget::LinuxX64),
+        system_libraries: &[],
+        file_name: "onnxruntime-linux-x64-1.31.1.tgz",
+        byte_length: 11_413_655,
+        sha256: "c849e36a1ef3e22d4ff217b9d1ce4a3cf5b9467b975610913ae959ad5b16bdc9",
+        description: "ONNX Runtime for CPU",
+        url: "https://github.com/microsoft/onnxruntime/releases/download/v1.31.1/onnxruntime-linux-x64-1.31.1.tgz",
+    },
+];
+
+/// The ONNX Runtime library inside the pinned archive for `target`, which
+/// the vision worker loads.
+#[must_use]
+pub const fn scene_runtime_library(target: RuntimeTarget) -> &'static str {
+    match target {
+        RuntimeTarget::WindowsX64 => "onnxruntime-win-x64-1.31.1/lib/onnxruntime.dll",
+        RuntimeTarget::LinuxX64 => "onnxruntime-linux-x64-1.31.1/lib/libonnxruntime.so.1.31.1",
+    }
+}
+
+/// The scene pack's pinned files that belong on `target`.
+pub fn scene_catalog_for(
+    target: Option<RuntimeTarget>,
+) -> impl Iterator<Item = &'static PinnedArtifact> {
+    SCENE_CATALOG
+        .iter()
+        .filter(move |artifact| artifact.runs_on(target))
+}
+
 impl PinnedArtifact {
     /// Whether this file belongs on `target`; the model files belong everywhere.
     #[must_use]
@@ -604,6 +666,37 @@ mod tests {
             }
         }
         builder.into_inner().unwrap().finish().unwrap();
+    }
+
+    #[test]
+    fn the_scene_catalog_is_separate_and_complete() {
+        use super::{SCENE_CATALOG, scene_catalog_for, scene_runtime_library};
+        assert!(
+            SCENE_CATALOG
+                .iter()
+                .all(|artifact| artifact.sha256.len() == 64)
+        );
+        // Bonsai's setup never sees scene files, and ids never collide.
+        for scene in &SCENE_CATALOG {
+            assert!(CATALOG.iter().all(|artifact| artifact.id != scene.id));
+            assert!(catalog_for(scene.target).all(|artifact| artifact.id != scene.id));
+        }
+        for target in [RuntimeTarget::WindowsX64, RuntimeTarget::LinuxX64] {
+            let files: Vec<_> = scene_catalog_for(Some(target)).map(|a| a.kind).collect();
+            assert_eq!(
+                files,
+                [ArtifactKind::Model, ArtifactKind::Runtime],
+                "{target:?}"
+            );
+            let runtime = scene_catalog_for(Some(target))
+                .find(|a| a.kind == ArtifactKind::Runtime)
+                .unwrap();
+            let folder = runtime
+                .file_name
+                .trim_end_matches(".zip")
+                .trim_end_matches(".tgz");
+            assert!(scene_runtime_library(target).starts_with(folder));
+        }
     }
 
     #[test]

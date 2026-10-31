@@ -3,9 +3,12 @@
 //!
 //! ```sh
 //! ORT_DYLIB_PATH=/path/to/libonnxruntime.so.1.31.1 \
-//! MOCHI_VISION_MODEL=/path/to/siglip2-b16-256-image.onnx \
+//! MOCHI_VISION_MODEL=/path/to/vision_model.onnx \
 //! cargo test -p mochi-vision-worker --test parity -- --ignored
 //! ```
+//!
+//! `vision_model.onnx` is the pinned scene-pack model
+//! (`mochi_inference::artifacts::SCENE_CATALOG`).
 
 use std::path::{Path, PathBuf};
 

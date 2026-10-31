@@ -19,10 +19,11 @@ pub const VISION_IMAGE_SIZE: u32 = 256;
 /// Length of one image embedding.
 pub const VISION_EMBEDDING_DIMS: usize = 768;
 
-/// The scene model: SigLIP 2 ViT-B/16 at 256 pixels, open_clip's `webli`
-/// weights exported to ONNX in single precision. Part of every stored
-/// embedding's key.
-pub const SCENE_MODEL_IDENTITY: &str = "siglip2-vit-b16-256@open_clip-3.3.0-webli:onnx-fp32";
+/// The scene model: SigLIP 2 ViT-B/16 at 256 pixels, Google's Apache-2.0
+/// weights as onnx-community's single-precision ONNX export at a pinned
+/// revision. It reproduces open_clip's `webli` embeddings, on which the
+/// cutoffs were measured (ADR 0029). Part of every stored embedding's key.
+pub const SCENE_MODEL_IDENTITY: &str = "onnx-community/siglip2-base-patch16-256-ONNX@d1114256522a37ffa257a0a58017348ab0058db2:onnx/vision_model.onnx";
 
 /// Embed one cached preview. The input is read-only; the worker writes
 /// nothing.

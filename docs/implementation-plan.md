@@ -611,7 +611,7 @@ AI features are opt-in packs (ADR 0029). Mochi indexes, previews, and searches t
 
 Turning a pack off hides its tags through the §6.5 projection and keeps its stored results, so turning it on again needs no re-run. **Remove** deletes its artifacts and results.
 
-**Runtime.** The scene and animal models run in ONNX Runtime inside `mochi-vision-worker`, a supervised process that talks newline-delimited JSON over stdio and is restarted after a crash, like the LibRaw worker. It is never linked into the Tauri process. The CPU execution provider is always available; a GPU provider is offered only after its own native gate. Models and the ONNX Runtime library are pinned and verified as runtime artifacts (§6.3).
+**Runtime.** The scene and animal models run in ONNX Runtime inside `mochi-vision-worker`, a supervised process that talks newline-delimited JSON over stdio and is restarted after a crash, like the LibRaw worker. It is never linked into the Tauri process. The CPU execution provider is always available; a GPU provider is offered only after its own native gate. Models and the ONNX Runtime library are pinned and verified as runtime artifacts (§6.3): the scene model comes from onnx-community's export of `google/siglip2-base-patch16-256` at a pinned revision, with an identical archived copy as a fallback, and ONNX Runtime is Microsoft's official CPU build (ADR 0029).
 
 **Scene pack.**
 

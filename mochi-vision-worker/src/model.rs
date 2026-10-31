@@ -10,9 +10,10 @@ use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
 
-/// Input and output names of the exported image encoder.
-const INPUT: &str = "pixels";
-const OUTPUT: &str = "embedding";
+/// Input and output names of onnx-community's export of the image encoder
+/// (`onnx/vision_model.onnx`). Its pooled output is not normalized.
+const INPUT: &str = "pixel_values";
+const OUTPUT: &str = "pooler_output";
 
 /// Embeds one preprocessed image.
 pub trait Embedder {
@@ -85,9 +86,8 @@ fn inference(message: &str) -> VisionFailure {
     }
 }
 
-/// Check the embedding's length and scale it to unit length. The exported
-/// model already normalizes; doing it again keeps stored vectors comparable
-/// even if a model export does not.
+/// Check the embedding's length and scale it to unit length, as open_clip
+/// does; the exported model returns the pooled output unscaled.
 fn normalized(values: &[f32]) -> Result<Vec<f32>, VisionFailure> {
     if values.len() != VISION_EMBEDDING_DIMS || values.iter().any(|value| !value.is_finite()) {
         return Err(inference("the scene model returned an unexpected output"));

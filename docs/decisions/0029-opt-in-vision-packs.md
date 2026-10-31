@@ -22,6 +22,11 @@ An experiment outside the repository (private outputs with the owner's data; scr
   - **Descriptions:** the existing Bonsai profile (§6.1–6.6), unchanged.
 - Mochi indexes, previews, and searches by text with no pack enabled.
 - **Runtime.** Vision models run in ONNX Runtime inside a supervised `mochi-vision-worker` process, like the LibRaw worker: newline-delimited JSON over stdio, restarted after a crash, never linked into the Tauri process. CPU is always available; GPU execution providers are added only after their own native gate. Models and the ONNX Runtime library are pinned and verified like the `llama.cpp` runtime.
+- **Model source.** The scene model is downloaded directly from onnx-community's ONNX export of `google/siglip2-base-patch16-256` (`onnx/vision_model.onnx`):
+  - pinned at revision `d1114256522a37ffa257a0a58017348ab0058db2`, 371,992,072 bytes, SHA-256 `f5cb1672…a7a`;
+  - it reproduces the open_clip embeddings the cutoffs were measured on (cosine 0.99999–1.0 on the parity fixtures), so Mochi hosts nothing;
+  - an identical copy is archived in the private `lambdatauri/mochi-artifacts` repository; if the source disappears, that copy is published with its licence and a notice and served under the same hash.
+- **Runtime source.** ONNX Runtime is Microsoft's official 1.31.1 CPU build for Windows x64 and Linux x64, pinned by size and SHA-256. Its MIT licence and third-party notices ship with it.
 - **Storage.** One embedding per logical asset and model, half precision, in SQLite. Search by meaning compares a query embedding with every stored embedding in memory (768 values per image, about 180 MB for 119k images). No vector database.
 - **Tags from stored scores.** A versioned concept set lists each tag's prompt and cutoff. Tags are derived in the §6.5 projection with the AI origin, so a cutoff or prompt change re-scores stored embeddings without running the image model. User edits and vocabulary rules apply as for every AI tag.
 - **Aurora moves to the scene pack** as `aurora`, `green aurora`, and `red aurora`. The Bonsai `aurora` question plugin stays available until the scene pack ships; while both are enabled, the plugin's tags are hidden. The `moon` computed plugin is unchanged.
@@ -43,7 +48,7 @@ A pack is offered on a platform only after:
 3. Licence review:
    - **MegaDetector v5** weights are MIT, but the model is built on Ultralytics YOLOv5 (AGPL-3.0). If running the exported model is not clearly free of AGPL obligations, replace the detector with a permissively licensed one before shipping.
    - **BioCLIP 2** weights are MIT; the species names and text embeddings come from TreeOfLife-200M, whose source data carry mixed licences.
-   - **SigLIP 2** is Apache-2.0.
+   - **SigLIP 2** is Apache-2.0. Google's weights are Apache-2.0 with no notice file or extra terms; onnx-community's conversion states no licence of its own, so the review records that the downloaded file is a format conversion of the Apache-2.0 model.
 
 ## Gate results
 
@@ -131,6 +136,16 @@ How the cutoffs were set:
 - **The animal-pack trigger needs its own cutoff.** At the mammal tag's cutoff, most mammals never reach the detector. The trigger must use a low, recall-oriented score across the animal concepts and let the detector decide. It is chosen separately from the tag cutoffs.
 
 Gate 2 is partly met: the scene pack's tags are precise, but five of them miss most matches. The animal crops for gate 2, and gate 3, are open.
+
+## Implementation notes
+
+First code for the scene pack (`mochi-vision-worker`, migration 0017, `mochi-core::scene`):
+
+- **Worker.** `ort` 2.0.0-rc.14 with `load-dynamic`: no ONNX Runtime binary is fetched or linked at build time, and the worker loads the verified library at start. Previews are decoded and resized in pure Rust (`image`, `fast_image_resize` Catmull-Rom), with no `unsafe` code in Mochi. The worker matches open_clip with PyTorch at cosine 0.9996 or better on public test photographs.
+- **Speed.** An optimized worker embeds a 1536-pixel preview in about 0.13 s on 4 threads. An unoptimized debug build is about 6 times slower, because of the image resize; development launches use a release worker.
+- **Storage.** Embeddings are stored as half-precision floats keyed by the model identity above. Prompt vectors for the 18 prompts are exported once from the text encoder (`scripts/export_scene_concepts.py`) and embedded in Mochi, so tags need no text model at run time. Rust scores match the Python reference to within 0.1%.
+- **Projection bug.** No handler was registered for `search_projection` jobs, so rebuilds queued by vocabulary rules and plugin switches never ran: the owner's library had 632 stale assets. The fix registers one, and startup resumes interrupted rebuilds.
+- **Not yet built.** The scene pack's download, verification, and settings (M2's install flow and M5). Until then, debug builds can point at a runtime and model on disk with `MOCHI_DEV_VISION_RUNTIME` and `MOCHI_DEV_VISION_MODEL`.
 
 ## Consequences
 
