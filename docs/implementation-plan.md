@@ -622,7 +622,7 @@ Turning a pack off hides its tags through the §6.5 projection and keeps its sto
 
 **Animal pack.**
 
-- Candidates are assets whose scene scores for animal concepts pass a cutoff. The detector runs only on them.
+- Candidates are assets whose scene scores for animal concepts pass a low, recall-oriented trigger cutoff, chosen separately from the tag cutoffs. The detector runs only on them and decides (ADR 0029).
 - Boxes with confidence ≥ 0.5 are cropped and classified against the species table, excluding taxa too small to photograph.
 - Below a species score of about 0.5, the broader name is tagged ("bird", "deer"). Tags use regional common names.
 - A **place** on a folder or group selects the prior. A captive place's species list boosts its species without excluding others; a wild place applies a regional range filter.
