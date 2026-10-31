@@ -724,6 +724,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if dev_scene_pack.is_some() {
         let queued = writer.call_blocking(|db| {
+            db.set_scene_pack_enabled(true)?;
             db.queue_missing_embeddings(crate::SCENE_MODEL, mochi_db::JobOrigin::Automatic)
         });
         match queued {

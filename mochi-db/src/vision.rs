@@ -2,13 +2,23 @@
 //! job queue and the `asset_embeddings` store. Tags are derived from stored
 //! embeddings when the projection is built.
 
+use std::collections::BTreeSet;
+
 use half::f16;
 use mochi_core::JobKind;
-use rusqlite::{Connection, OptionalExtension, params};
+use mochi_core::plugins::AURORA;
+use mochi_core::scene::scene_tags;
+use mochi_core::vision::{SCENE_MODEL_IDENTITY, VISION_PREPROCESS_VERSION};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::annotations::refresh;
+use crate::projection_queue::{enqueue_drain, mark_dirty};
 use crate::{Database, DbError, JobOrigin};
+
+/// Settings key of the scene pack's switch. Off unless set.
+const ENABLED_KEY: &str = "scene_pack_enabled";
 
 /// The stored payload of `vision_embedding` jobs.
 #[derive(Serialize, Deserialize)]
@@ -113,6 +123,37 @@ fn decode(bytes: &[u8]) -> Vec<f32> {
         .collect()
 }
 
+pub(crate) fn scene_pack_enabled(connection: &Connection) -> Result<bool, DbError> {
+    let stored: Option<String> = connection
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [ENABLED_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored.as_deref() == Some("true"))
+}
+
+/// The scene tags of an asset's embedding for this build's scene model, or
+/// none while the scene pack is off.
+pub(crate) fn scene_tags_for(
+    connection: &Connection,
+    asset: &str,
+) -> Result<Vec<&'static str>, DbError> {
+    if !scene_pack_enabled(connection)? {
+        return Ok(Vec::new());
+    }
+    let bytes: Option<Vec<u8>> = connection
+        .query_row(
+            "SELECT vector FROM asset_embeddings WHERE asset_id = ?1 \
+             AND model_identity = ?2 AND preprocess_version = ?3",
+            params![asset, SCENE_MODEL_IDENTITY, VISION_PREPROCESS_VERSION],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(bytes.map_or_else(Vec::new, |bytes| scene_tags(&decode(&bytes))))
+}
+
 impl Database {
     /// Queue an embedding for every asset that has a ready preview, a
     /// retained location, and no embedding for `model`. Returns how many
@@ -203,6 +244,46 @@ impl Database {
                 duration_ms
             ],
         )?;
+        refresh(&transaction, &asset)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn scene_pack_enabled(&self) -> Result<bool, DbError> {
+        scene_pack_enabled(&self.connection)
+    }
+
+    /// Turn the scene pack's tags on or off. Images with an embedding, and
+    /// images whose aurora plugin tags it replaces, are re-projected; nothing
+    /// is queued or computed.
+    pub fn set_scene_pack_enabled(&mut self, enabled: bool) -> Result<(), DbError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if scene_pack_enabled(&transaction)? != enabled {
+            transaction.execute(
+                "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE \
+                 SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                params![ENABLED_KEY, if enabled { "true" } else { "false" }],
+            )?;
+            let assets: BTreeSet<String> = {
+                let mut statement = transaction.prepare(
+                    "SELECT asset_id FROM asset_embeddings \
+                     WHERE model_identity = ?1 AND preprocess_version = ?2 \
+                     UNION SELECT asset_id FROM plugin_results WHERE plugin_id = ?3",
+                )?;
+                statement
+                    .query_map(
+                        params![SCENE_MODEL_IDENTITY, VISION_PREPROCESS_VERSION, AURORA.id],
+                        |row| row.get(0),
+                    )?
+                    .collect::<Result<_, _>>()?
+            };
+            if !assets.is_empty() {
+                mark_dirty(&transaction, &assets)?;
+                enqueue_drain(&transaction)?;
+            }
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -386,6 +467,144 @@ mod tests {
             store(&mut db, Uuid::new_v4(), &[1.0]),
             Err(DbError::UnknownAsset)
         ));
+    }
+
+    /// A prompt's own vector as an image embedding: the image "looks
+    /// exactly like" that prompt.
+    fn looks_like(prompt: &str) -> Vec<f32> {
+        let bytes = include_bytes!("../../mochi-core/src/scene/prompts-v1.f32");
+        let row = mochi_core::scene::PROMPTS
+            .iter()
+            .position(|p| *p == prompt)
+            .unwrap();
+        let dims = mochi_core::vision::VISION_EMBEDDING_DIMS;
+        bytes[row * dims * 4..(row + 1) * dims * 4]
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect()
+    }
+
+    fn scene(db: &mut Database, asset: Uuid, prompt: &str) {
+        db.record_embedding(
+            asset,
+            &NewEmbedding {
+                model: EmbeddingModel {
+                    identity: mochi_core::vision::SCENE_MODEL_IDENTITY,
+                    preprocess_version: mochi_core::vision::VISION_PREPROCESS_VERSION,
+                },
+                vector: &looks_like(prompt),
+                preview_sha256: None,
+                duration_ms: 1,
+            },
+        )
+        .unwrap();
+    }
+
+    fn ai_tags(db: &mut Database, asset: Uuid) -> Vec<String> {
+        while db.drain_projection_dirty(10).unwrap() > 0 {}
+        let mut statement = db
+            .connection
+            .prepare(
+                "SELECT k.normalized FROM asset_keywords a JOIN keywords k ON k.id = a.keyword_id \
+                 WHERE a.asset_id = ?1 AND a.origin = 'loupe_ai' ORDER BY k.normalized",
+            )
+            .unwrap();
+        statement
+            .query_map([asset.to_string()], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn scene_tags_need_no_analysis_and_follow_the_switch() {
+        let (mut db, first, second) = library();
+        scene(&mut db, first, "a photo of fireworks.");
+        // Off by default: the embedding is stored but shows nothing.
+        assert!(!db.scene_pack_enabled().unwrap());
+        assert!(ai_tags(&mut db, first).is_empty());
+
+        db.set_scene_pack_enabled(true).unwrap();
+        assert!(ai_tags(&mut db, first).contains(&"fireworks".to_owned()));
+        assert_eq!(db.search_assets("fireworks", None, 10).unwrap().len(), 1);
+        // Stored while on, a new embedding projects at once.
+        scene(&mut db, second, "a photo of a baseball game.");
+        assert!(ai_tags(&mut db, second).contains(&"baseball".to_owned()));
+
+        db.set_scene_pack_enabled(false).unwrap();
+        assert!(ai_tags(&mut db, first).is_empty());
+        assert!(ai_tags(&mut db, second).is_empty());
+    }
+
+    #[test]
+    fn user_edits_win_over_scene_tags() {
+        let (mut db, first, _) = library();
+        db.set_scene_pack_enabled(true).unwrap();
+        scene(&mut db, first, "a photo of fireworks.");
+        db.edit_asset_tags(
+            first,
+            &crate::TagEdits {
+                remove: vec!["fireworks".to_owned()],
+                ..crate::TagEdits::default()
+            },
+        )
+        .unwrap();
+        assert!(!ai_tags(&mut db, first).contains(&"fireworks".to_owned()));
+    }
+
+    #[test]
+    fn the_scene_pack_replaces_the_aurora_plugins_tags() {
+        let (mut db, first, _) = library();
+        crate::test_support::analyze(
+            &mut db,
+            first,
+            &["aurora borealis", "night sky", "stars", "snow", "trees"],
+            &["nature"],
+        );
+        let scores = [("aurora", 0.95), ("green", 0.99), ("red", 0.9)]
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), *v))
+            .collect();
+        db.record_plugin_result(first, "aurora", "bonsai-27b-q1", &scores, 3200)
+            .unwrap();
+        assert!(ai_tags(&mut db, first).contains(&"red aurora".to_owned()));
+
+        // On, with an image the scene pack finds no aurora in (a real cat
+        // photo's embedding): the plugin's colour tags go and none replace them.
+        let reference: serde_json::Value = serde_json::from_str(include_str!(
+            "../../mochi-vision-worker/tests/fixtures/reference.json"
+        ))
+        .unwrap();
+        let cat: Vec<f32> = reference["embeddings"]["chelsea"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_f64().unwrap() as f32)
+            .collect();
+        db.record_embedding(
+            first,
+            &NewEmbedding {
+                model: EmbeddingModel {
+                    identity: mochi_core::vision::SCENE_MODEL_IDENTITY,
+                    preprocess_version: mochi_core::vision::VISION_PREPROCESS_VERSION,
+                },
+                vector: &cat,
+                preview_sha256: None,
+                duration_ms: 1,
+            },
+        )
+        .unwrap();
+        db.set_scene_pack_enabled(true).unwrap();
+        let tags = ai_tags(&mut db, first);
+        assert!(!tags.iter().any(|tag| tag.ends_with(" aurora")), "{tags:?}");
+        // Bonsai's own tags stay.
+        assert!(tags.contains(&"aurora borealis".to_owned()));
+
+        // Off again: the plugin's tags return without a new model run.
+        db.set_scene_pack_enabled(false).unwrap();
+        let tags = ai_tags(&mut db, first);
+        assert!(tags.contains(&"red aurora".to_owned()));
+        assert!(tags.contains(&"green aurora".to_owned()));
     }
 
     #[test]

@@ -12,6 +12,7 @@ mod paths;
 pub mod plugins;
 pub mod preview;
 mod scan;
+pub mod scene;
 pub mod sequences;
 pub mod theme;
 pub mod vision;

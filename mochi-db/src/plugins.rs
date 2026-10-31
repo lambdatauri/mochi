@@ -6,7 +6,9 @@
 use std::collections::BTreeSet;
 
 use mochi_core::JobKind;
-use mochi_core::plugins::{ELONGATION, PLUGINS, Plugin, PluginKind, Scores, moon_elongation};
+use mochi_core::plugins::{
+    AURORA, ELONGATION, PLUGINS, Plugin, PluginKind, Scores, moon_elongation,
+};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -110,8 +112,11 @@ pub(crate) fn plugin_tags(
          WHERE asset_id = ?1 AND plugin_id = ?2 AND result_version = ?3 \
          ORDER BY completed_at DESC LIMIT 1",
     )?;
+    // The scene pack tags auroras itself (ADR 0029); while it is on, the
+    // question plugin's colour tags would only duplicate them.
+    let scene_pack = crate::vision::scene_pack_enabled(connection)?;
     for plugin in enabled_plugins(connection)? {
-        if !plugin.triggered_by(ai_tags) {
+        if !plugin.triggered_by(ai_tags) || (scene_pack && plugin.id == AURORA.id) {
             continue;
         }
         let scores: Option<String> = latest

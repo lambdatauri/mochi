@@ -354,6 +354,12 @@ pub(crate) fn load_layers(
         }
         None => None,
     };
+    // Scene-pack tags need no analysis: they come from the image embedding.
+    for tag in crate::vision::scene_tags_for(connection, asset)? {
+        if !layers.ai_tags.iter().any(|existing| existing == tag) {
+            layers.ai_tags.push(tag.to_owned());
+        }
+    }
     layers.description_override = connection
         .query_row(
             "SELECT description FROM asset_description_overrides WHERE asset_id = ?1",
