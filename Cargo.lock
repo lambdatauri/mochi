@@ -2283,6 +2283,7 @@ dependencies = [
  "fast_image_resize",
  "image",
  "mochi-core",
+ "mochi-inference",
  "mochi-platform",
  "ort",
  "serde_json",

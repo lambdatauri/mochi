@@ -17,4 +17,6 @@ serde_json = "1.0"
 thiserror.workspace = true
 
 [dev-dependencies]
+# The end-to-end test downloads and installs the pinned scene pack.
+mochi-inference = { path = "../mochi-inference" }
 tempfile = "3.27"
