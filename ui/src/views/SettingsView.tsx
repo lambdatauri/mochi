@@ -19,7 +19,6 @@ import { useToast } from "../components/Toast";
 import { formatBytes, formatCount, plural } from "../format";
 import type { Theme } from "../types/settings";
 import { useSettings } from "../useSettings";
-import { AnimalPackSection } from "./AnimalPackSection";
 import { ScenePackSection } from "./ScenePackSection";
 
 const themes: { value: Theme; label: string }[] = [
@@ -644,7 +643,7 @@ export function SettingsView() {
     <h1>Settings</h1>
     <Appearance />
     <ScenePackSection />
-    <AnimalPackSection />
+    {/* Animal pack hidden until gate 2 and naming fixes land (see issue). AnimalPackSection stays tested. */}
     <ModelSection setup={setup} download={download} />
     <HardwareSection setup={setup} download={download} />
     <PluginsSection />
