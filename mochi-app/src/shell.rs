@@ -77,6 +77,8 @@ pub struct AppState {
     pending_locations: Arc<Mutex<HashMap<Uuid, PathBuf>>>,
     cache: PreviewCache,
     shutdown: ShutdownTrigger,
+    /// The scene pack's worker and setup (ADR 0029).
+    pub(crate) scene: Arc<crate::scene_pack::ScenePack>,
 }
 
 pub(crate) type CommandResult<T> = Result<T, String>;
@@ -679,6 +681,28 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
             monitor.clone(),
         )),
     )?;
+    // Rebuilds projections that rules and switches mark dirty (plan §6.5).
+    runner.register(
+        JobKind::SearchProjection,
+        1,
+        Arc::new(crate::ProjectionJobHandler::new(writer.clone())),
+    )?;
+    // The scene pack (ADR 0029): its jobs always have a handler, whose
+    // embedder stays empty until the installed pack passes its self-test.
+    let scene = Arc::new(crate::scene_pack::ScenePack::new(
+        ai_paths.models_dir.clone(),
+        ai_paths.cache_root.clone(),
+    ));
+    runner.register(
+        JobKind::VisionEmbedding,
+        // One worker process; ONNX Runtime parallelizes inside it.
+        1,
+        Arc::new(crate::VisionEmbeddingJobHandler::new(
+            writer.clone(),
+            cache.clone(),
+            scene.embedder(),
+        )),
+    )?;
     let cancel_writer = writer.clone();
     runner.set_cancel_callback(move |claim, now| {
         let writer = cancel_writer.clone();
@@ -693,6 +717,14 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     });
     let control = runner.control();
     let waker = runner.waker();
+    // A drain cut short by a crash or quit leaves assets dirty.
+    if !matches!(
+        writer.call_blocking(|db| db.resume_projection()),
+        Ok(Ok(()))
+    ) {
+        tracing::warn!("could not resume the search index rebuild");
+    }
+    start_scene_pack(&writer, &scene, &waker);
     let paused = writer
         .call_blocking(|db| db.settings())
         .ok()
@@ -751,7 +783,56 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         pending_locations: Arc::default(),
         cache,
         shutdown,
+        scene,
     })
+}
+
+/// Check the installed scene pack and start its worker, off the startup
+/// path: hashing its runtime and the self-test take a moment. Debug builds
+/// may instead use the files named by `MOCHI_DEV_VISION_RUNTIME` and
+/// `MOCHI_DEV_VISION_MODEL`, which also turn the pack on and queue every
+/// image.
+fn start_scene_pack(
+    writer: &DatabaseWriter,
+    scene: &Arc<crate::scene_pack::ScenePack>,
+    waker: &JobWaker,
+) {
+    let (writer, scene, waker) = (writer.clone(), scene.clone(), waker.clone());
+    let spawned = std::thread::Builder::new()
+        .name("scene-pack-start".to_owned())
+        .spawn(move || {
+            #[cfg(debug_assertions)]
+            if let Some((runtime, model)) = crate::vision::dev_scene_pack() {
+                if let Err(message) = scene.start(&runtime, &model) {
+                    tracing::warn!(%message, "development scene pack failed its self-test");
+                    return;
+                }
+                let queued = writer.call_blocking(|db| {
+                    db.set_scene_pack_enabled(true)?;
+                    db.queue_missing_embeddings(crate::SCENE_MODEL, mochi_db::JobOrigin::Automatic)
+                });
+                match queued {
+                    Ok(Ok(queued)) => tracing::info!(queued, "development scene pack enabled"),
+                    _ => tracing::warn!("could not queue scene embeddings"),
+                }
+                waker.wake();
+                return;
+            }
+            match writer.call_blocking(|db| db.scene_pack_installation()) {
+                Ok(Ok(Some(installation))) => match scene.activate(&installation) {
+                    Ok(()) => {
+                        tracing::info!("scene pack ready");
+                        waker.wake();
+                    }
+                    Err(message) => tracing::warn!(%message, "scene pack check failed"),
+                },
+                Ok(Ok(None)) => {}
+                _ => tracing::warn!("could not read the scene pack installation"),
+            }
+        });
+    if spawned.is_err() {
+        tracing::warn!("could not start the scene pack check");
+    }
 }
 
 /// The cache and models folders chosen in Settings, or the platform
@@ -851,6 +932,14 @@ pub fn run() {
             ai_downloads::get_download_status,
             ai_downloads::start_ai_download,
             ai_downloads::cancel_ai_download,
+            crate::scene_pack::get_scene_pack,
+            crate::scene_pack::get_scene_pack_plan,
+            crate::scene_pack::get_scene_pack_install_status,
+            crate::scene_pack::start_scene_pack_install,
+            crate::scene_pack::cancel_scene_pack_install,
+            crate::scene_pack::set_scene_pack_enabled,
+            crate::scene_pack::run_scene_pack,
+            crate::scene_pack::remove_scene_pack,
             storage::get_storage,
             storage::plan_storage_move,
             storage::start_storage_move,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-run-scene-pack"
+description = "Enables the run_scene_pack command without any pre-configured scope."
+commands.allow = ["run_scene_pack"]
+
+[[permission]]
+identifier = "deny-run-scene-pack"
+description = "Denies the run_scene_pack command without any pre-configured scope."
+commands.deny = ["run_scene_pack"]

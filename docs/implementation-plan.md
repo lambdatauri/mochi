@@ -611,7 +611,7 @@ AI features are opt-in packs (ADR 0029). Mochi indexes, previews, and searches t
 
 Turning a pack off hides its tags through the §6.5 projection and keeps its stored results, so turning it on again needs no re-run. **Remove** deletes its artifacts and results.
 
-**Runtime.** The scene and animal models run in ONNX Runtime inside `mochi-vision-worker`, a supervised process that talks newline-delimited JSON over stdio and is restarted after a crash, like the LibRaw worker. It is never linked into the Tauri process. The CPU execution provider is always available; a GPU provider is offered only after its own native gate. Models and the ONNX Runtime library are pinned and verified as runtime artifacts (§6.3).
+**Runtime.** The scene and animal models run in ONNX Runtime inside `mochi-vision-worker`, a supervised process that talks newline-delimited JSON over stdio and is restarted after a crash, like the LibRaw worker. It is never linked into the Tauri process. The CPU execution provider is always available; a GPU provider is offered only after its own native gate. Models and the ONNX Runtime library are pinned and verified as runtime artifacts (§6.3): the scene model comes from onnx-community's export of `google/siglip2-base-patch16-256` at a pinned revision, with an identical archived copy as a fallback, and ONNX Runtime is Microsoft's official CPU build (ADR 0029).
 
 **Scene pack.**
 
@@ -627,13 +627,13 @@ Turning a pack off hides its tags through the §6.5 projection and keeps its sto
 - Below a species score of about 0.5, the broader name is tagged ("bird", "deer"). Tags use regional common names.
 - A **place** on a folder or group selects the prior. A captive place's species list boosts its species without excluding others; a wild place applies a regional range filter.
 
-**Scheduling.** Pack jobs follow each source's analysis mode and the `analyze_assets` scopes (§7.4). Enabling a pack asks before queueing existing images, showing the count and an estimate from the measured local rate. Pack jobs pause and cancel with AI analysis and run on their own worker, whose CPU threads come from the background budget (ADR 0028).
+**Scheduling.** Pack jobs are cheap, so the scene pack does not follow the source's analysis mode: while it is installed and on, each new preview queues its embedding. **Analyze** (`analyze_assets`, §7.4) queues every installed pack for the chosen images, so it works with the scene pack alone; the AI model joins only when it is set up. The animal pack is triggered by scene results. Enabling a pack asks before queueing existing images, showing the count and an estimate from the measured local rate. Pack jobs pause and cancel with AI analysis and run on their own worker, whose CPU threads come from the background budget (ADR 0028).
 
 **Release gates.** A pack is offered on a platform only after:
 
 1. A native ONNX Runtime smoke test and measured throughput on that platform, starting with Windows x64.
 2. Owner-labelled quality sets that fix the concept and species cutoffs.
-3. A licence review of every model and table. In particular, the MegaDetector v5 weights are MIT but derive from AGPL-3.0 YOLOv5, and the BioCLIP 2 species table comes from TreeOfLife-200M, whose sources carry mixed licences.
+3. A licence review of every model and table. In particular, the detector is MegaDetector v6 `MDV6-apa-rtdetr-c` (Apache-2.0, replacing v5's AGPL-3.0 YOLOv5 lineage; ADR 0029), and the BioCLIP 2 species table comes from TreeOfLife-200M, whose sources carry mixed licences.
 
 ## 7. Persistent jobs and user interface
 
@@ -753,7 +753,7 @@ Lightroom/XMP settings per source:
 AI inference is expensive (CPU rates are tens of images per hour), so the user decides which photos are analyzed.
 
 - Each source has an AI analysis mode. New sources default to `manual`: indexing, previews, XMP import, and search run, but no analysis job is created. In `automatic` mode, every newly hashed asset in the source is queued for analysis once its preview exists.
-- `analyze_assets(scope)` accepts a scope of selected asset IDs, a source folder (source ID plus relative folder path key, recursive), a whole source, or every unprocessed asset. Rust resolves the scope to logical assets in SQLite and persists one analysis job per asset for the active model and prompt; the frontend never enumerates files.
+- `analyze_assets(scope)` also queues the installed vision packs for the scope (§6.7) and fails only when neither the AI model nor a pack is set up. It accepts a scope of selected asset IDs, a source folder (source ID plus relative folder path key, recursive), a whole source, or every unprocessed asset. Rust resolves the scope to logical assets in SQLite and persists one analysis job per asset for the active model and prompt; the frontend never enumerates files.
 - Before a run, show the number of assets that still need analysis for the active model, already-analyzed assets that will be skipped, and an estimated duration from the measured local rate for the active backend.
 - A scope request is idempotent. Analyses are keyed by content hash, model identity, and prompt version, so requesting an asset twice, or requesting a duplicate whose other copy is already analyzed, creates no second analysis. Assets without a preview get one first.
 - Analysis selects logical assets, not locations: analyzing a folder analyzes each image in it once, and any copies in other folders or sources show the same result.
@@ -846,7 +846,7 @@ Keep application updates separate from model/runtime updates.
 - **LibRaw FFI:** isolate all unsafe/native behavior in the preview worker.
 - **macOS security:** validate notarization and hardened-runtime behavior for downloaded sidecars before macOS release.
 - **Linux fragmentation:** publish a supported distribution/backend matrix and retain CPU fallback.
-- **Vision model licences:** the animal detector's AGPL-3.0 YOLOv5 lineage and the species table's mixed-licence sources must clear review, or be replaced, before the animal pack ships (§6.7).
+- **Vision model licences:** the animal detector's weight licence (Apache-2.0 per the model zoo, CC-BY-4.0 on its Zenodo record) and the species table's mixed-licence sources must clear review, or be replaced, before the animal pack ships (§6.7).
 - **Second runtime:** ONNX Runtime adds a native library and worker process to package, sign, and supervise on every platform.
 
 ### Explicit MVP exclusions

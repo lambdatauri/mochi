@@ -301,6 +301,7 @@ impl Database {
                 metadata.raw_height
             ],
         )?;
+        crate::vision::queue_for_new_preview(&transaction, &asset)?;
         transaction.commit()?;
         Ok(())
     }

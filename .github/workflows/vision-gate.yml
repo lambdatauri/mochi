@@ -1,6 +1,13 @@
-# Scene-pack ONNX Runtime gate (ADR 0029, plan §6.7). Exports SigLIP 2
-# ViT-B/16-256 to ONNX, checks parity with PyTorch, and times CPU inference
-# on public sample images. Manual only: it runs on shared self-hosted runners.
+# Scene-pack gates (ADR 0029, plan §6.7). Manual only: they run on shared
+# self-hosted runners.
+# - gate: exports SigLIP 2 ViT-B/16-256 to ONNX with Python, checks parity with
+#   PyTorch, and times CPU inference on public sample images.
+# - animal: exports the animal pack's detector (MegaDetector v6
+#   MDV6-apa-rtdetr-c) and BioCLIP 2 image encoder to ONNX, checks parity with
+#   PyTorch, and times both on CPU.
+# - worker: the product path. Mochi's downloader fetches the pinned model and
+#   ONNX Runtime, the runtime is installed as Settings does, and the built
+#   mochi-vision-worker must reproduce the open_clip embeddings.
 name: Vision gate
 
 on:
@@ -54,3 +61,97 @@ jobs:
         with:
           name: vision-gate-${{ matrix.os }}
           path: ${{ env.GATE_OUT }}
+
+  animal:
+    name: Animal pack ONNX gate (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runs-on: [self-hosted, Windows, X64]
+            python: gate-venv/Scripts/python.exe
+          - os: linux
+            runs-on: [self-hosted, Linux, X64]
+            python: gate-venv/bin/python
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 120
+    env:
+      UV_PYTHON: "3.12"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      GATE_IMAGES: ${{ inputs.images }}
+      GATE_OUT: animal-gate-${{ matrix.os }}.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Create the gate environment
+        run: |
+          uv venv gate-venv
+          uv pip install --python ${{ matrix.python }} torch==2.15.0 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --python ${{ matrix.python }} -r scripts/vision-gate-requirements.txt
+
+      # The script fetches the pinned detector source and weights itself and
+      # verifies the weights' SHA-256 before loading them.
+      - name: Run the gate
+        run: ${{ matrix.python }} scripts/animal_onnx_gate.py --work ${{ runner.temp }}/animal-gate --out ${{ env.GATE_OUT }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: animal-gate-${{ matrix.os }}
+          path: ${{ env.GATE_OUT }}
+
+  worker:
+    name: Rust worker gate (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runs-on: [self-hosted, Windows, X64]
+          - os: linux
+            runs-on: [self-hosted, Linux, X64]
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (Linux)
+        if: runner.os != 'Windows'
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch, 2026-10-16
+        with:
+          toolchain: "1.93.1"
+
+      # The shared Windows runner has no bash, which the action above needs:
+      # install rustup from a pinned, checksum-verified rustup-init instead.
+      - name: Install Rust (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+          $rustup = Join-Path $cargoBin 'rustup.exe'
+          if (-not (Test-Path $rustup)) {
+            $init = Join-Path $env:RUNNER_TEMP 'rustup-init.exe'
+            Invoke-WebRequest -Uri 'https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-pc-windows-msvc/rustup-init.exe' -OutFile $init
+            $hash = (Get-FileHash -Path $init -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -ne '88d8258dcf6ae4f7a80c7d1088e1f36fa7025a1cfd1343731b4ee6f385121fc0') {
+              throw "rustup-init.exe does not match its pinned checksum: $hash"
+            }
+            & $init --default-toolchain none --profile minimal --no-modify-path -y
+            if ($LASTEXITCODE -ne 0) { throw "rustup-init failed" }
+          }
+          & $rustup toolchain install 1.93.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw "toolchain install failed" }
+          & $rustup default 1.93.1
+          Add-Content -Path $env:GITHUB_PATH -Value $cargoBin
+          & (Join-Path $cargoBin 'rustc.exe') --version
+
+      - name: Run the scene pack end to end
+        env:
+          MOCHI_SCENE_DOWNLOADS: ${{ runner.temp }}/scene-downloads
+        run: cargo test -p mochi-vision-worker --release --test scene_pack -- --ignored --nocapture

@@ -226,7 +226,7 @@ it("analyzes selected images from the Library selection bar", async () => {
       years: [], months: [], cameraModels: [], lenses: [], iso: [], apertures: [],
       focalLengths: [], tags: [], categories: [],
     }),
-    analyze_assets: () => ({ queued: 1, alreadyAnalyzed: 0, alreadyQueued: 0 }),
+    analyze_assets: () => ({ queued: 1, alreadyAnalyzed: 0, alreadyQueued: 0, sceneQueued: 0, sceneAlready: 0 }),
   });
   const onOpenActivity = vi.fn();
   render(<ThemeProvider><ToastProvider>
@@ -254,7 +254,7 @@ it("analyzes one image, or the whole selection, from a tile's right-click menu",
       focalLengths: [], tags: [], categories: [],
     }),
     analyze_assets: (args) => ({
-      queued: (args as { scope: { assetIds: string[] } }).scope.assetIds.length, alreadyAnalyzed: 0, alreadyQueued: 0,
+      queued: (args as { scope: { assetIds: string[] } }).scope.assetIds.length, alreadyAnalyzed: 0, alreadyQueued: 0, sceneQueued: 0, sceneAlready: 0,
     }),
   });
   render(<ThemeProvider><ToastProvider>

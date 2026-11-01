@@ -276,7 +276,7 @@ pub(crate) fn analysis_status(
     })
 }
 
-async fn write<T, F>(state: &State<'_, AppState>, command: F) -> CommandResult<T>
+pub(crate) async fn write<T, F>(state: &State<'_, AppState>, command: F) -> CommandResult<T>
 where
     T: Send + 'static,
     F: FnOnce(&mut mochi_db::Database) -> Result<T, DbError> + Send + 'static,
@@ -698,20 +698,35 @@ pub async fn analyze_assets(
             .map_or(0, |since| since.as_secs()),
     )
     .unwrap_or(i64::MAX);
+    let scene_ready = state.scene.embedder().is_active();
     let request = write(&state, move |db| {
-        let Some(identity) = active_model_identity(db)? else {
-            return Ok(None);
+        let descriptions = active_model_identity(db)?
+            .map(|identity| {
+                db.request_analysis(&ids, &identity, PROMPT_VERSION, JobOrigin::User, now)
+            })
+            .transpose()?;
+        let scene = if scene_ready && db.scene_pack_enabled()? {
+            Some(db.request_embeddings(&ids, crate::SCENE_MODEL, JobOrigin::User)?)
+        } else {
+            None
         };
-        db.request_analysis(&ids, &identity, PROMPT_VERSION, JobOrigin::User, now)
-            .map(Some)
+        Ok::<_, DbError>((descriptions, scene))
     })
-    .await?
-    .ok_or_else(|| "Set up the AI model in Settings before analyzing images.".to_owned())?;
+    .await?;
+    let (descriptions, scene) = request;
+    if descriptions.is_none() && scene.is_none() {
+        return Err(
+            "Set up scene tags or the AI model in Settings before analyzing images.".to_owned(),
+        );
+    }
     state.waker.wake();
+    let descriptions = descriptions.unwrap_or_default();
     Ok(AnalysisRequestDto {
-        queued: request.queued,
-        already_analyzed: request.already_analyzed,
-        already_queued: request.already_queued,
+        queued: descriptions.queued,
+        already_analyzed: descriptions.already_analyzed,
+        already_queued: descriptions.already_queued,
+        scene_queued: scene.map_or(0, |scene| scene.queued),
+        scene_already: scene.map_or(0, |scene| scene.already),
     })
 }
 

@@ -19,6 +19,7 @@ import { useToast } from "../components/Toast";
 import { formatBytes, formatCount, plural } from "../format";
 import type { Theme } from "../types/settings";
 import { useSettings } from "../useSettings";
+import { ScenePackSection } from "./ScenePackSection";
 
 const themes: { value: Theme; label: string }[] = [
   { value: "system", label: "System" },
@@ -175,7 +176,7 @@ function ModelSection({ setup, download }: { setup: AiSetup; download: AiDownloa
     <section className="settings-section" aria-labelledby="model-title">
       <h2 id="model-title">AI model</h2>
       <p className="muted">
-        The model that writes descriptions, tags, and categories. It runs entirely on this
+        The model that writes descriptions, open-ended tags, and categories. It runs entirely on this
         computer; your photos never leave it.
       </p>
       {error !== null && <p className="form-error" role="alert">{error}</p>}
@@ -641,6 +642,7 @@ export function SettingsView() {
   return <section className="page settings-page">
     <h1>Settings</h1>
     <Appearance />
+    <ScenePackSection />
     <ModelSection setup={setup} download={download} />
     <HardwareSection setup={setup} download={download} />
     <PluginsSection />

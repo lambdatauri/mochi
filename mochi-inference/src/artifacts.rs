@@ -182,6 +182,156 @@ pub const CATALOG: [PinnedArtifact; 7] = [
     },
 ];
 
+/// The scene pack's files (plan §6.7, ADR 0029): the image encoder and the
+/// ONNX Runtime CPU build for each target. Kept apart from [`CATALOG`] so
+/// Bonsai's setup never downloads them. If onnx-community removes the model,
+/// an identical copy is archived and can be served under the same hash.
+pub const SCENE_CATALOG: [PinnedArtifact; 3] = [
+    PinnedArtifact {
+        id: "siglip2-base-patch16-256-onnx",
+        kind: ArtifactKind::Model,
+        backend: None,
+        target: None,
+        system_libraries: &[],
+        file_name: "vision_model.onnx",
+        byte_length: 371_992_072,
+        sha256: "f5cb16728a704703f05516ded628397e11dbca4de2eb5db04b0c0bcee988aa7a",
+        description: "SigLIP 2 scene model (ONNX)",
+        url: "https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX/resolve/d1114256522a37ffa257a0a58017348ab0058db2/onnx/vision_model.onnx",
+    },
+    PinnedArtifact {
+        id: "onnxruntime-1.31.1-win-x64",
+        kind: ArtifactKind::Runtime,
+        backend: Some(Backend::Cpu),
+        target: Some(RuntimeTarget::WindowsX64),
+        system_libraries: &[],
+        file_name: "onnxruntime-win-x64-1.31.1.zip",
+        byte_length: 82_929_944,
+        sha256: "5869e26bb25314375f2d5ef1877e3ea06b1543d6c710e6e4a1ec2f7177ab4b2c",
+        description: "ONNX Runtime for CPU",
+        url: "https://github.com/microsoft/onnxruntime/releases/download/v1.31.1/onnxruntime-win-x64-1.31.1.zip",
+    },
+    PinnedArtifact {
+        id: "onnxruntime-1.31.1-linux-x64",
+        kind: ArtifactKind::Runtime,
+        backend: Some(Backend::Cpu),
+        target: Some(RuntimeTarget::LinuxX64),
+        system_libraries: &[],
+        file_name: "onnxruntime-linux-x64-1.31.1.tgz",
+        byte_length: 11_413_655,
+        sha256: "c849e36a1ef3e22d4ff217b9d1ce4a3cf5b9467b975610913ae959ad5b16bdc9",
+        description: "ONNX Runtime for CPU",
+        url: "https://github.com/microsoft/onnxruntime/releases/download/v1.31.1/onnxruntime-linux-x64-1.31.1.tgz",
+    },
+];
+
+/// The ONNX Runtime library inside the pinned archive for `target`, which
+/// the vision worker loads.
+#[must_use]
+pub const fn scene_runtime_library(target: RuntimeTarget) -> &'static str {
+    match target {
+        RuntimeTarget::WindowsX64 => "onnxruntime-win-x64-1.31.1/lib/onnxruntime.dll",
+        RuntimeTarget::LinuxX64 => "onnxruntime-linux-x64-1.31.1/lib/libonnxruntime.so.1.31.1",
+    }
+}
+
+/// The only members taken from the pinned ONNX Runtime archive for
+/// `target`: the library, its licence, and its third-party notices.
+const fn scene_runtime_members(target: RuntimeTarget) -> [&'static str; 3] {
+    match target {
+        RuntimeTarget::WindowsX64 => [
+            scene_runtime_library(target),
+            "onnxruntime-win-x64-1.31.1/LICENSE",
+            "onnxruntime-win-x64-1.31.1/ThirdPartyNotices.txt",
+        ],
+        RuntimeTarget::LinuxX64 => [
+            scene_runtime_library(target),
+            "onnxruntime-linux-x64-1.31.1/LICENSE",
+            "onnxruntime-linux-x64-1.31.1/ThirdPartyNotices.txt",
+        ],
+    }
+}
+
+/// The file name the scene runtime's library is installed under.
+#[must_use]
+pub fn scene_runtime_library_file(target: RuntimeTarget) -> &'static str {
+    let path = scene_runtime_library(target);
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Install the scene pack's ONNX Runtime from its verified archive into
+/// `destination`, which must not exist yet. Only the library, licence, and
+/// notices are taken, each by its exact pinned path, and written flat
+/// under their file names; anything else in the archive is ignored. Like
+/// [`install_runtime`], extraction is staged and renamed into place.
+pub fn install_scene_runtime(
+    archive: &Path,
+    target: RuntimeTarget,
+    destination: &Path,
+) -> Result<Vec<InstalledFile>, ArtifactError> {
+    let parent = destination.parent().ok_or(ArtifactError::InvalidArchive)?;
+    fs::create_dir_all(parent)?;
+    let staging = parent.join(format!(".staging-{}", uuid::Uuid::new_v4().simple()));
+    let members = scene_runtime_members(target);
+    let result = (|| {
+        fs::create_dir(&staging)?;
+        let mut files = Vec::new();
+        let mut take = |member: &str, entry: &mut dyn Read| -> Result<(), ArtifactError> {
+            let name = member.rsplit('/').next().unwrap_or(member);
+            // The library must stay loadable; notices are plain files.
+            write_entry(entry, &staging, Path::new(name), Some(0o644), &mut files)
+        };
+        match target {
+            RuntimeTarget::WindowsX64 => {
+                let mut zip = zip::ZipArchive::new(File::open(archive)?)
+                    .map_err(|_| ArtifactError::InvalidArchive)?;
+                for member in members {
+                    let mut entry = zip
+                        .by_name(member)
+                        .map_err(|_| ArtifactError::InvalidArchive)?;
+                    take(member, &mut entry)?;
+                }
+            }
+            RuntimeTarget::LinuxX64 => {
+                let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(File::open(archive)?));
+                for entry in tar.entries().map_err(|_| ArtifactError::InvalidArchive)? {
+                    let mut entry = entry.map_err(|_| ArtifactError::InvalidArchive)?;
+                    if !entry.header().entry_type().is_file() {
+                        continue;
+                    }
+                    let path = entry
+                        .path()
+                        .map_err(|_| ArtifactError::InvalidArchive)?
+                        .to_string_lossy()
+                        .into_owned();
+                    if let Some(member) = members.iter().find(|member| **member == path) {
+                        take(member, &mut entry)?;
+                    }
+                }
+            }
+        }
+        if files.len() != members.len() {
+            return Err(ArtifactError::InvalidArchive);
+        }
+        fs::rename(&staging, destination)?;
+        files.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+        Ok(files)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    result
+}
+
+/// The scene pack's pinned files that belong on `target`.
+pub fn scene_catalog_for(
+    target: Option<RuntimeTarget>,
+) -> impl Iterator<Item = &'static PinnedArtifact> {
+    SCENE_CATALOG
+        .iter()
+        .filter(move |artifact| artifact.runs_on(target))
+}
+
 impl PinnedArtifact {
     /// Whether this file belongs on `target`; the model files belong everywhere.
     #[must_use]
@@ -604,6 +754,142 @@ mod tests {
             }
         }
         builder.into_inner().unwrap().finish().unwrap();
+    }
+
+    #[test]
+    fn the_scene_runtime_takes_only_its_three_files() {
+        use super::{install_scene_runtime, scene_runtime_library_file};
+        let directory = tempfile::tempdir().unwrap();
+        let root = "onnxruntime-linux-x64-1.31.1";
+        let archive = directory.path().join("onnxruntime-linux-x64-1.31.1.tgz");
+        tar_gz_with(
+            &archive,
+            &[
+                TarEntry::Directory("onnxruntime-linux-x64-1.31.1/lib"),
+                TarEntry::File(
+                    &format!("{root}/lib/libonnxruntime.so.1.31.1"),
+                    b"library",
+                    0o755,
+                ),
+                TarEntry::Link(
+                    &format!("{root}/lib/libonnxruntime.so"),
+                    "libonnxruntime.so.1.31.1",
+                ),
+                TarEntry::File(&format!("{root}/LICENSE"), b"MIT", 0o644),
+                TarEntry::File(&format!("{root}/ThirdPartyNotices.txt"), b"notices", 0o644),
+                TarEntry::File(
+                    &format!("{root}/include/onnxruntime_c_api.h"),
+                    b"header",
+                    0o644,
+                ),
+            ],
+        );
+        let destination = directory.path().join("runtimes/onnxruntime");
+        let files = install_scene_runtime(&archive, RuntimeTarget::LinuxX64, &destination).unwrap();
+        let names: Vec<_> = files
+            .iter()
+            .map(|file| file.relative_path.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "LICENSE",
+                "ThirdPartyNotices.txt",
+                "libonnxruntime.so.1.31.1"
+            ]
+        );
+        assert_eq!(
+            fs::read(destination.join(scene_runtime_library_file(RuntimeTarget::LinuxX64)))
+                .unwrap(),
+            b"library"
+        );
+        assert!(!destination.join("onnxruntime_c_api.h").exists());
+        assert!(verify_installed(&destination, &files, &AtomicBool::new(false)).is_ok());
+    }
+
+    #[test]
+    fn a_scene_runtime_archive_without_its_library_installs_nothing() {
+        use super::install_scene_runtime;
+        let directory = tempfile::tempdir().unwrap();
+        let archive = directory.path().join("onnxruntime-win-x64-1.31.1.zip");
+        zip_with(
+            &archive,
+            &[
+                ("onnxruntime-win-x64-1.31.1/LICENSE", b"MIT"),
+                (
+                    "onnxruntime-win-x64-1.31.1/ThirdPartyNotices.txt",
+                    b"notices",
+                ),
+                ("onnxruntime-win-x64-1.31.1/lib/other.dll", b"not it"),
+            ],
+        );
+        let destination = directory.path().join("runtimes/onnxruntime");
+        assert!(matches!(
+            install_scene_runtime(&archive, RuntimeTarget::WindowsX64, &destination),
+            Err(ArtifactError::InvalidArchive)
+        ));
+        assert!(!destination.exists());
+        let leftovers = fs::read_dir(directory.path().join("runtimes"))
+            .unwrap()
+            .count();
+        assert_eq!(leftovers, 0, "the staging folder is removed");
+    }
+
+    /// The pinned Microsoft archives themselves:
+    /// `MOCHI_SCENE_ARCHIVES=<folder with both> cargo test -p mochi-inference -- --ignored`.
+    #[test]
+    #[ignore = "needs MOCHI_SCENE_ARCHIVES with the pinned ONNX Runtime archives"]
+    fn the_pinned_onnx_runtime_archives_install() {
+        use super::{SCENE_CATALOG, install_scene_runtime, scene_runtime_library_file};
+        let folder = std::path::PathBuf::from(std::env::var_os("MOCHI_SCENE_ARCHIVES").unwrap());
+        let output = tempfile::tempdir().unwrap();
+        for target in [RuntimeTarget::WindowsX64, RuntimeTarget::LinuxX64] {
+            let artifact = SCENE_CATALOG
+                .iter()
+                .find(|a| a.target == Some(target))
+                .unwrap();
+            let archive = folder.join(artifact.file_name);
+            verify(&archive, artifact, &AtomicBool::new(false), &mut |_| {}).unwrap();
+            let destination = output.path().join(artifact.id);
+            let files = install_scene_runtime(&archive, target, &destination).unwrap();
+            assert_eq!(files.len(), 3, "{target:?}");
+            assert!(
+                destination
+                    .join(scene_runtime_library_file(target))
+                    .is_file()
+            );
+        }
+    }
+
+    #[test]
+    fn the_scene_catalog_is_separate_and_complete() {
+        use super::{SCENE_CATALOG, scene_catalog_for, scene_runtime_library};
+        assert!(
+            SCENE_CATALOG
+                .iter()
+                .all(|artifact| artifact.sha256.len() == 64)
+        );
+        // Bonsai's setup never sees scene files, and ids never collide.
+        for scene in &SCENE_CATALOG {
+            assert!(CATALOG.iter().all(|artifact| artifact.id != scene.id));
+            assert!(catalog_for(scene.target).all(|artifact| artifact.id != scene.id));
+        }
+        for target in [RuntimeTarget::WindowsX64, RuntimeTarget::LinuxX64] {
+            let files: Vec<_> = scene_catalog_for(Some(target)).map(|a| a.kind).collect();
+            assert_eq!(
+                files,
+                [ArtifactKind::Model, ArtifactKind::Runtime],
+                "{target:?}"
+            );
+            let runtime = scene_catalog_for(Some(target))
+                .find(|a| a.kind == ArtifactKind::Runtime)
+                .unwrap();
+            let folder = runtime
+                .file_name
+                .trim_end_matches(".zip")
+                .trim_end_matches(".tgz");
+            assert!(scene_runtime_library(target).starts_with(folder));
+        }
     }
 
     #[test]

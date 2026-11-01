@@ -1243,6 +1243,12 @@ dto! {
         pub already_analyzed: u64,
         #[ts(type = "number")]
         pub already_queued: u64,
+        /// Scene-pack embeddings queued. Zero while the pack is off.
+        #[ts(type = "number")]
+        pub scene_queued: u64,
+        /// Chosen images with an embedding or a queued one already.
+        #[ts(type = "number")]
+        pub scene_already: u64,
     }
 }
 
@@ -1556,5 +1562,40 @@ dto! {
         pub path: String,
         #[ts(type = "number")]
         pub size_bytes: u64,
+    }
+}
+
+dto! {
+    /// The scene pack as Settings shows it (plan §6.7, ADR 0029).
+    pub struct ScenePackDto {
+        /// Whether this computer can run it at all.
+        pub available: bool,
+        pub installed: bool,
+        /// The worker passed its self-test and embeds images.
+        pub active: bool,
+        /// Scene tags are shown.
+        pub enabled: bool,
+        /// Why the installed pack could not start, if it could not.
+        pub problem: Option<String>,
+        /// Every tag the pack can add.
+        pub tags: Vec<String>,
+        #[ts(type = "number")]
+        pub embedded: u64,
+        /// Queued or running embeddings.
+        #[ts(type = "number")]
+        pub pending: u64,
+        /// Previewed images without an embedding.
+        #[ts(type = "number")]
+        pub missing: u64,
+        /// Rough time to embed the missing images on this computer.
+        #[ts(type = "number")]
+        pub estimated_seconds: u64,
+        /// Images whose tags are being rebuilt, for example after the
+        /// switch changed; tags appear or disappear as this reaches zero.
+        #[ts(type = "number")]
+        pub updating: u64,
+        /// What the installed model and runtime take on disk.
+        #[ts(type = "number")]
+        pub disk_bytes: u64,
     }
 }

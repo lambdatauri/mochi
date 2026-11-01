@@ -1,6 +1,6 @@
 # ADR 0029: Opt-in vision packs for scene tags, search, and animals
 
-Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU; gate 2 fixed the aurora cutoff and the first scene concept set; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
+Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU, through Python and through the shipped Rust worker, and for the animal pack's models through Python on Linux; gate 2 fixed the aurora cutoff and the first scene concept set; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
 
 ## Context
 
@@ -18,10 +18,15 @@ An experiment outside the repository (private outputs with the owner's data; scr
 
 - **Three opt-in packs** in Settings → AI, each off by default with its own consent, download, and verification (§6.3):
   - **Scene tags & search:** SigLIP 2 ViT-B/16-256 image and text encoders. Adds scene tags, aurora tags, and search by meaning.
-  - **Animal identification:** MegaDetector, the BioCLIP 2 image encoder, and a trimmed species table. **Requires the scene pack**, which selects the candidate images (about 1.6% of the owner's library), so the detector never runs on every image.
+  - **Animal identification:** MegaDetector v6 `MDV6-apa-rtdetr-c` (see gate 1 below), the BioCLIP 2 image encoder, and a trimmed species table. **Requires the scene pack**, which selects the candidate images (about 1.6% of the owner's library), so the detector never runs on every image.
   - **Descriptions:** the existing Bonsai profile (§6.1–6.6), unchanged.
 - Mochi indexes, previews, and searches by text with no pack enabled.
 - **Runtime.** Vision models run in ONNX Runtime inside a supervised `mochi-vision-worker` process, like the LibRaw worker: newline-delimited JSON over stdio, restarted after a crash, never linked into the Tauri process. CPU is always available; GPU execution providers are added only after their own native gate. Models and the ONNX Runtime library are pinned and verified like the `llama.cpp` runtime.
+- **Model source.** The scene model is downloaded directly from onnx-community's ONNX export of `google/siglip2-base-patch16-256` (`onnx/vision_model.onnx`):
+  - pinned at revision `d1114256522a37ffa257a0a58017348ab0058db2`, 371,992,072 bytes, SHA-256 `f5cb1672…a7a`;
+  - it reproduces the open_clip embeddings the cutoffs were measured on (cosine 0.99999–1.0 on the parity fixtures), so Mochi hosts nothing;
+  - an identical copy is archived in the private `lambdatauri/mochi-artifacts` repository; if the source disappears, that copy is published with its licence and a notice and served under the same hash.
+- **Runtime source.** ONNX Runtime is Microsoft's official 1.31.1 CPU build for Windows x64 and Linux x64, pinned by size and SHA-256. Its MIT licence and third-party notices ship with it.
 - **Storage.** One embedding per logical asset and model, half precision, in SQLite. Search by meaning compares a query embedding with every stored embedding in memory (768 values per image, about 180 MB for 119k images). No vector database.
 - **Tags from stored scores.** A versioned concept set lists each tag's prompt and cutoff. Tags are derived in the §6.5 projection with the AI origin, so a cutoff or prompt change re-scores stored embeddings without running the image model. User edits and vocabulary rules apply as for every AI tag.
 - **Aurora moves to the scene pack** as `aurora`, `green aurora`, and `red aurora`. The Bonsai `aurora` question plugin stays available until the scene pack ships; while both are enabled, the plugin's tags are hidden. The `moon` computed plugin is unchanged.
@@ -31,7 +36,7 @@ An experiment outside the repository (private outputs with the owner's data; scr
   - Below a species score of about 0.5, tag the broader name ("bird", "deer", "cat").
   - Show regional common names (moose, not "Eurasian elk").
 - **Places.** The user can set a place on a folder or group. A captive place (zoo, wildlife park) carries a species list that boosts its species (×5 in the experiment) without excluding others. A wild place uses a regional range filter. With no place, only the fallback rule applies.
-- **Scheduling.** Each pack follows the source's analysis mode and the `analyze_assets` scopes (§7.4). Enabling a pack asks before queueing existing images, with the count and the time estimated from the measured local rate. Vision jobs pause and cancel with AI analysis and run on their own worker, whose CPU threads come from the background budget (ADR 0028).
+- **Scheduling.** The scene pack costs about 0.2 s of CPU per image, so it does not wait for a source's analysis mode: while it is installed and on, each new preview queues its embedding. **Analyze** (`analyze_assets`, §7.4) queues every installed pack and the AI model if set up, so the scene pack works without Bonsai. The animal pack is triggered by scene results. Enabling a pack asks before queueing existing images, with the count and the time estimated from the measured local rate. Vision jobs pause and cancel with AI analysis and run on their own worker, whose CPU threads come from the background budget (ADR 0028).
 - **Out of scope:** finding visually similar photos, face recognition, and training models on the user's labels.
 
 ## Release gates
@@ -41,9 +46,9 @@ A pack is offered on a platform only after:
 1. A native smoke test and measured throughput with ONNX Runtime on that platform's CPU, starting with Windows x64. Linux numbers above are PyTorch, not the shipped runtime.
 2. Quality against owner-labelled sets: the scene concept set's cutoffs, aurora cutoffs including the 55 images where SigLIP and Bonsai disagree, and an animal crop set with per-crop labels.
 3. Licence review:
-   - **MegaDetector v5** weights are MIT, but the model is built on Ultralytics YOLOv5 (AGPL-3.0). If running the exported model is not clearly free of AGPL obligations, replace the detector with a permissively licensed one before shipping.
+   - **Detector:** MegaDetector v5 weights are MIT, but the model is built on Ultralytics YOLOv5 (AGPL-3.0), so the pack uses MegaDetector v6 `MDV6-apa-rtdetr-c` instead. The MegaDetector model zoo lists it as Apache-2.0, its RT-DETRv2 source is Apache-2.0, and its Zenodo record (15398270) is CC-BY-4.0. The review confirms the weight file's licence and records the attribution CC-BY needs.
    - **BioCLIP 2** weights are MIT; the species names and text embeddings come from TreeOfLife-200M, whose source data carry mixed licences.
-   - **SigLIP 2** is Apache-2.0.
+   - **SigLIP 2** is Apache-2.0. Google's weights are Apache-2.0 with no notice file or extra terms; onnx-community's conversion states no licence of its own, so the review records that the downloaded file is a format conversion of the Apache-2.0 model.
 
 ## Gate results
 
@@ -72,6 +77,21 @@ A pack is offered on a platform only after:
 - **WebP decode is a large share on Windows:** Pillow took 54 ms per preview there, against 23 ms on the Linux VM with the same Xeon model and 13 ms on the Ryzen. Mochi decodes in Rust, so the worker's decode is measured separately.
 - **The text encoder is about 1.13 GB in fp32** against 372 MB for the image encoder. Concept prompts can ship as precomputed vectors; only search by meaning needs the text encoder.
 - The runners are shared with other projects, so their timings can include load from other jobs.
+
+**Gate 1, the product path.** The workflow's `worker` job runs `mochi-vision-worker/tests/scene_pack.rs` with Rust 1.93.1:
+
+- Mochi's own downloader fetches the pinned model and this target's ONNX Runtime archive from `SCENE_CATALOG`, verified by SHA-256.
+- The runtime is installed as Settings does.
+- The built worker embeds the four parity fixtures over its line protocol.
+
+On the Windows runner, Rust is installed from a checksum-pinned `rustup-init` 1.28.2, because the runner has no bash for the usual toolchain action.
+
+| Runner (run 41256438725) | Cosine vs open_clip | Worker, 512 px fixture, 4 threads |
+|---|---|---|
+| Windows `shared-windows-113` | 0.99998, 0.99977, 0.99964, 0.99992 | 193 ms |
+| Linux `shared-linux-114` | 0.99998, 0.99977, 0.99964, 0.99992 | 185 ms |
+
+Both runners, and the owner's Linux machine, produce identical embeddings, so the cutoffs carry over to Windows unchanged. The worker loads the model in under 2 s.
 
 **Gate 2, aurora presence.** The prompt "a photo of the northern lights." was scored with ViT-B/16-256 on every analysed image.
 
@@ -131,6 +151,33 @@ How the cutoffs were set:
 - **The animal-pack trigger needs its own cutoff.** At the mammal tag's cutoff, most mammals never reach the detector. The trigger must use a low, recall-oriented score across the animal concepts and let the detector decide. It is chosen separately from the tag cutoffs.
 
 Gate 2 is partly met: the scene pack's tags are precise, but five of them miss most matches. The animal crops for gate 2, and gate 3, are open.
+
+**Gate 1, animal pack, ONNX Runtime CPU (Linux, owner's machine).** `scripts/animal_onnx_gate.py`, also run by the workflow's `animal` job, exports both models and compares ONNX Runtime 1.31.1 with PyTorch 2.15.0 (CPU) on the scikit-image sample photos:
+
+- **Detector:** MegaDetector v6 `MDV6-apa-rtdetr-c` (RT-DETRv2-S, 20M parameters, 81.1% animal recall in the model zoo against 74.8% for the MIT YOLOv9-c). It replaces v5a because of v5's AGPL lineage. RT-DETR needs no NMS, so the exported graph returns final boxes, classes, and scores. The weights (SHA-256 `4814cdbc…`) load as tensors only, and only the vendored Apache-2.0 RT-DETRv2 source is used (microsoft/Biodiversity `d3e0a06`), with no AGPL package installed.
+- **Classifier:** the BioCLIP 2 image encoder at revision `2957b32`.
+
+| | ONNX size | Parity with PyTorch | ms on 4 threads (Ryzen 9 5900XT) |
+|---|---|---|---|
+| Detector | 80 MB | all 70 boxes ≥ 0.2 matched, IoU 1.0, score difference 0.0000 | 187 per 1536 px image, decode included |
+| BioCLIP 2 image | 1,217 MB (fp32) | cosine 1.00000 on 39 inputs | 427 per crop |
+
+Findings:
+
+- v6 at 187 ms per image is about 6 times faster than v5a's 1.18 s in PyTorch, so at 1.6% of a 119k library the detector costs about 6 minutes.
+- The detector found the cat ("animal" 0.92) and the astronaut ("person" 0.86). Off its camera-trap domain it was confidently wrong: a coffee cup scored "vehicle" 0.91, a colour wheel "person" 0.95, a retina image "animal" 0.66, and a micrograph 16 "animal" boxes up to 0.51. The scene pack's candidate selection keeps such images away from the detector, and gate 2 sets the box cutoff on the owner's crops.
+- BioCLIP 2 dominates the size: fp32 is too large for the pack's 1 GB estimate, so the shipped encoder needs fp16 weights (about 0.6 GB), with parity checked again.
+- Still to do for gate 1: the Windows runner, and the Rust worker path.
+
+## Implementation notes
+
+First code for the scene pack (`mochi-vision-worker`, migration 0017, `mochi-core::scene`):
+
+- **Worker.** `ort` 2.0.0-rc.14 with `load-dynamic`: no ONNX Runtime binary is fetched or linked at build time, and the worker loads the verified library at start. Previews are decoded and resized in pure Rust (`image`, `fast_image_resize` Catmull-Rom), with no `unsafe` code in Mochi. The worker matches open_clip with PyTorch at cosine 0.9996 or better on public test photographs.
+- **Speed.** An optimized worker embeds a 1536-pixel preview in about 0.13 s on 4 threads. An unoptimized debug build is about 6 times slower, because of the image resize; development launches use a release worker.
+- **Storage.** Embeddings are stored as half-precision floats keyed by the model identity above. Prompt vectors for the 18 prompts are exported once from the text encoder (`scripts/export_scene_concepts.py`) and embedded in Mochi, so tags need no text model at run time. Rust scores match the Python reference to within 0.1%.
+- **Projection bug.** No handler was registered for `search_projection` jobs, so rebuilds queued by vocabulary rules and plugin switches never ran: the owner's library had 632 stale assets. The fix registers one, and startup resumes interrupted rebuilds.
+- **Not yet built.** The scene pack's download, verification, and settings (M2's install flow and M5). Until then, debug builds can point at a runtime and model on disk with `MOCHI_DEV_VISION_RUNTIME` and `MOCHI_DEV_VISION_MODEL`.
 
 ## Consequences
 

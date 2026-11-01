@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cancel-scene-pack-install"
+description = "Enables the cancel_scene_pack_install command without any pre-configured scope."
+commands.allow = ["cancel_scene_pack_install"]
+
+[[permission]]
+identifier = "deny-cancel-scene-pack-install"
+description = "Denies the cancel_scene_pack_install command without any pre-configured scope."
+commands.deny = ["cancel_scene_pack_install"]

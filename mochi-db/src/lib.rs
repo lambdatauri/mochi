@@ -26,7 +26,8 @@ const HASH_PROGRESS_BYTES_MIGRATION: &str =
 const HASH_CLAIM_BY_SOURCE_MIGRATION: &str =
     include_str!("../migrations/0015_hash_claim_by_source.sql");
 const ANALYSIS_PLUGINS_MIGRATION: &str = include_str!("../migrations/0016_analysis_plugins.sql");
-const SCHEMA_VERSION: i64 = 16;
+const VISION_EMBEDDINGS_MIGRATION: &str = include_str!("../migrations/0017_vision_embeddings.sql");
+const SCHEMA_VERSION: i64 = 17;
 
 mod ai;
 pub use ai::{
@@ -67,7 +68,12 @@ pub use browse::{
 mod lookups;
 pub use lookups::MAX_KEYWORD_SUGGESTIONS;
 mod read_pool;
+mod vision;
 pub use read_pool::{MAX_READ_CONNECTIONS, PooledReader, ReadPool, ReadPoolOptions};
+pub use vision::{
+    EmbeddingModel, NewEmbedding, SceneCounts, SceneInstallation, SceneRequest,
+    vision_job_from_payload,
+};
 mod previews;
 pub use previews::{
     PreviewCandidate, PreviewRecord, StoredPreviewImage, preview_asset_from_payload,
@@ -227,6 +233,7 @@ impl Database {
             (14, HASH_PROGRESS_BYTES_MIGRATION),
             (15, HASH_CLAIM_BY_SOURCE_MIGRATION),
             (16, ANALYSIS_PLUGINS_MIGRATION),
+            (17, VISION_EMBEDDINGS_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -579,7 +586,7 @@ mod tests {
             .connection
             .execute_batch(
                 // Recreate a version-5 database: undo every later migration.
-                "DROP TABLE plugin_results; \
+                "DROP TABLE asset_embeddings; DROP TABLE plugin_results; \
                  ALTER TABLE library_sources DROP COLUMN volume_label; \
                  ALTER TABLE library_sources DROP COLUMN volume_relative_key; \
                  DROP INDEX jobs_source_progress; \
@@ -687,6 +694,87 @@ mod tests {
             )
             .unwrap();
         assert_eq!(new, Some(25_000_000));
+    }
+
+    #[test]
+    fn migration_seventeen_keeps_every_job_and_accepts_embeddings() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY)")
+            .unwrap();
+        for (version, sql) in [
+            (1, super::INITIAL_MIGRATION),
+            (2, super::JOBS_MIGRATION),
+            (3, super::SEARCH_MIGRATION),
+            (4, super::RECONCILIATION_MIGRATION),
+            (5, super::JOB_ERRORS_MIGRATION),
+            (6, super::BROWSE_INDEX_MIGRATION),
+            (7, super::PREVIEWS_MIGRATION),
+            (8, super::ANNOTATIONS_MIGRATION),
+            (9, super::GROUPS_SETTINGS_MIGRATION),
+            (10, super::ORPHANS_MIGRATION),
+            (11, super::PREVIEW_CONVERSION_MIGRATION),
+            (12, super::SOURCE_INDEXING_MIGRATION),
+            (13, super::SOURCE_VOLUMES_MIGRATION),
+            (14, super::HASH_PROGRESS_BYTES_MIGRATION),
+            (15, super::HASH_CLAIM_BY_SOURCE_MIGRATION),
+            (16, super::ANALYSIS_PLUGINS_MIGRATION),
+        ] {
+            connection.execute_batch(sql).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO schema_migrations(version) VALUES (?1)",
+                    [version],
+                )
+                .unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO jobs(rowid, id, kind, idempotency_key, payload_json, state, \
+                 available_at, last_error, origin, progress_bytes) VALUES (57, 'p', 'ai_plugin', \
+                 'k', '{}', 'failed', 5, 'boom', 'user', 9)",
+            )
+            .unwrap();
+        let upgraded = Database::from_connection(connection).unwrap();
+        let kept: (i64, String, String, String, Option<i64>) = upgraded
+            .connection
+            .query_row(
+                "SELECT rowid, state, last_error, origin, progress_bytes FROM jobs WHERE id = 'p'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            kept,
+            (57, "failed".into(), "boom".into(), "user".into(), Some(9))
+        );
+        upgraded
+            .connection
+            .execute(
+                "INSERT INTO jobs(id, kind, idempotency_key, payload_json, available_at) \
+                 VALUES ('v', 'vision_embedding', 'v', '{}', 0)",
+                [],
+            )
+            .unwrap();
+        let indexes: i64 = upgraded
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'jobs' \
+                 AND name LIKE 'jobs_%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexes, 7);
+        let embeddings: i64 = upgraded
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'asset_embeddings'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(embeddings, 1);
     }
 
     #[test]
