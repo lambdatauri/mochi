@@ -633,7 +633,7 @@ Turning a pack off hides its tags through the §6.5 projection and keeps its sto
 
 1. A native ONNX Runtime smoke test and measured throughput on that platform, starting with Windows x64.
 2. Owner-labelled quality sets that fix the concept and species cutoffs.
-3. A licence review of every model and table. In particular, the MegaDetector v5 weights are MIT but derive from AGPL-3.0 YOLOv5, and the BioCLIP 2 species table comes from TreeOfLife-200M, whose sources carry mixed licences.
+3. A licence review of every model and table. In particular, the detector is MegaDetector v6 `MDV6-apa-rtdetr-c` (Apache-2.0, replacing v5's AGPL-3.0 YOLOv5 lineage; ADR 0029), and the BioCLIP 2 species table comes from TreeOfLife-200M, whose sources carry mixed licences.
 
 ## 7. Persistent jobs and user interface
 
@@ -846,7 +846,7 @@ Keep application updates separate from model/runtime updates.
 - **LibRaw FFI:** isolate all unsafe/native behavior in the preview worker.
 - **macOS security:** validate notarization and hardened-runtime behavior for downloaded sidecars before macOS release.
 - **Linux fragmentation:** publish a supported distribution/backend matrix and retain CPU fallback.
-- **Vision model licences:** the animal detector's AGPL-3.0 YOLOv5 lineage and the species table's mixed-licence sources must clear review, or be replaced, before the animal pack ships (§6.7).
+- **Vision model licences:** the animal detector's weight licence (Apache-2.0 per the model zoo, CC-BY-4.0 on its Zenodo record) and the species table's mixed-licence sources must clear review, or be replaced, before the animal pack ships (§6.7).
 - **Second runtime:** ONNX Runtime adds a native library and worker process to package, sign, and supervise on every platform.
 
 ### Explicit MVP exclusions

@@ -1,6 +1,6 @@
 # ADR 0029: Opt-in vision packs for scene tags, search, and animals
 
-Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU, through Python and through the shipped Rust worker; gate 2 fixed the aurora cutoff and the first scene concept set; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
+Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU, through Python and through the shipped Rust worker, and for the animal pack's models through Python on Linux; gate 2 fixed the aurora cutoff and the first scene concept set; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
 
 ## Context
 
@@ -18,7 +18,7 @@ An experiment outside the repository (private outputs with the owner's data; scr
 
 - **Three opt-in packs** in Settings → AI, each off by default with its own consent, download, and verification (§6.3):
   - **Scene tags & search:** SigLIP 2 ViT-B/16-256 image and text encoders. Adds scene tags, aurora tags, and search by meaning.
-  - **Animal identification:** MegaDetector, the BioCLIP 2 image encoder, and a trimmed species table. **Requires the scene pack**, which selects the candidate images (about 1.6% of the owner's library), so the detector never runs on every image.
+  - **Animal identification:** MegaDetector v6 `MDV6-apa-rtdetr-c` (see gate 1 below), the BioCLIP 2 image encoder, and a trimmed species table. **Requires the scene pack**, which selects the candidate images (about 1.6% of the owner's library), so the detector never runs on every image.
   - **Descriptions:** the existing Bonsai profile (§6.1–6.6), unchanged.
 - Mochi indexes, previews, and searches by text with no pack enabled.
 - **Runtime.** Vision models run in ONNX Runtime inside a supervised `mochi-vision-worker` process, like the LibRaw worker: newline-delimited JSON over stdio, restarted after a crash, never linked into the Tauri process. CPU is always available; GPU execution providers are added only after their own native gate. Models and the ONNX Runtime library are pinned and verified like the `llama.cpp` runtime.
@@ -46,7 +46,7 @@ A pack is offered on a platform only after:
 1. A native smoke test and measured throughput with ONNX Runtime on that platform's CPU, starting with Windows x64. Linux numbers above are PyTorch, not the shipped runtime.
 2. Quality against owner-labelled sets: the scene concept set's cutoffs, aurora cutoffs including the 55 images where SigLIP and Bonsai disagree, and an animal crop set with per-crop labels.
 3. Licence review:
-   - **MegaDetector v5** weights are MIT, but the model is built on Ultralytics YOLOv5 (AGPL-3.0). If running the exported model is not clearly free of AGPL obligations, replace the detector with a permissively licensed one before shipping.
+   - **Detector:** MegaDetector v5 weights are MIT, but the model is built on Ultralytics YOLOv5 (AGPL-3.0), so the pack uses MegaDetector v6 `MDV6-apa-rtdetr-c` instead. The MegaDetector model zoo lists it as Apache-2.0, its RT-DETRv2 source is Apache-2.0, and its Zenodo record (15398270) is CC-BY-4.0. The review confirms the weight file's licence and records the attribution CC-BY needs.
    - **BioCLIP 2** weights are MIT; the species names and text embeddings come from TreeOfLife-200M, whose source data carry mixed licences.
    - **SigLIP 2** is Apache-2.0. Google's weights are Apache-2.0 with no notice file or extra terms; onnx-community's conversion states no licence of its own, so the review records that the downloaded file is a format conversion of the Apache-2.0 model.
 
@@ -151,6 +151,23 @@ How the cutoffs were set:
 - **The animal-pack trigger needs its own cutoff.** At the mammal tag's cutoff, most mammals never reach the detector. The trigger must use a low, recall-oriented score across the animal concepts and let the detector decide. It is chosen separately from the tag cutoffs.
 
 Gate 2 is partly met: the scene pack's tags are precise, but five of them miss most matches. The animal crops for gate 2, and gate 3, are open.
+
+**Gate 1, animal pack, ONNX Runtime CPU (Linux, owner's machine).** `scripts/animal_onnx_gate.py`, also run by the workflow's `animal` job, exports both models and compares ONNX Runtime 1.31.1 with PyTorch 2.15.0 (CPU) on the scikit-image sample photos:
+
+- **Detector:** MegaDetector v6 `MDV6-apa-rtdetr-c` (RT-DETRv2-S, 20M parameters, 81.1% animal recall in the model zoo against 74.8% for the MIT YOLOv9-c). It replaces v5a because of v5's AGPL lineage. RT-DETR needs no NMS, so the exported graph returns final boxes, classes, and scores. The weights (SHA-256 `4814cdbc…`) load as tensors only, and only the vendored Apache-2.0 RT-DETRv2 source is used (microsoft/Biodiversity `d3e0a06`), with no AGPL package installed.
+- **Classifier:** the BioCLIP 2 image encoder at revision `2957b32`.
+
+| | ONNX size | Parity with PyTorch | ms on 4 threads (Ryzen 9 5900XT) |
+|---|---|---|---|
+| Detector | 80 MB | all 70 boxes ≥ 0.2 matched, IoU 1.0, score difference 0.0000 | 187 per 1536 px image, decode included |
+| BioCLIP 2 image | 1,217 MB (fp32) | cosine 1.00000 on 39 inputs | 427 per crop |
+
+Findings:
+
+- v6 at 187 ms per image is about 6 times faster than v5a's 1.18 s in PyTorch, so at 1.6% of a 119k library the detector costs about 6 minutes.
+- The detector found the cat ("animal" 0.92) and the astronaut ("person" 0.86). Off its camera-trap domain it was confidently wrong: a coffee cup scored "vehicle" 0.91, a colour wheel "person" 0.95, a retina image "animal" 0.66, and a micrograph 16 "animal" boxes up to 0.51. The scene pack's candidate selection keeps such images away from the detector, and gate 2 sets the box cutoff on the owner's crops.
+- BioCLIP 2 dominates the size: fp32 is too large for the pack's 1 GB estimate, so the shipped encoder needs fp16 weights (about 0.6 GB), with parity checked again.
+- Still to do for gate 1: the Windows runner, and the Rust worker path.
 
 ## Implementation notes
 
