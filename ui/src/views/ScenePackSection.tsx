@@ -69,7 +69,8 @@ export function ScenePackSection() {
       <h2 id="scene-title">Scene tags</h2>
       <p className="muted">
         Tags such as milky way, aurora, fireworks, or bird for every image, computed on this
-        computer&apos;s processor. Turning them off hides them; nothing is computed again.
+        computer&apos;s processor. New images are tagged as they are added, and Analyze tags the
+        images you choose. Turning them off hides them and stops tagging new images.
       </p>
       {error !== null && <p className="form-error" role="alert">{error}</p>}
       {pack !== null && <div className="folder-rows"><div className="folder-row">

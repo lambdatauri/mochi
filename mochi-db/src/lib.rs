@@ -71,7 +71,8 @@ mod read_pool;
 mod vision;
 pub use read_pool::{MAX_READ_CONNECTIONS, PooledReader, ReadPool, ReadPoolOptions};
 pub use vision::{
-    EmbeddingModel, NewEmbedding, SceneCounts, SceneInstallation, vision_job_from_payload,
+    EmbeddingModel, NewEmbedding, SceneCounts, SceneInstallation, SceneRequest,
+    vision_job_from_payload,
 };
 mod previews;
 pub use previews::{

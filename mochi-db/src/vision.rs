@@ -50,6 +50,15 @@ pub struct SceneCounts {
     pub missing: u64,
 }
 
+/// What asking for scene tags on chosen images did.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SceneRequest {
+    /// Embedding jobs queued.
+    pub queued: u64,
+    /// Images with an embedding, or a queued or running job, already.
+    pub already: u64,
+}
+
 /// The stored payload of `vision_embedding` jobs.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -151,6 +160,39 @@ fn decode(bytes: &[u8]) -> Vec<f32> {
         .chunks_exact(2)
         .map(|pair| f16::from_le_bytes([pair[0], pair[1]]).to_f32())
         .collect()
+}
+
+fn embedded(
+    connection: &Connection,
+    asset: &str,
+    model: EmbeddingModel<'_>,
+) -> Result<bool, DbError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM asset_embeddings WHERE asset_id = ?1 \
+         AND model_identity = ?2 AND preprocess_version = ?3)",
+        params![asset, model.identity, model.preprocess_version],
+        |row| row.get(0),
+    )?)
+}
+
+/// This build's scene model.
+const SCENE_MODEL: EmbeddingModel<'static> = EmbeddingModel {
+    identity: SCENE_MODEL_IDENTITY,
+    preprocess_version: VISION_PREPROCESS_VERSION,
+};
+
+/// A preview became ready: while the scene pack is installed and on, queue
+/// its embedding so new images get scene tags without a button.
+pub(crate) fn queue_for_new_preview(connection: &Connection, asset: &str) -> Result<(), DbError> {
+    let installed: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM settings WHERE key = ?1)",
+        [INSTALLATION_KEY],
+        |row| row.get(0),
+    )?;
+    if installed && scene_pack_enabled(connection)? && !embedded(connection, asset, SCENE_MODEL)? {
+        enqueue(connection, asset, SCENE_MODEL, JobOrigin::Automatic)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn scene_pack_enabled(connection: &Connection) -> Result<bool, DbError> {
@@ -345,21 +387,51 @@ impl Database {
         Ok(queued)
     }
 
+    /// Queue embeddings for chosen images (**Analyze**). Images without a
+    /// ready preview are skipped: their embedding is queued when the preview
+    /// is made.
+    pub fn request_embeddings(
+        &mut self,
+        asset_ids: &[Uuid],
+        model: EmbeddingModel<'_>,
+        origin: JobOrigin,
+    ) -> Result<SceneRequest, DbError> {
+        let transaction = self.connection.transaction()?;
+        let mut request = SceneRequest::default();
+        let mut seen = BTreeSet::new();
+        for asset_id in asset_ids {
+            if !seen.insert(*asset_id) {
+                continue;
+            }
+            let asset = asset_id.to_string();
+            if embedded(&transaction, &asset, model)? {
+                request.already += 1;
+                continue;
+            }
+            let previewed: bool = transaction.query_row(
+                "SELECT EXISTS (SELECT 1 FROM previews WHERE asset_id = ?1 AND status = 'ready')",
+                [&asset],
+                |row| row.get(0),
+            )?;
+            if !previewed {
+                continue;
+            }
+            if enqueue(&transaction, &asset, model, origin)? {
+                request.queued += 1;
+            } else {
+                request.already += 1;
+            }
+        }
+        transaction.commit()?;
+        Ok(request)
+    }
+
     pub fn has_embedding(
         &self,
         asset_id: Uuid,
         model: EmbeddingModel<'_>,
     ) -> Result<bool, DbError> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM asset_embeddings WHERE asset_id = ?1 \
-             AND model_identity = ?2 AND preprocess_version = ?3)",
-            params![
-                asset_id.to_string(),
-                model.identity,
-                model.preprocess_version
-            ],
-            |row| row.get(0),
-        )?)
+        embedded(&self.connection, &asset_id.to_string(), model)
     }
 
     /// Store an embedding as half-precision floats, replacing any earlier one
@@ -472,7 +544,10 @@ mod tests {
     use mochi_core::JobKind;
     use uuid::Uuid;
 
-    use super::{EmbeddingModel, NewEmbedding, decode, encode, vision_job_from_payload};
+    use super::{
+        EmbeddingModel, NewEmbedding, SceneInstallation, SceneRequest, decode, encode,
+        vision_job_from_payload,
+    };
     use crate::test_support::{key, register};
     use crate::{Database, DbError, JobOrigin};
 
@@ -586,6 +661,93 @@ mod tests {
             JobKind::from_stored("vision_embedding"),
             Some(JobKind::VisionEmbedding)
         );
+    }
+
+    #[test]
+    fn chosen_images_are_queued_once_and_unpreviewed_ones_wait() {
+        let (mut db, first, second) = library();
+        ready_preview(&db, first);
+        let request = db
+            .request_embeddings(&[first, second, first], MODEL, JobOrigin::User)
+            .unwrap();
+        assert_eq!(
+            request,
+            SceneRequest {
+                queued: 1,
+                already: 0
+            }
+        );
+        let again = db
+            .request_embeddings(&[first], MODEL, JobOrigin::User)
+            .unwrap();
+        assert_eq!(
+            again,
+            SceneRequest {
+                queued: 0,
+                already: 1
+            }
+        );
+        store(&mut db, first, &[0.6, 0.8]).unwrap();
+        let done = db
+            .request_embeddings(&[first], MODEL, JobOrigin::User)
+            .unwrap();
+        assert_eq!(
+            done,
+            SceneRequest {
+                queued: 0,
+                already: 1
+            }
+        );
+    }
+
+    fn install(db: &mut Database) {
+        db.set_scene_pack_installation(Some(&SceneInstallation {
+            model_artifact: "m".to_owned(),
+            model_file: "m.onnx".to_owned(),
+            runtime_artifact: "r".to_owned(),
+            runtime_dir: "r".to_owned(),
+            library: "lib".to_owned(),
+            runtime_files: Vec::new(),
+        }))
+        .unwrap();
+    }
+
+    fn record_preview(db: &mut Database, asset: Uuid) {
+        let image = |path: &str| crate::StoredPreviewImage {
+            path: mochi_core::CacheRelativePath::parse(path).unwrap(),
+            image: mochi_core::preview::EncodedImage {
+                sha256: "a".repeat(64),
+                width: 10,
+                height: 10,
+                byte_length: 10,
+            },
+        };
+        db.record_preview(
+            asset,
+            mochi_core::preview::PreviewOrigin::Embedded,
+            &image("previews/p.webp"),
+            &image("previews/t.webp"),
+            &mochi_core::preview::RawMetadata::default(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn new_previews_are_embedded_only_while_the_pack_is_installed_and_on() {
+        let (mut db, first, second) = library();
+        record_preview(&mut db, first);
+        assert!(jobs(&db).is_empty(), "no pack installed");
+        install(&mut db);
+        record_preview(&mut db, first);
+        assert!(jobs(&db).is_empty(), "installed but off");
+        db.set_scene_pack_enabled(true).unwrap();
+        record_preview(&mut db, second);
+        let queued = jobs(&db);
+        assert_eq!(queued.len(), 1);
+        assert_eq!(vision_job_from_payload(&queued[0].0).unwrap(), second);
+        // A preview made again keeps the one job.
+        record_preview(&mut db, second);
+        assert_eq!(jobs(&db).len(), 1);
     }
 
     #[test]

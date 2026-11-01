@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { api, errorMessage } from "./api";
+import type { AnalysisRequestDto } from "./bindings/AnalysisRequestDto";
 import type { AnalysisScopeDto } from "./bindings/AnalysisScopeDto";
 import type { AssetTileDto } from "./bindings/AssetTileDto";
 import type { ContextMenuItem } from "./components/ContextMenu";
@@ -16,10 +17,7 @@ export function useAnalyze(onOpenActivity: () => void) {
     setPending(true);
     try {
       const request = await api.analyze(scope);
-      const skipped = request.alreadyAnalyzed + request.alreadyQueued;
-      const message = request.queued > 0
-        ? `Queued ${plural(request.queued, "image")} for analysis${skipped > 0 ? ` (${formatSkipped(request.alreadyAnalyzed, request.alreadyQueued)})` : ""}.`
-        : `Nothing new to analyze (${formatSkipped(request.alreadyAnalyzed, request.alreadyQueued)}).`;
+      const message = analysisMessage(request);
       showToast({ message, action: { label: "View activity", onClick: onOpenActivity } });
       return true;
     } catch (reason) {
@@ -33,12 +31,29 @@ export function useAnalyze(onOpenActivity: () => void) {
   return { analyze, pending };
 }
 
-function formatSkipped(analyzed: number, queued: number): string {
-  const parts = [
-    analyzed > 0 ? `${plural(analyzed, "image")} already analyzed` : null,
-    queued > 0 ? `${plural(queued, "image")} already queued` : null,
+/**
+ * What Analyze queued: descriptions from the AI model, scene tags from the
+ * scene pack, or both, whichever are set up.
+ */
+export function analysisMessage(request: AnalysisRequestDto): string {
+  const queued = [
+    request.queued > 0 ? { count: request.queued, what: "descriptions" } : null,
+    request.sceneQueued > 0 ? { count: request.sceneQueued, what: "scene tags" } : null,
   ].filter((part) => part !== null);
-  return parts.length > 0 ? parts.join(", ") : "no images";
+  const skipped = [
+    request.alreadyAnalyzed > 0 ? `${plural(request.alreadyAnalyzed, "image")} already analyzed` : null,
+    request.alreadyQueued > 0 ? `${plural(request.alreadyQueued, "image")} already queued` : null,
+    request.sceneAlready > 0 ? `${plural(request.sceneAlready, "image")} already done or queued for scene tags` : null,
+  ].filter((part) => part !== null);
+  const detail = skipped.length > 0 ? ` (${skipped.join(", ")})` : "";
+  const [first, second] = queued;
+  if (first === undefined) return `Nothing new to analyze${detail || " (no images)"}.`;
+  const head = second === undefined && first.what === "descriptions"
+    ? `${plural(first.count, "image")} for analysis`
+    : second === undefined
+      ? `${plural(first.count, "image")} for ${first.what}`
+      : `${plural(first.count, "image")} for ${first.what} and ${second.count} for ${second.what}`;
+  return `Queued ${head}${detail}.`;
 }
 
 /**

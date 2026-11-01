@@ -1243,6 +1243,12 @@ dto! {
         pub already_analyzed: u64,
         #[ts(type = "number")]
         pub already_queued: u64,
+        /// Scene-pack embeddings queued. Zero while the pack is off.
+        #[ts(type = "number")]
+        pub scene_queued: u64,
+        /// Chosen images with an embedding or a queued one already.
+        #[ts(type = "number")]
+        pub scene_already: u64,
     }
 }
 

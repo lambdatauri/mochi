@@ -36,7 +36,7 @@ An experiment outside the repository (private outputs with the owner's data; scr
   - Below a species score of about 0.5, tag the broader name ("bird", "deer", "cat").
   - Show regional common names (moose, not "Eurasian elk").
 - **Places.** The user can set a place on a folder or group. A captive place (zoo, wildlife park) carries a species list that boosts its species (×5 in the experiment) without excluding others. A wild place uses a regional range filter. With no place, only the fallback rule applies.
-- **Scheduling.** Each pack follows the source's analysis mode and the `analyze_assets` scopes (§7.4). Enabling a pack asks before queueing existing images, with the count and the time estimated from the measured local rate. Vision jobs pause and cancel with AI analysis and run on their own worker, whose CPU threads come from the background budget (ADR 0028).
+- **Scheduling.** The scene pack costs about 0.2 s of CPU per image, so it does not wait for a source's analysis mode: while it is installed and on, each new preview queues its embedding. **Analyze** (`analyze_assets`, §7.4) queues every installed pack and the AI model if set up, so the scene pack works without Bonsai. The animal pack is triggered by scene results. Enabling a pack asks before queueing existing images, with the count and the time estimated from the measured local rate. Vision jobs pause and cancel with AI analysis and run on their own worker, whose CPU threads come from the background budget (ADR 0028).
 - **Out of scope:** finding visually similar photos, face recognition, and training models on the user's labels.
 
 ## Release gates
