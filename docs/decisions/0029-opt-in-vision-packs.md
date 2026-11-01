@@ -1,6 +1,6 @@
 # ADR 0029: Opt-in vision packs for scene tags, search, and animals
 
-Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU, through Python and through the shipped Rust worker, and for the animal pack's models through Python on Linux; gate 2 fixed the aurora cutoff and the first scene concept set; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
+Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU, through Python and through the shipped Rust worker, and for the animal pack's models through Python on both; gate 2 fixed the aurora cutoff and the first scene concept set; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
 
 ## Context
 
@@ -152,7 +152,7 @@ How the cutoffs were set:
 
 Gate 2 is partly met: the scene pack's tags are precise, but five of them miss most matches. The animal crops for gate 2, and gate 3, are open.
 
-**Gate 1, animal pack, ONNX Runtime CPU (Linux, owner's machine).** `scripts/animal_onnx_gate.py`, also run by the workflow's `animal` job, exports both models and compares ONNX Runtime 1.31.1 with PyTorch 2.15.0 (CPU) on the scikit-image sample photos:
+**Gate 1, animal pack, ONNX Runtime CPU.** `scripts/animal_onnx_gate.py`, also run by the workflow's `animal` job, exports both models and compares ONNX Runtime 1.31.1 with PyTorch 2.15.0 (CPU) on the scikit-image sample photos:
 
 - **Detector:** MegaDetector v6 `MDV6-apa-rtdetr-c` (RT-DETRv2-S, 20M parameters, 81.1% animal recall in the model zoo against 74.8% for the MIT YOLOv9-c). It replaces v5a because of v5's AGPL lineage. RT-DETR needs no NMS, so the exported graph returns final boxes, classes, and scores. The weights (SHA-256 `4814cdbc…`) load as tensors only, and only the vendored Apache-2.0 RT-DETRv2 source is used (microsoft/Biodiversity `d3e0a06`), with no AGPL package installed.
 - **Classifier:** the BioCLIP 2 image encoder at revision `2957b32`.
@@ -167,7 +167,28 @@ Findings:
 - v6 at 187 ms per image is about 6 times faster than v5a's 1.18 s in PyTorch, so at 1.6% of a 119k library the detector costs about 6 minutes.
 - The detector found the cat ("animal" 0.92) and the astronaut ("person" 0.86). Off its camera-trap domain it was confidently wrong: a coffee cup scored "vehicle" 0.91, a colour wheel "person" 0.95, a retina image "animal" 0.66, and a micrograph 16 "animal" boxes up to 0.51. The scene pack's candidate selection keeps such images away from the detector, and gate 2 sets the box cutoff on the owner's crops.
 - BioCLIP 2 dominates the size: fp32 is too large for the pack's 1 GB estimate, so the shipped encoder needs fp16 weights (about 0.6 GB), with parity checked again.
-- Still to do for gate 1: the Windows runner, and the Rust worker path.
+- The workflow's `animal` job (run 41319190828) matched PyTorch exactly on both shared runners (Xeon E5-2680 v4): Windows 338 ms per image and 655 ms per crop on 4 threads, 243 and 444 ms on 8; Linux 319 and 732 ms on 4 threads, slower on 8 because the runner is shared.
+- Still to do for gate 1: the Rust worker path.
+
+**Animal pack artifacts.** `scripts/build_animal_pack.py` builds the pack's four files reproducibly (identical SHA-256 on rebuild):
+
+| File | Size | What |
+|---|---|---|
+| `detector.onnx` | 80 MB | MDV6-apa-rtdetr-c as gate 1 exports it |
+| `bioclip2-image.onnx` | 609 MB | BioCLIP 2 image encoder; every large weight stored as fp16 and cast to fp32 when ONNX Runtime loads it, so the file halves and the arithmetic stays fp32 (cosine 1.00000 against PyTorch fp32) |
+| `species-v1.f16` | 122 MB | 79,485 text embeddings, 768 dims, little-endian fp16 |
+| `species-v1.json` | 8 MB | their lineage and common names, and BioCLIP 2's logit scale (100) |
+
+The download is about 0.82 GB, inside the 1 GB estimate.
+
+- **Species table.** From TreeOfLife-200M's precomputed BioCLIP 2 text embeddings (`5f2dc49`, 867,455 species). Kept: animals only; every vertebrate class; other animals only with a common name, which marks the species people notice and drops most fossils; minus groups too small to photograph (mites and ticks, springtails, copepods, ostracods, rotifers, nematodes, bryozoans, and others). Result: 79,485 species (22,363 insects, 11,131 birds, 8,475 squamates, 5,958 mammals, 5,777 amphibians).
+- **Preprocessing.** Crops are squashed to 224×224 and normalised as pybioclip does, with no centre crop. open_clip's default centre crop cut the edges off non-square crops and changed the top species on 21% of the owner's crops.
+- **Owner crops.** On the experiment's 2,079 crops, the fp16 encoder and trimmed table agree with the full fp32 table's top species on 97.0%, and on 99.9% of the 2,019 whose top species is kept; the rest are mostly mites and fungi the trim removes on purpose. 1,348 crops are named to species, 33 get no tag, and the broader tags are led by mammal, bird, carnivore, songbird, rodent, and dog.
+- **Tags.** Mochi names the species at probability 0.5 or more, then adds the plain name of each broader group (genus to class) whose summed probability is at least 0.5, from a curated list of 211 groups (`mochi-core/src/animals/broad-names-v1.json`): a Canada goose gets "canada goose", "duck, goose, or swan", "waterfowl", and "bird"; an uncertain deer gets only "deer" and the names above it. `mochi-core::animals` implements the rule and is tested against the Python reference on a fixture cut from the real table.
+- **Licences (gate 3).** TreeOfLife-200M is CC0 as a compilation; its images carry other licences, but the pack uses only taxonomy, common names, and text embeddings computed by BioCLIP 2 (MIT). The review still confirms the common names' sources. Regional names (for example "moose" for *Alces alces*, listed as "Eurasian Elk") remain open.
+- **Hosting.** No upstream publishes these files in a form ONNX Runtime can run (the detector and BioCLIP 2 exist only as PyTorch weights; the full species table is 2.6 GB), so Mochi publishes its builds as the immutable release `animal-pack-v1` of the public repository `lambdatauri/mochi-models`, with the licence texts, a NOTICE, and the attributions the licences require. `mochi-inference::ANIMAL_CATALOG` pins each file by URL, size, and SHA-256, and an ignored test downloads and verifies all four with Mochi's downloader. A copy, with the detector's source weights, is archived in the private `lambdatauri/mochi-artifacts`.
+
+**Animal pack trigger.** The scene pack's bird and mammal prompts make a poor trigger: on the owner's library, sending the 5% of images with the highest bird or mammal score to the detector catches only 64% of the 1,934 images the detector confirmed as animals in the experiment. The trigger uses 23 animal prompts instead ("a photo of an animal.", "a dog", "a deer", "a snake", "an insect", "a wild animal", "a pet", and others; `mochi-core::scene::ANIMAL_TRIGGER_PROMPTS`): an image is a candidate when any prompt's probability reaches 0.005. That selects 5% of the library (about 6,000 images) and 98% of the confirmed animal images. The confirmed set came from an earlier SigLIP ranking, so its recall is optimistic.
 
 ## Implementation notes
 
@@ -177,13 +198,13 @@ First code for the scene pack (`mochi-vision-worker`, migration 0017, `mochi-cor
 - **Speed.** An optimized worker embeds a 1536-pixel preview in about 0.13 s on 4 threads. An unoptimized debug build is about 6 times slower, because of the image resize; development launches use a release worker.
 - **Storage.** Embeddings are stored as half-precision floats keyed by the model identity above. Prompt vectors for the 18 prompts are exported once from the text encoder (`scripts/export_scene_concepts.py`) and embedded in Mochi, so tags need no text model at run time. Rust scores match the Python reference to within 0.1%.
 - **Projection bug.** No handler was registered for `search_projection` jobs, so rebuilds queued by vocabulary rules and plugin switches never ran: the owner's library had 632 stale assets. The fix registers one, and startup resumes interrupted rebuilds.
-- **Not yet built.** The scene pack's download, verification, and settings (M2's install flow and M5). Until then, debug builds can point at a runtime and model on disk with `MOCHI_DEV_VISION_RUNTIME` and `MOCHI_DEV_VISION_MODEL`.
+- **Animal pack.** The same `mochi-vision-worker` binary runs in an animals mode, as a second supervised process on the scene pack's ONNX Runtime. It detects with MDV6-apa-rtdetr-c, crops each animal box of confidence 0.5 or more, embeds the crop with BioCLIP 2, and names it with `mochi-core::animals`; it returns boxes as fractions of the preview, the top three species, and the tags. On the worker's public test photos it reproduces the Python reference's boxes, species, and tags (CI's `worker` job runs the published files on both runners); an image without animals takes about 0.18 s and the cat 0.69 s on 4 threads. Results are stored per image in `asset_animals` (migration 0018) under the pack's identity; storing a scene embedding records whether the image is a candidate and, while the animal pack is on, queues it, and **Analyze** queues candidates among the chosen images. Animal tags join the AI layer like scene tags and follow their own switch. The worker holds about 1 GB of models while it runs.
 
 ## Consequences
 
 - Scene tags and search for a 119k library cost hours on CPU instead of months, and tag vocabulary changes are free.
 - Two runtimes and a second worker process to package, sign, and supervise.
-- The trimmed downloads are estimates (scene pack about 0.2–0.75 GB, animal pack about 1 GB); they are measured when the ONNX artifacts are built.
+- Download sizes, as built: the scene pack 372 MB of model plus the ONNX Runtime library, the animal pack about 0.82 GB.
 - Open questions:
   - Whether Bonsai tags and categories stay visible when the scene pack is on, and whether categories come from the scene pack.
   - The regional name table.

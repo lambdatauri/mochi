@@ -106,6 +106,64 @@ pub const CONCEPTS: [Concept; 14] = [
     },
 ];
 
+/// Prompts of the animal pack's trigger, in the row order of
+/// `scene/animal-trigger-v1.f32`.
+pub const ANIMAL_TRIGGER_PROMPTS: [&str; 23] = [
+    "a photo of an animal.",
+    "a photo of a bird.",
+    "a photo of a mammal.",
+    "a photo of a dog.",
+    "a photo of a cat.",
+    "a photo of a deer.",
+    "a photo of a horse.",
+    "a photo of a cow.",
+    "a photo of a squirrel.",
+    "a photo of a bear.",
+    "a photo of a monkey.",
+    "a photo of a snake.",
+    "a photo of a lizard.",
+    "a photo of a turtle.",
+    "a photo of a frog.",
+    "a photo of an insect.",
+    "a photo of a butterfly.",
+    "a photo of a spider.",
+    "a photo of a fish.",
+    "a photo of a duck.",
+    "a photo of a wild animal.",
+    "a photo of a zoo animal.",
+    "a photo of a pet.",
+];
+
+/// An image goes to the animal detector when any trigger prompt's
+/// probability reaches this. Recall-oriented, unlike the tag cutoffs: on
+/// the owner's library it selects about 5% of images and 98% of those the
+/// detector confirmed as animals (ADR 0029).
+pub const ANIMAL_TRIGGER_MIN: f32 = 0.005;
+
+static TRIGGER_VECTORS: &[u8] = include_bytes!("scene/animal-trigger-v1.f32");
+
+/// Whether the animal pack should look at an image, from its scene
+/// embedding.
+#[must_use]
+pub fn animal_candidate(embedding: &[f32]) -> bool {
+    if embedding.len() != VISION_EMBEDDING_DIMS {
+        return false;
+    }
+    TRIGGER_VECTORS
+        .chunks_exact(VISION_EMBEDDING_DIMS * 4)
+        .any(|row| {
+            let cosine: f32 = row
+                .chunks_exact(4)
+                .zip(embedding)
+                .map(|(bytes, value)| {
+                    f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) * value
+                })
+                .sum();
+            let probability = 1.0 / (1.0 + (-(LOGIT_SCALE * cosine + LOGIT_BIAS)).exp());
+            probability >= ANIMAL_TRIGGER_MIN
+        })
+}
+
 fn prompt_vectors() -> &'static [Vec<f32>] {
     static VECTORS: OnceLock<Vec<Vec<f32>>> = OnceLock::new();
     VECTORS.get_or_init(|| {
@@ -174,7 +232,10 @@ pub fn possible_tags() -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONCEPTS, PROMPTS, Score, prompt_vectors, scene_tags, score};
+    use super::{
+        ANIMAL_TRIGGER_PROMPTS, CONCEPTS, PROMPTS, Score, TRIGGER_VECTORS, animal_candidate,
+        prompt_vectors, scene_tags, score,
+    };
     use crate::vision::VISION_EMBEDDING_DIMS;
 
     fn fixture(name: &str) -> Vec<f32> {
@@ -258,5 +319,20 @@ mod tests {
     #[test]
     fn wrong_lengths_earn_no_tags() {
         assert!(scene_tags(&[1.0; 3]).is_empty());
+        assert!(!animal_candidate(&[1.0; 3]));
+    }
+
+    /// Python with the same vectors: chelsea (a cat) scores 0.140 on "a
+    /// photo of a cat."; the others stay below 0.0001.
+    #[test]
+    fn only_the_cat_reaches_the_animal_detector() {
+        assert_eq!(
+            ANIMAL_TRIGGER_PROMPTS.len() * VISION_EMBEDDING_DIMS * 4,
+            TRIGGER_VECTORS.len()
+        );
+        assert!(animal_candidate(&fixture("chelsea")));
+        for image in ["astronaut", "rocket", "coffee"] {
+            assert!(!animal_candidate(&fixture(image)), "{image}");
+        }
     }
 }

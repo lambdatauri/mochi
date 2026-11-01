@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+pub mod animals;
 pub mod annotations;
 mod identity;
 mod jobs;
@@ -99,6 +100,8 @@ pub enum JobKind {
     AiPlugin,
     /// A scene-pack image embedding (ADR 0029).
     VisionEmbedding,
+    /// The animal pack's detection and naming for one image (ADR 0029).
+    AnimalDetection,
     SearchProjection,
     XmpWriteback,
     CacheRelocation,
@@ -117,6 +120,7 @@ impl JobKind {
             Self::AiAnalysis => "ai_analysis",
             Self::AiPlugin => "ai_plugin",
             Self::VisionEmbedding => "vision_embedding",
+            Self::AnimalDetection => "animal_detection",
             Self::SearchProjection => "search_projection",
             Self::XmpWriteback => "xmp_writeback",
             Self::CacheRelocation => "cache_relocation",
@@ -135,6 +139,7 @@ impl JobKind {
             "ai_analysis" => Self::AiAnalysis,
             "ai_plugin" => Self::AiPlugin,
             "vision_embedding" => Self::VisionEmbedding,
+            "animal_detection" => Self::AnimalDetection,
             "search_projection" => Self::SearchProjection,
             "xmp_writeback" => Self::XmpWriteback,
             "cache_relocation" => Self::CacheRelocation,

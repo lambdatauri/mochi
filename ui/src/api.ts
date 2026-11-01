@@ -33,6 +33,7 @@ import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import type { ModelProfileDto } from "./bindings/ModelProfileDto";
 import type { PluginRunDto } from "./bindings/PluginRunDto";
 import type { ScenePackDto } from "./bindings/ScenePackDto";
+import type { AnimalPackDto } from "./bindings/AnimalPackDto";
 import type { RelocateOutcomeDto } from "./bindings/RelocateOutcomeDto";
 import type { RemovedSourceDto } from "./bindings/RemovedSourceDto";
 import type { SourceDto } from "./bindings/SourceDto";
@@ -118,6 +119,15 @@ export const api = {
   setScenePackEnabled: (enabled: boolean) => invoke<null>("set_scene_pack_enabled", { enabled }),
   runScenePack: () => invoke<number>("run_scene_pack"),
   removeScenePack: () => invoke<null>("remove_scene_pack"),
+  animalPack: () => invoke<AnimalPackDto>("get_animal_pack"),
+  animalPackPlan: () => invoke<DownloadPlanDto>("get_animal_pack_plan"),
+  animalPackInstallStatus: () => invoke<AiDownloadStatusDto | null>("get_animal_pack_install_status"),
+  startAnimalPackInstall: (artifactIds: string[]) =>
+    invoke<null>("start_animal_pack_install", { artifactIds }),
+  cancelAnimalPackInstall: () => invoke<null>("cancel_animal_pack_install"),
+  setAnimalPackEnabled: (enabled: boolean) => invoke<null>("set_animal_pack_enabled", { enabled }),
+  runAnimalPack: () => invoke<number>("run_animal_pack"),
+  removeAnimalPack: () => invoke<null>("remove_animal_pack"),
   storage: () => invoke<StorageDto>("get_storage"),
   planStorageMove: (kind: StorageKind, useDefault: boolean) =>
     invoke<StorageMovePlanDto | null>("plan_storage_move", { kind, useDefault }),
@@ -159,6 +169,11 @@ export const onScenePackProgress = (
   callback: (status: AiDownloadStatusDto) => void,
 ): Promise<UnlistenFn> =>
   listen<AiDownloadStatusDto>("scene-pack-progress", (event) => callback(event.payload));
+
+export const onAnimalPackProgress = (
+  callback: (status: AiDownloadStatusDto) => void,
+): Promise<UnlistenFn> =>
+  listen<AiDownloadStatusDto>("animal-pack-progress", (event) => callback(event.payload));
 
 export const onStorageMoveProgress = (
   callback: (status: StorageMoveStatusDto) => void,

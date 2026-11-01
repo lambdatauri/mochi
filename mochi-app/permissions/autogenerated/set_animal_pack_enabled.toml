@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-animal-pack-enabled"
+description = "Enables the set_animal_pack_enabled command without any pre-configured scope."
+commands.allow = ["set_animal_pack_enabled"]
+
+[[permission]]
+identifier = "deny-set-animal-pack-enabled"
+description = "Denies the set_animal_pack_enabled command without any pre-configured scope."
+commands.deny = ["set_animal_pack_enabled"]

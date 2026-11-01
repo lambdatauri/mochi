@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-animal-pack-install-status"
+description = "Enables the get_animal_pack_install_status command without any pre-configured scope."
+commands.allow = ["get_animal_pack_install_status"]
+
+[[permission]]
+identifier = "deny-get-animal-pack-install-status"
+description = "Denies the get_animal_pack_install_status command without any pre-configured scope."
+commands.deny = ["get_animal_pack_install_status"]

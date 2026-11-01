@@ -8,4 +8,9 @@ sceneQueued: number,
 /**
  * Chosen images with an embedding or a queued one already.
  */
-sceneAlready: number, };
+sceneAlready: number, 
+/**
+ * Animal detections queued for chosen images with a scene
+ * embedding. Zero while the animal pack is off.
+ */
+animalQueued: number, };

@@ -519,11 +519,13 @@ fn paused_kinds(kind: StorageKind) -> &'static [JobKind] {
             JobKind::AiAnalysis,
             JobKind::AiPlugin,
             JobKind::VisionEmbedding,
+            JobKind::AnimalDetection,
         ],
         StorageKind::Models => &[
             JobKind::AiAnalysis,
             JobKind::AiPlugin,
             JobKind::VisionEmbedding,
+            JobKind::AnimalDetection,
         ],
     }
 }

@@ -7,6 +7,9 @@ vectors as little-endian float32 rows, in PROMPTS order, to the file
 mochi-core embeds. Also prints the model's logit scale and bias.
 
   python export_scene_concepts.py ../mochi-core/src/scene/prompts-v1.f32
+  python export_scene_concepts.py --trigger ../mochi-core/src/scene/animal-trigger-v1.f32
+
+`--trigger` writes the animal pack's trigger prompts instead.
 
 Needs open_clip_torch 3.3.0 and torch (CPU is enough).
 """
@@ -42,17 +45,27 @@ PROMPTS = [
     "a photo of the moon behind clouds.",
 ]
 
+# Must match `ANIMAL_TRIGGER_PROMPTS` in mochi-core/src/scene.rs, in order.
+TRIGGER_SUBJECTS = [
+    "an animal", "a bird", "a mammal", "a dog", "a cat", "a deer", "a horse", "a cow", "a squirrel",
+    "a bear", "a monkey", "a snake", "a lizard", "a turtle", "a frog", "an insect", "a butterfly",
+    "a spider", "a fish", "a duck", "a wild animal", "a zoo animal", "a pet",
+]
+TRIGGER_PROMPTS = [f"a photo of {subject}." for subject in TRIGGER_SUBJECTS]
+
 
 def main() -> None:
-    out = Path(sys.argv[1])
+    trigger = sys.argv[1] == "--trigger"
+    out = Path(sys.argv[-1])
+    prompts = TRIGGER_PROMPTS if trigger else PROMPTS
     model, _, _ = open_clip.create_model_and_transforms(MODEL, pretrained=PRETRAINED)
     model.eval()
     tokenizer = open_clip.get_tokenizer(MODEL)
     with torch.no_grad():
-        vectors = model.encode_text(tokenizer(PROMPTS)).float()
+        vectors = model.encode_text(tokenizer(prompts)).float()
         vectors = vectors / vectors.norm(dim=-1, keepdim=True)
     out.write_bytes(vectors.numpy().astype("<f4").tobytes())
-    print(f"{len(PROMPTS)} prompts x {vectors.shape[1]} -> {out}")
+    print(f"{len(prompts)} prompts x {vectors.shape[1]} -> {out}")
     print(f"logit scale (exp) {model.logit_scale.exp().item()!r}")
     print(f"logit bias {model.logit_bias.item()!r}")
 

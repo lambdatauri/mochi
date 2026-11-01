@@ -83,6 +83,9 @@ pub struct ScenePack {
     status: Mutex<Option<AiDownloadStatusDto>>,
     /// Why the last check of the installed pack failed, for Settings.
     problem: Mutex<Option<String>>,
+    /// The ONNX Runtime library the running worker uses; the animal pack
+    /// runs on it too.
+    library: Mutex<Option<PathBuf>>,
     models_dir: PathBuf,
     cache_root: PathBuf,
 }
@@ -95,6 +98,7 @@ impl ScenePack {
             cancel: AtomicBool::new(false),
             status: Mutex::new(None),
             problem: Mutex::new(None),
+            library: Mutex::new(None),
             models_dir,
             cache_root,
         }
@@ -183,7 +187,20 @@ impl ScenePack {
         ));
         self_test(embedder.as_ref(), &self.cache_root)?;
         self.embedder.set(Some(embedder));
+        *self.library.lock().unwrap_or_else(PoisonError::into_inner) = Some(library.to_owned());
         Ok(())
+    }
+
+    /// The ONNX Runtime library of the running, self-tested worker.
+    #[must_use]
+    pub fn runtime_library(&self) -> Option<PathBuf> {
+        if !self.embedder.is_active() {
+            return None;
+        }
+        self.library
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -416,6 +433,14 @@ pub async fn remove_scene_pack(state: State<'_, AppState>) -> CommandResult<()> 
     }
     let installation = read(&state, |reader| reader.scene_pack_installation()).await?;
     state.scene.embedder.set(None);
+    *state
+        .scene
+        .library
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+    // The animal pack runs on this runtime; it stops until scene tags are
+    // set up again.
+    crate::animal_pack::stop(&state.animals);
     *state
         .scene
         .problem

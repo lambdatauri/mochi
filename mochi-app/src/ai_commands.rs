@@ -699,6 +699,7 @@ pub async fn analyze_assets(
     )
     .unwrap_or(i64::MAX);
     let scene_ready = state.scene.embedder().is_active();
+    let animals_ready = state.animals.is_active();
     let request = write(&state, move |db| {
         let descriptions = active_model_identity(db)?
             .map(|identity| {
@@ -710,10 +711,17 @@ pub async fn analyze_assets(
         } else {
             None
         };
-        Ok::<_, DbError>((descriptions, scene))
+        // Images without a scene embedding yet are queued for animals when
+        // their embedding is stored.
+        let animals = if animals_ready && db.animal_pack_enabled()? {
+            Some(db.request_animals(&ids, JobOrigin::User)?)
+        } else {
+            None
+        };
+        Ok::<_, DbError>((descriptions, scene, animals))
     })
     .await?;
-    let (descriptions, scene) = request;
+    let (descriptions, scene, animals) = request;
     if descriptions.is_none() && scene.is_none() {
         return Err(
             "Set up scene tags or the AI model in Settings before analyzing images.".to_owned(),
@@ -727,6 +735,7 @@ pub async fn analyze_assets(
         already_queued: descriptions.already_queued,
         scene_queued: scene.map_or(0, |scene| scene.queued),
         scene_already: scene.map_or(0, |scene| scene.already),
+        animal_queued: animals.map_or(0, |animals| animals.queued),
     })
 }
 

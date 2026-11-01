@@ -225,6 +225,62 @@ pub const SCENE_CATALOG: [PinnedArtifact; 3] = [
     },
 ];
 
+/// The animal pack's files (ADR 0029), built by
+/// `scripts/build_animal_pack.py` from pinned upstream releases and published
+/// as an immutable release of `lambdatauri/mochi-models`, because no upstream
+/// publishes them in a form ONNX Runtime can run. It runs on the scene pack's
+/// ONNX Runtime, so it pins no runtime of its own.
+pub const ANIMAL_CATALOG: [PinnedArtifact; 4] = [
+    PinnedArtifact {
+        id: "megadetector-v6-apa-rtdetr-c-onnx",
+        kind: ArtifactKind::Model,
+        backend: None,
+        target: None,
+        system_libraries: &[],
+        file_name: "detector.onnx",
+        byte_length: 80_351_225,
+        sha256: "c0eaebcd8d83ee15b7e0a5d64644216c77546597a31316c49158e1beabb025f5",
+        description: "MegaDetector v6 animal detector (ONNX)",
+        url: "https://github.com/lambdatauri/mochi-models/releases/download/animal-pack-v1/detector.onnx",
+    },
+    PinnedArtifact {
+        id: "bioclip-2-image-f16-onnx",
+        kind: ArtifactKind::Model,
+        backend: None,
+        target: None,
+        system_libraries: &[],
+        file_name: "bioclip2-image.onnx",
+        byte_length: 608_746_749,
+        sha256: "d00c15a5899ca963953d9659900433c180e7cdff93bf5d003c8c2539cffa025c",
+        description: "BioCLIP 2 species model (ONNX)",
+        url: "https://github.com/lambdatauri/mochi-models/releases/download/animal-pack-v1/bioclip2-image.onnx",
+    },
+    PinnedArtifact {
+        id: "animal-species-v1-names",
+        kind: ArtifactKind::Model,
+        backend: None,
+        target: None,
+        system_libraries: &[],
+        file_name: "species-v1.json",
+        byte_length: 8_243_110,
+        sha256: "d226920cb96b04e36e4968cd907b64400aaa17d4320874b22984c04cf7c9f06f",
+        description: "Animal species names",
+        url: "https://github.com/lambdatauri/mochi-models/releases/download/animal-pack-v1/species-v1.json",
+    },
+    PinnedArtifact {
+        id: "animal-species-v1-vectors",
+        kind: ArtifactKind::Model,
+        backend: None,
+        target: None,
+        system_libraries: &[],
+        file_name: "species-v1.f16",
+        byte_length: 122_088_960,
+        sha256: "63445c13aabb5ad5003a6589ecbb9fb4e9741695f45a928e652853f1dd85e0fe",
+        description: "Animal species table",
+        url: "https://github.com/lambdatauri/mochi-models/releases/download/animal-pack-v1/species-v1.f16",
+    },
+];
+
 /// The ONNX Runtime library inside the pinned archive for `target`, which
 /// the vision worker loads.
 #[must_use]
@@ -889,6 +945,44 @@ mod tests {
                 .trim_end_matches(".zip")
                 .trim_end_matches(".tgz");
             assert!(scene_runtime_library(target).starts_with(folder));
+        }
+    }
+
+    #[test]
+    fn the_animal_catalog_is_separate_and_pinned() {
+        use super::{ANIMAL_CATALOG, SCENE_CATALOG};
+        let mut ids = std::collections::BTreeSet::new();
+        for artifact in &ANIMAL_CATALOG {
+            assert_eq!(artifact.sha256.len(), 64);
+            assert!(artifact.target.is_none() && artifact.kind == ArtifactKind::Model);
+            assert!(artifact.url.ends_with(artifact.file_name));
+            assert!(ids.insert(artifact.id));
+            assert!(
+                CATALOG
+                    .iter()
+                    .chain(&SCENE_CATALOG)
+                    .all(|other| other.id != artifact.id)
+            );
+        }
+    }
+
+    /// Downloads the published animal pack (about 0.82 GB) and verifies it:
+    /// `MOCHI_ANIMAL_DOWNLOADS=/dir cargo test -p mochi-inference
+    /// animal_pack_downloads -- --ignored`.
+    #[test]
+    #[ignore = "downloads the animal pack; set MOCHI_ANIMAL_DOWNLOADS"]
+    fn the_published_animal_pack_downloads_and_verifies() {
+        use super::ANIMAL_CATALOG;
+        let folder = std::path::PathBuf::from(
+            std::env::var_os("MOCHI_ANIMAL_DOWNLOADS").expect("set MOCHI_ANIMAL_DOWNLOADS"),
+        );
+        let downloader = crate::Downloader::new("Mochi-test").unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        for artifact in &ANIMAL_CATALOG {
+            let path = downloader
+                .fetch(artifact, &folder, &cancel, &mut |_, _| {})
+                .unwrap_or_else(|error| panic!("{}: {error}", artifact.id));
+            assert_eq!(std::fs::metadata(path).unwrap().len(), artifact.byte_length);
         }
     }
 

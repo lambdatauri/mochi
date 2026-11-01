@@ -4,7 +4,7 @@ import type { AnalysisRequestDto } from "./bindings/AnalysisRequestDto";
 import { analysisMessage } from "./useAnalyze";
 
 const none: AnalysisRequestDto = {
-  queued: 0, alreadyAnalyzed: 0, alreadyQueued: 0, sceneQueued: 0, sceneAlready: 0,
+  queued: 0, alreadyAnalyzed: 0, alreadyQueued: 0, sceneQueued: 0, sceneAlready: 0, animalQueued: 0,
 };
 
 describe("analysisMessage", () => {
@@ -20,6 +20,11 @@ describe("analysisMessage", () => {
   it("names both packs", () => {
     expect(analysisMessage({ ...none, queued: 2, sceneQueued: 4, sceneAlready: 1 }))
       .toBe("Queued 2 images for descriptions and 4 for scene tags (1 image already done or queued for scene tags).");
+  });
+
+  it("names all three", () => {
+    expect(analysisMessage({ ...none, queued: 1, sceneQueued: 2, animalQueued: 3 }))
+      .toBe("Queued 1 image for descriptions, 2 for scene tags, and 3 for animal names.");
   });
 
   it("says when nothing was new", () => {

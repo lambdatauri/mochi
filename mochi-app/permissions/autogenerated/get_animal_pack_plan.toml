@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-animal-pack-plan"
+description = "Enables the get_animal_pack_plan command without any pre-configured scope."
+commands.allow = ["get_animal_pack_plan"]
+
+[[permission]]
+identifier = "deny-get-animal-pack-plan"
+description = "Denies the get_animal_pack_plan command without any pre-configured scope."
+commands.deny = ["get_animal_pack_plan"]

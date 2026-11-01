@@ -1249,6 +1249,10 @@ dto! {
         /// Chosen images with an embedding or a queued one already.
         #[ts(type = "number")]
         pub scene_already: u64,
+        /// Animal detections queued for chosen images with a scene
+        /// embedding. Zero while the animal pack is off.
+        #[ts(type = "number")]
+        pub animal_queued: u64,
     }
 }
 
@@ -1562,6 +1566,47 @@ dto! {
         pub path: String,
         #[ts(type = "number")]
         pub size_bytes: u64,
+    }
+}
+
+dto! {
+    pub struct AnimalPackDto {
+        /// The scene pack is set up; the animal pack runs on it.
+        pub scene_ready: bool,
+        pub installed: bool,
+        /// The worker passed its self-test and names animals.
+        pub active: bool,
+        /// Animal tags are shown.
+        pub enabled: bool,
+        /// Why the installed pack could not start, if it could not.
+        pub problem: Option<String>,
+        /// What setting it up downloads.
+        #[ts(type = "number")]
+        pub download_bytes: u64,
+        /// Images the detector has looked at.
+        #[ts(type = "number")]
+        pub detected: u64,
+        /// Of those, images with at least one animal.
+        #[ts(type = "number")]
+        pub with_animals: u64,
+        /// Queued or running detections.
+        #[ts(type = "number")]
+        pub pending: u64,
+        /// Candidate images not looked at yet.
+        #[ts(type = "number")]
+        pub missing: u64,
+        /// Scene-tagged images not yet checked for being candidates.
+        #[ts(type = "number")]
+        pub unknown: u64,
+        /// Rough time to look at the missing images on this computer.
+        #[ts(type = "number")]
+        pub estimated_seconds: u64,
+        /// Images whose tags are being rebuilt.
+        #[ts(type = "number")]
+        pub updating: u64,
+        /// What the installed files take on disk.
+        #[ts(type = "number")]
+        pub disk_bytes: u64,
     }
 }
 

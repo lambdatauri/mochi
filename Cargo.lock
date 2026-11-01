@@ -2173,6 +2173,7 @@ dependencies = [
 name = "mochi-core"
 version = "0.1.0"
 dependencies = [
+ "half",
  "proptest",
  "serde",
  "serde_json",

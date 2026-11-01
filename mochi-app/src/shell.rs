@@ -79,6 +79,8 @@ pub struct AppState {
     shutdown: ShutdownTrigger,
     /// The scene pack's worker and setup (ADR 0029).
     pub(crate) scene: Arc<crate::scene_pack::ScenePack>,
+    /// The animal pack's worker and setup (ADR 0029).
+    pub(crate) animals: Arc<crate::animal_pack::AnimalPack>,
 }
 
 pub(crate) type CommandResult<T> = Result<T, String>;
@@ -703,6 +705,19 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
             scene.embedder(),
         )),
     )?;
+    let animals = Arc::new(crate::animal_pack::AnimalPack::new(
+        ai_paths.models_dir.clone(),
+        ai_paths.cache_root.clone(),
+    ));
+    runner.register(
+        JobKind::AnimalDetection,
+        1,
+        Arc::new(crate::animal_pack::AnimalJobHandler::new(
+            writer.clone(),
+            cache.clone(),
+            animals.detector(),
+        )),
+    )?;
     let cancel_writer = writer.clone();
     runner.set_cancel_callback(move |claim, now| {
         let writer = cancel_writer.clone();
@@ -724,7 +739,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     ) {
         tracing::warn!("could not resume the search index rebuild");
     }
-    start_scene_pack(&writer, &scene, &waker);
+    start_scene_pack(&writer, &scene, &animals, &waker);
     let paused = writer
         .call_blocking(|db| db.settings())
         .ok()
@@ -784,6 +799,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         cache,
         shutdown,
         scene,
+        animals,
     })
 }
 
@@ -795,9 +811,15 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
 fn start_scene_pack(
     writer: &DatabaseWriter,
     scene: &Arc<crate::scene_pack::ScenePack>,
+    animals: &Arc<crate::animal_pack::AnimalPack>,
     waker: &JobWaker,
 ) {
-    let (writer, scene, waker) = (writer.clone(), scene.clone(), waker.clone());
+    let (writer, scene, animals, waker) = (
+        writer.clone(),
+        scene.clone(),
+        animals.clone(),
+        waker.clone(),
+    );
     let spawned = std::thread::Builder::new()
         .name("scene-pack-start".to_owned())
         .spawn(move || {
@@ -828,6 +850,21 @@ fn start_scene_pack(
                 },
                 Ok(Ok(None)) => {}
                 _ => tracing::warn!("could not read the scene pack installation"),
+            }
+            // The animal pack runs on the scene pack's runtime.
+            let Some(library) = scene.runtime_library() else {
+                return;
+            };
+            match writer.call_blocking(|db| db.animal_pack_installation()) {
+                Ok(Ok(Some(installation))) => match animals.activate(&installation, &library) {
+                    Ok(()) => {
+                        tracing::info!("animal pack ready");
+                        waker.wake();
+                    }
+                    Err(message) => tracing::warn!(%message, "animal pack check failed"),
+                },
+                Ok(Ok(None)) => {}
+                _ => tracing::warn!("could not read the animal pack installation"),
             }
         });
     if spawned.is_err() {
@@ -940,6 +977,14 @@ pub fn run() {
             crate::scene_pack::set_scene_pack_enabled,
             crate::scene_pack::run_scene_pack,
             crate::scene_pack::remove_scene_pack,
+            crate::animal_pack::get_animal_pack,
+            crate::animal_pack::get_animal_pack_plan,
+            crate::animal_pack::get_animal_pack_install_status,
+            crate::animal_pack::start_animal_pack_install,
+            crate::animal_pack::cancel_animal_pack_install,
+            crate::animal_pack::set_animal_pack_enabled,
+            crate::animal_pack::run_animal_pack,
+            crate::animal_pack::remove_animal_pack,
             storage::get_storage,
             storage::plan_storage_move,
             storage::start_storage_move,

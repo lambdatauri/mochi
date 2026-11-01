@@ -39,6 +39,7 @@ export function analysisMessage(request: AnalysisRequestDto): string {
   const queued = [
     request.queued > 0 ? { count: request.queued, what: "descriptions" } : null,
     request.sceneQueued > 0 ? { count: request.sceneQueued, what: "scene tags" } : null,
+    request.animalQueued > 0 ? { count: request.animalQueued, what: "animal names" } : null,
   ].filter((part) => part !== null);
   const skipped = [
     request.alreadyAnalyzed > 0 ? `${plural(request.alreadyAnalyzed, "image")} already analyzed` : null,
@@ -46,13 +47,15 @@ export function analysisMessage(request: AnalysisRequestDto): string {
     request.sceneAlready > 0 ? `${plural(request.sceneAlready, "image")} already done or queued for scene tags` : null,
   ].filter((part) => part !== null);
   const detail = skipped.length > 0 ? ` (${skipped.join(", ")})` : "";
-  const [first, second] = queued;
+  const [first, second, third] = queued;
   if (first === undefined) return `Nothing new to analyze${detail || " (no images)"}.`;
   const head = second === undefined && first.what === "descriptions"
     ? `${plural(first.count, "image")} for analysis`
     : second === undefined
       ? `${plural(first.count, "image")} for ${first.what}`
-      : `${plural(first.count, "image")} for ${first.what} and ${second.count} for ${second.what}`;
+      : third === undefined
+        ? `${plural(first.count, "image")} for ${first.what} and ${second.count} for ${second.what}`
+        : `${plural(first.count, "image")} for ${first.what}, ${second.count} for ${second.what}, and ${third.count} for ${third.what}`;
   return `Queued ${head}${detail}.`;
 }
 

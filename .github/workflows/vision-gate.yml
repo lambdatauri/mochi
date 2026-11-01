@@ -7,7 +7,8 @@
 #   PyTorch, and times both on CPU.
 # - worker: the product path. Mochi's downloader fetches the pinned model and
 #   ONNX Runtime, the runtime is installed as Settings does, and the built
-#   mochi-vision-worker must reproduce the open_clip embeddings.
+#   mochi-vision-worker must reproduce the open_clip embeddings; then the
+#   published animal pack must reproduce the Python reference's detections.
 name: Vision gate
 
 on:
@@ -155,3 +156,11 @@ jobs:
         env:
           MOCHI_SCENE_DOWNLOADS: ${{ runner.temp }}/scene-downloads
         run: cargo test -p mochi-vision-worker --release --test scene_pack -- --ignored --nocapture
+
+      # The published animal pack on the scene pack's runtime, against the
+      # Python reference's detections (scripts/build_animal_pack.py).
+      - name: Run the animal pack end to end
+        env:
+          MOCHI_SCENE_DOWNLOADS: ${{ runner.temp }}/scene-downloads
+          MOCHI_ANIMAL_DOWNLOADS: ${{ runner.temp }}/animal-downloads
+        run: cargo test -p mochi-vision-worker --release --test animal_pack -- --ignored --nocapture

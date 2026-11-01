@@ -29,6 +29,12 @@ pub enum LoadError {
     Runtime,
     #[error("the scene model could not be loaded")]
     Model,
+    #[error("the animal detector could not be loaded")]
+    Detector,
+    #[error("the animal classifier could not be loaded")]
+    Classifier,
+    #[error("the species table could not be loaded")]
+    SpeciesTable,
 }
 
 /// The SigLIP 2 image encoder in ONNX Runtime on the CPU.
@@ -56,7 +62,11 @@ impl OnnxEmbedder {
 
 /// Each builder step has its own error type; none of their messages are
 /// passed on, because they can name the model's path.
-fn open_session(environment: &Environment, model: &Path, threads: usize) -> Option<Session> {
+pub(crate) fn open_session(
+    environment: &Environment,
+    model: &Path,
+    threads: usize,
+) -> Option<Session> {
     let builder = Session::builder(environment).ok()?;
     let builder = builder.with_intra_threads(threads.max(1)).ok()?;
     let mut builder = builder.with_inter_threads(1).ok()?;
@@ -79,7 +89,7 @@ impl Embedder for OnnxEmbedder {
     }
 }
 
-fn inference(message: &str) -> VisionFailure {
+pub(crate) fn inference(message: &str) -> VisionFailure {
     VisionFailure {
         kind: VisionErrorKind::Inference,
         message: message.to_owned(),
