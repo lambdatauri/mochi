@@ -623,8 +623,8 @@ Turning a pack off hides its tags through the §6.5 projection and keeps its sto
 **Animal pack.**
 
 - Candidates are assets whose scene scores for animal concepts pass a low, recall-oriented trigger cutoff, chosen separately from the tag cutoffs. The detector runs only on them and decides (ADR 0029).
-- Boxes with confidence ≥ 0.5 are cropped and classified against the species table, excluding taxa too small to photograph.
-- Below a species score of about 0.5, the broader name is tagged ("bird", "deer"). Tags use regional common names.
+- Boxes with confidence ≥ 0.5 are cropped (10% margin), squashed to 224×224, embedded with BioCLIP 2, and classified by softmax against the species table: 79,485 animal species, excluding taxa too small to photograph (`species-v1`, ADR 0029).
+- A species with probability ≥ 0.5 is tagged by its common name. Each broader group from genus to class whose summed probability is ≥ 0.5 adds its plain name from a curated list ("deer", "songbird", "bird"), so an uncertain crop still gets the broader names (`mochi-core::animals`). Tags use regional common names.
 - A **place** on a folder or group selects the prior. A captive place's species list boosts its species without excluding others; a wild place applies a regional range filter.
 
 **Scheduling.** Pack jobs are cheap, so the scene pack does not follow the source's analysis mode: while it is installed and on, each new preview queues its embedding. **Analyze** (`analyze_assets`, §7.4) queues every installed pack for the chosen images, so it works with the scene pack alone; the AI model joins only when it is set up. The animal pack is triggered by scene results. Enabling a pack asks before queueing existing images, showing the count and an estimate from the measured local rate. Pack jobs pause and cancel with AI analysis and run on their own worker, whose CPU threads come from the background budget (ADR 0028).
@@ -633,7 +633,7 @@ Turning a pack off hides its tags through the §6.5 projection and keeps its sto
 
 1. A native ONNX Runtime smoke test and measured throughput on that platform, starting with Windows x64.
 2. Owner-labelled quality sets that fix the concept and species cutoffs.
-3. A licence review of every model and table. In particular, the detector is MegaDetector v6 `MDV6-apa-rtdetr-c` (Apache-2.0, replacing v5's AGPL-3.0 YOLOv5 lineage; ADR 0029), and the BioCLIP 2 species table comes from TreeOfLife-200M, whose sources carry mixed licences.
+3. A licence review of every model and table. In particular, the detector is MegaDetector v6 `MDV6-apa-rtdetr-c` (Apache-2.0, replacing v5's AGPL-3.0 YOLOv5 lineage; ADR 0029), and the BioCLIP 2 species table comes from TreeOfLife-200M (CC0 as a compilation; the pack uses its taxonomy, common names, and text embeddings, not its images, which carry mixed licences).
 
 ## 7. Persistent jobs and user interface
 

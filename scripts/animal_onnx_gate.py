@@ -153,6 +153,51 @@ def crop(im, box: list[float], pad: float = 0.1):
                     int(min(im.width, x1 + pad * w)), int(min(im.height, y1 + pad * h))))
 
 
+def load_bioclip():
+    """The pinned BioCLIP 2 model and its preprocessing, in eval mode."""
+    import open_clip
+    from huggingface_hub import snapshot_download
+
+    path = snapshot_download(BIOCLIP_REPO, revision=BIOCLIP_REVISION, allow_patterns=["open_clip_*"])
+    model, _, preprocess = open_clip.create_model_and_transforms(f"local-dir:{path}")
+    return model.eval(), preprocess
+
+
+def export_detector(detector, sample, path: Path) -> None:
+    """(images N×3×640×640 in 0..1, orig_target_sizes N×2 as width, height)
+    -> (labels N×300, boxes N×300×4 xyxy in original pixels, scores N×300)."""
+    import torch
+
+    x, sizes = detector_input(sample)
+    torch.onnx.export(
+        detector, (torch.from_numpy(x), torch.from_numpy(sizes)), path,
+        input_names=["images", "orig_target_sizes"], output_names=["labels", "boxes", "scores"],
+        dynamic_axes={"images": {0: "N"}, "orig_target_sizes": {0: "N"}}, opset_version=17, dynamo=False,
+    )
+
+
+def export_bioclip(model, path: Path) -> None:
+    """pixels N×3×224×224 (open_clip preprocessing) -> L2-normalized N×768."""
+    import torch
+
+    class Encoder(torch.nn.Module):
+        def __init__(self, m):
+            super().__init__()
+            self.m = m
+
+        def forward(self, x):
+            f = self.m.encode_image(x)
+            return f / f.norm(dim=-1, keepdim=True)
+
+    size = model.visual.image_size
+    size = size[0] if isinstance(size, (tuple, list)) else size
+    torch.onnx.export(
+        Encoder(model), (torch.randn(1, 3, size, size),), path,
+        input_names=["pixels"], output_names=["embedding"],
+        dynamic_axes={"pixels": {0: "batch"}, "embedding": {0: "batch"}}, opset_version=17, dynamo=False,
+    )
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--work", required=True, help="cache for the pinned source and weights")
@@ -171,11 +216,7 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     rtdetr, weights = fetch_detector(work)
     detector = load_detector(rtdetr, weights)
-    from huggingface_hub import snapshot_download
-
-    bioclip_dir = snapshot_download(BIOCLIP_REPO, revision=BIOCLIP_REVISION, allow_patterns=["open_clip_*"])
-    bioclip, _, preprocess = open_clip.create_model_and_transforms(f"local-dir:{bioclip_dir}")
-    bioclip.eval()
+    bioclip, preprocess = load_bioclip()
 
     images = previews(a.images)
     decoded = [Image.open(io.BytesIO(b)).convert("RGB") for b in images]
@@ -186,29 +227,8 @@ def main():
               "versions": {"torch": torch.__version__, "onnxruntime": ort.__version__, "open_clip": open_clip.__version__}}
 
     det_onnx, cls_onnx = work / "detector.onnx", work / "bioclip2-image.onnx"
-    x, sizes = detector_input(distinct[0])
-    torch.onnx.export(
-        detector, (torch.from_numpy(x), torch.from_numpy(sizes)), det_onnx,
-        input_names=["images", "orig_target_sizes"], output_names=["labels", "boxes", "scores"],
-        dynamic_axes={"images": {0: "N"}, "orig_target_sizes": {0: "N"}}, opset_version=17, dynamo=False,
-    )
-
-    class Image_(torch.nn.Module):
-        def __init__(self, m):
-            super().__init__()
-            self.m = m
-
-        def forward(self, x):
-            f = self.m.encode_image(x)
-            return f / f.norm(dim=-1, keepdim=True)
-
-    size = bioclip.visual.image_size
-    size = size[0] if isinstance(size, (tuple, list)) else size
-    torch.onnx.export(
-        Image_(bioclip), (torch.randn(1, 3, size, size),), cls_onnx,
-        input_names=["pixels"], output_names=["embedding"],
-        dynamic_axes={"pixels": {0: "batch"}, "embedding": {0: "batch"}}, opset_version=17, dynamo=False,
-    )
+    export_detector(detector, distinct[0], det_onnx)
+    export_bioclip(bioclip, cls_onnx)
     report["onnx_mb"] = {f.name: round(sum(g.stat().st_size for g in work.glob(f.name + "*")) / 1e6, 1)
                          for f in (det_onnx, cls_onnx)}
 

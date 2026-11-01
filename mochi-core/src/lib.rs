@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+pub mod animals;
 pub mod annotations;
 mod identity;
 mod jobs;
