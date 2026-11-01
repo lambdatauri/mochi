@@ -76,9 +76,35 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch, 2026-10-16
+      - name: Install Rust (Linux)
+        if: runner.os != 'Windows'
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch, 2026-10-16
         with:
           toolchain: "1.93.1"
+
+      # The shared Windows runner has no bash, which the action above needs:
+      # install rustup from a pinned, checksum-verified rustup-init instead.
+      - name: Install Rust (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+          $rustup = Join-Path $cargoBin 'rustup.exe'
+          if (-not (Test-Path $rustup)) {
+            $init = Join-Path $env:RUNNER_TEMP 'rustup-init.exe'
+            Invoke-WebRequest -Uri 'https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-pc-windows-msvc/rustup-init.exe' -OutFile $init
+            $hash = (Get-FileHash -Path $init -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -ne '88d8258dcf6ae4f7a80c7d1088e1f36fa7025a1cfd1343731b4ee6f385121fc0') {
+              throw "rustup-init.exe does not match its pinned checksum: $hash"
+            }
+            & $init --default-toolchain none --profile minimal --no-modify-path -y
+            if ($LASTEXITCODE -ne 0) { throw "rustup-init failed" }
+          }
+          & $rustup toolchain install 1.93.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw "toolchain install failed" }
+          & $rustup default 1.93.1
+          Add-Content -Path $env:GITHUB_PATH -Value $cargoBin
+          & (Join-Path $cargoBin 'rustc.exe') --version
 
       - name: Run the scene pack end to end
         env:
