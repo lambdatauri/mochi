@@ -1,6 +1,6 @@
 # ADR 0029: Opt-in vision packs for scene tags, search, and animals
 
-Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU; gate 2 fixed the aurora cutoff and the first scene concept set; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
+Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU, through Python and through the shipped Rust worker; gate 2 fixed the aurora cutoff and the first scene concept set; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
 
 ## Context
 
@@ -77,6 +77,21 @@ A pack is offered on a platform only after:
 - **WebP decode is a large share on Windows:** Pillow took 54 ms per preview there, against 23 ms on the Linux VM with the same Xeon model and 13 ms on the Ryzen. Mochi decodes in Rust, so the worker's decode is measured separately.
 - **The text encoder is about 1.13 GB in fp32** against 372 MB for the image encoder. Concept prompts can ship as precomputed vectors; only search by meaning needs the text encoder.
 - The runners are shared with other projects, so their timings can include load from other jobs.
+
+**Gate 1, the product path.** The workflow's `worker` job runs `mochi-vision-worker/tests/scene_pack.rs` with Rust 1.93.1:
+
+- Mochi's own downloader fetches the pinned model and this target's ONNX Runtime archive from `SCENE_CATALOG`, verified by SHA-256.
+- The runtime is installed as Settings does.
+- The built worker embeds the four parity fixtures over its line protocol.
+
+On the Windows runner, Rust is installed from a checksum-pinned `rustup-init` 1.28.2, because the runner has no bash for the usual toolchain action.
+
+| Runner (run 41256438725) | Cosine vs open_clip | Worker, 512 px fixture, 4 threads |
+|---|---|---|
+| Windows `shared-windows-113` | 0.99998, 0.99977, 0.99964, 0.99992 | 193 ms |
+| Linux `shared-linux-114` | 0.99998, 0.99977, 0.99964, 0.99992 | 185 ms |
+
+Both runners, and the owner's Linux machine, produce identical embeddings, so the cutoffs carry over to Windows unchanged. The worker loads the model in under 2 s.
 
 **Gate 2, aurora presence.** The prompt "a photo of the northern lights." was scored with ViT-B/16-256 on every analysed image.
 
