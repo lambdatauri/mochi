@@ -159,6 +159,18 @@ impl ScenePack {
         Ok((runtime_dir.join(&installation.library), model))
     }
 
+    /// Bytes the installed model and runtime files take on disk.
+    fn disk_bytes(&self, installation: &SceneInstallation) -> u64 {
+        let size = |path: PathBuf| fs::metadata(path).map_or(0, |metadata| metadata.len());
+        let runtime_dir = relative(&self.cache_root, &installation.runtime_dir);
+        size(self.models_dir.join(&installation.model_file))
+            + installation
+                .runtime_files
+                .iter()
+                .map(|(file, _)| size(relative(&runtime_dir, file)))
+                .sum::<u64>()
+    }
+
     /// Start a worker on `library` and `model` and keep it only when it
     /// passes the self-test.
     pub fn start(&self, library: &Path, model: &Path) -> Result<(), String> {
@@ -266,6 +278,9 @@ pub async fn get_scene_pack(state: State<'_, AppState>) -> CommandResult<ScenePa
         ))
     })
     .await?;
+    let disk_bytes = installation
+        .as_ref()
+        .map_or(0, |installation| state.scene.disk_bytes(installation));
     // `vision_threads` is already between one and four.
     let threads = vision_threads() as f64;
     let estimate = counts.missing as f64 * SECONDS_PER_IMAGE_AT_FOUR_THREADS * 4.0 / threads;
@@ -281,6 +296,7 @@ pub async fn get_scene_pack(state: State<'_, AppState>) -> CommandResult<ScenePa
         missing: counts.missing,
         estimated_seconds: estimate.ceil() as u64,
         updating,
+        disk_bytes,
     })
 }
 

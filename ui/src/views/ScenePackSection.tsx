@@ -5,7 +5,7 @@ import type { ScenePackDto } from "../bindings/ScenePackDto";
 import { DownloadProgress, type DownloadSource, useDownload } from "../components/AiDownload";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
-import { formatDuration, plural } from "../format";
+import { formatBytes, formatDuration, plural } from "../format";
 
 const SCENE: DownloadSource = {
   title: "Set up scene tags",
@@ -81,7 +81,8 @@ export function ScenePackSection() {
           <p className="muted small">Tags: {pack.tags.join(", ")}.</p>
           {pack.installed && <p className="muted small">
             {plural(pack.embedded, "image")} tagged
-            {pack.missing > 0 && ` · ${plural(pack.missing, "image")} not yet`}.
+            {pack.missing > 0 && ` · ${plural(pack.missing, "image")} not yet`}
+            {pack.diskBytes > 0 && ` · ${formatBytes(pack.diskBytes)} on disk`}.
           </p>}
           {pack.updating > 0 && <p className="muted small" role="status">
             Updating tags on {plural(pack.updating, "image")}…</p>}
@@ -139,9 +140,10 @@ export function ScenePackSection() {
   );
 }
 
+/** The pack's state; whether its tags are shown is the On switch's job. */
 function statusText(pack: ScenePackDto): string {
   if (!pack.installed) return "Not set up";
   if (pack.problem !== null) return "Needs attention";
   if (!pack.active) return "Starting…";
-  return pack.enabled ? "On" : "Off";
+  return "Ready";
 }

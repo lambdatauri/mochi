@@ -176,7 +176,7 @@ function ModelSection({ setup, download }: { setup: AiSetup; download: AiDownloa
     <section className="settings-section" aria-labelledby="model-title">
       <h2 id="model-title">AI model</h2>
       <p className="muted">
-        The model that writes descriptions, tags, and categories. It runs entirely on this
+        The model that writes descriptions, open-ended tags, and categories. It runs entirely on this
         computer; your photos never leave it.
       </p>
       {error !== null && <p className="form-error" role="alert">{error}</p>}

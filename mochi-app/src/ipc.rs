@@ -1588,5 +1588,8 @@ dto! {
         /// switch changed; tags appear or disappear as this reaches zero.
         #[ts(type = "number")]
         pub updating: u64,
+        /// What the installed model and runtime take on disk.
+        #[ts(type = "number")]
+        pub disk_bytes: u64,
     }
 }

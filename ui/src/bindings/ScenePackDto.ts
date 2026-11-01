@@ -40,4 +40,8 @@ estimatedSeconds: number,
  * Images whose tags are being rebuilt, for example after the
  * switch changed; tags appear or disappear as this reaches zero.
  */
-updating: number, };
+updating: number, 
+/**
+ * What the installed model and runtime take on disk.
+ */
+diskBytes: number, };

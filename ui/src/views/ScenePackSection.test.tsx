@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 const pack = (overrides: Partial<ScenePackDto>): ScenePackDto => ({
   available: true, installed: false, active: false, enabled: false, problem: null,
-  tags: ["milky way", "aurora", "fireworks"], embedded: 0, pending: 0, missing: 0, estimatedSeconds: 0, updating: 0,
+  tags: ["milky way", "aurora", "fireworks"], embedded: 0, pending: 0, missing: 0, estimatedSeconds: 0, updating: 0, diskBytes: 0,
   ...overrides,
 });
 
@@ -67,10 +67,14 @@ test("setting up downloads every listed file after approval", async () => {
 });
 
 test("an active pack can be switched off and run on existing images", async () => {
-  respond(pack({ installed: true, active: true, enabled: true, embedded: 1200, missing: 300, estimatedSeconds: 75 }),
+  respond(pack({ installed: true, active: true, enabled: true, embedded: 1200, missing: 300, estimatedSeconds: 75,
+    diskBytes: 401_000_000 }),
     { set_scene_pack_enabled: () => null, run_scene_pack: () => 300 });
   renderSection();
-  expect(await screen.findByText(/1,200 images tagged · 300 images not yet/)).toBeInTheDocument();
+  expect(await screen.findByText(/1,200 images tagged · 300 images not yet · .* on disk/)).toBeInTheDocument();
+  // The pill shows the pack's state; the switch shows whether tags are on.
+  expect(screen.getByText("Ready")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Show scene tags" })).toBeChecked();
 
   await userEvent.click(screen.getByRole("checkbox", { name: "Show scene tags" }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("set_scene_pack_enabled", { enabled: false }));
