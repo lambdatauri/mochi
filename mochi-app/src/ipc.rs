@@ -1584,5 +1584,9 @@ dto! {
         /// Rough time to embed the missing images on this computer.
         #[ts(type = "number")]
         pub estimated_seconds: u64,
+        /// Images whose tags are being rebuilt, for example after the
+        /// switch changed; tags appear or disappear as this reaches zero.
+        #[ts(type = "number")]
+        pub updating: u64,
     }
 }

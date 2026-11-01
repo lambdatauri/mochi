@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 const pack = (overrides: Partial<ScenePackDto>): ScenePackDto => ({
   available: true, installed: false, active: false, enabled: false, problem: null,
-  tags: ["milky way", "aurora", "fireworks"], embedded: 0, pending: 0, missing: 0, estimatedSeconds: 0,
+  tags: ["milky way", "aurora", "fireworks"], embedded: 0, pending: 0, missing: 0, estimatedSeconds: 0, updating: 0,
   ...overrides,
 });
 
@@ -74,6 +74,7 @@ test("an active pack can be switched off and run on existing images", async () =
 
   await userEvent.click(screen.getByRole("checkbox", { name: "Show scene tags" }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("set_scene_pack_enabled", { enabled: false }));
+  expect(await screen.findByText("Hiding scene tags on 1,200 images…")).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("button", { name: "Run on existing images" }));
   const dialog = await screen.findByRole("dialog", { name: "Tag existing images" });
@@ -98,4 +99,10 @@ test("a pack that failed its check says why and cannot be run", async () => {
   expect(await screen.findByText("Needs attention")).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("The scene model is missing or changed.");
   expect(screen.queryByRole("button", { name: "Run on existing images" })).not.toBeInTheDocument();
+});
+
+test("a tag rebuild in progress is shown", async () => {
+  respond(pack({ installed: true, active: true, enabled: false, embedded: 1200, updating: 800 }));
+  renderSection();
+  expect(await screen.findByRole("status")).toHaveTextContent("Updating tags on 800 images…");
 });

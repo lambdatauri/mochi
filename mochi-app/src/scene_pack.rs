@@ -257,11 +257,12 @@ async fn plan(
 pub async fn get_scene_pack(state: State<'_, AppState>) -> CommandResult<ScenePackDto> {
     let capabilities = ai_commands::capabilities(&state).await?;
     let available = ai_commands::runtime_target(&capabilities).is_some();
-    let (installation, enabled, counts) = read(&state, |reader| {
+    let (installation, enabled, counts, updating) = read(&state, |reader| {
         Ok((
             reader.scene_pack_installation()?,
             reader.scene_pack_enabled()?,
             reader.scene_counts(SCENE_MODEL)?,
+            reader.projection_backlog()?,
         ))
     })
     .await?;
@@ -279,6 +280,7 @@ pub async fn get_scene_pack(state: State<'_, AppState>) -> CommandResult<ScenePa
         pending: counts.pending,
         missing: counts.missing,
         estimated_seconds: estimate.ceil() as u64,
+        updating,
     })
 }
 

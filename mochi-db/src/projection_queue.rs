@@ -26,6 +26,16 @@ pub fn projection_job_from_payload(payload: &str) -> Result<ProjectionJob, DbErr
     Ok(serde_json::from_str(payload)?)
 }
 
+impl crate::PooledReader {
+    /// Assets whose tags and search rows wait for a rebuild, for progress.
+    pub fn projection_backlog(&self) -> Result<u64, DbError> {
+        let count: i64 = self.query_row("SELECT COUNT(*) FROM projection_dirty", [], |row| {
+            row.get(0)
+        })?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+}
+
 /// Retained assets that reference any of `keywords` in a stored layer.
 pub(crate) fn affected_assets(
     connection: &Connection,
@@ -234,6 +244,24 @@ mod tests {
 
     fn drain(db: &mut Database) {
         while db.drain_projection_dirty(2).unwrap() > 0 {}
+    }
+
+    #[test]
+    fn the_backlog_counts_assets_waiting_for_a_rebuild() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("library.sqlite");
+        let mut db = Database::open(&path).unwrap();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let first = register(&mut db, source, "a.ARW", 1, 0);
+        let second = register(&mut db, source, "b.ARW", 2, 0);
+        let pool = crate::ReadPool::open(&path, crate::ReadPoolOptions::default()).unwrap();
+        let backlog = || pool.get().unwrap().projection_backlog().unwrap();
+        assert_eq!(backlog(), 0);
+        let assets = [first, second].iter().map(ToString::to_string).collect();
+        super::mark_dirty(&db.connection, &assets).unwrap();
+        assert_eq!(backlog(), 2);
+        drain(&mut db);
+        assert_eq!(backlog(), 0);
     }
 
     #[test]

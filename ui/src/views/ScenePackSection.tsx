@@ -18,8 +18,8 @@ const SCENE: DownloadSource = {
   onProgress: onScenePackProgress,
 };
 
-/** How often counts refresh while images are being tagged. */
-const REFRESH_MS = 5000;
+/** How often counts refresh while images are being tagged or updated. */
+const REFRESH_MS = 2000;
 
 type Confirm = "run" | "remove" | null;
 
@@ -39,11 +39,13 @@ export function ScenePackSection() {
   const download = useDownload(SCENE, refresh);
 
   useEffect(() => { refresh(); }, [refresh]);
+  // Refresh while images are being tagged or their tags rebuilt.
+  const working = (pack?.pending ?? 0) > 0 || (pack?.updating ?? 0) > 0;
   useEffect(() => {
-    if ((pack?.pending ?? 0) === 0) return undefined;
+    if (!working) return undefined;
     const timer = window.setInterval(refresh, REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [pack?.pending, refresh]);
+  }, [working, refresh]);
 
   const act = async (action: () => Promise<string | null>) => {
     setBusy(true);
@@ -81,6 +83,8 @@ export function ScenePackSection() {
             {plural(pack.embedded, "image")} tagged
             {pack.missing > 0 && ` · ${plural(pack.missing, "image")} not yet`}.
           </p>}
+          {pack.updating > 0 && <p className="muted small" role="status">
+            Updating tags on {plural(pack.updating, "image")}…</p>}
           {pack.problem !== null && <p className="form-error small" role="alert">{pack.problem}</p>}
           {!pack.available && <p className="muted small">Not available for this system yet.</p>}
           <DownloadProgress status={download.status} onCancel={api.cancelScenePackInstall} />
@@ -91,7 +95,12 @@ export function ScenePackSection() {
           {pack.installed && <label className="toggle-field">
             <input type="checkbox" checked={pack.enabled} disabled={busy} aria-label="Show scene tags"
               onChange={(event) => { const enabled = event.target.checked;
-                void act(async () => { await api.setScenePackEnabled(enabled); return null; }); }} />
+                void act(async () => {
+                  await api.setScenePackEnabled(enabled);
+                  // Tags change as each image is rebuilt, which takes a moment.
+                  return pack.embedded === 0 ? null
+                    : `${enabled ? "Showing" : "Hiding"} scene tags on ${plural(pack.embedded, "image")}…`;
+                }); }} />
             On
           </label>}
           {pack.active && pack.missing > 0 && <button type="button" disabled={busy}

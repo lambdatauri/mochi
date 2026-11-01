@@ -35,4 +35,9 @@ missing: number,
 /**
  * Rough time to embed the missing images on this computer.
  */
-estimatedSeconds: number, };
+estimatedSeconds: number, 
+/**
+ * Images whose tags are being rebuilt, for example after the
+ * switch changed; tags appear or disappear as this reaches zero.
+ */
+updating: number, };
