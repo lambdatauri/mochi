@@ -155,7 +155,7 @@ fn encode(vector: &[f32]) -> Vec<u8> {
         .collect()
 }
 
-fn decode(bytes: &[u8]) -> Vec<f32> {
+pub(crate) fn decode(bytes: &[u8]) -> Vec<f32> {
     bytes
         .chunks_exact(2)
         .map(|pair| f16::from_le_bytes([pair[0], pair[1]]).to_f32())
@@ -323,6 +323,7 @@ impl Database {
     /// **Remove** (plan §6.7): turn the pack off, cancel its queued jobs,
     /// delete every scene embedding, forget the installation, and re-project
     /// the affected images. Files on disk are the caller's to delete.
+    /// Animal results are retained; animal jobs need the scene pack's runtime.
     pub fn remove_scene_pack(&mut self) -> Result<(), DbError> {
         let transaction = self
             .connection
@@ -472,6 +473,9 @@ impl Database {
                 duration_ms
             ],
         )?;
+        if embedding.model == SCENE_MODEL {
+            crate::animals::after_embedding(&transaction, &asset, embedding.vector)?;
+        }
         refresh(&transaction, &asset)?;
         transaction.commit()?;
         Ok(())

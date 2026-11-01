@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-run-animal-pack"
+description = "Enables the run_animal_pack command without any pre-configured scope."
+commands.allow = ["run_animal_pack"]
+
+[[permission]]
+identifier = "deny-run-animal-pack"
+description = "Denies the run_animal_pack command without any pre-configured scope."
+commands.deny = ["run_animal_pack"]

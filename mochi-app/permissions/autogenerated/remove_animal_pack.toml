@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remove-animal-pack"
+description = "Enables the remove_animal_pack command without any pre-configured scope."
+commands.allow = ["remove_animal_pack"]
+
+[[permission]]
+identifier = "deny-remove-animal-pack"
+description = "Denies the remove_animal_pack command without any pre-configured scope."
+commands.deny = ["remove_animal_pack"]

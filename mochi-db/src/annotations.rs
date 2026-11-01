@@ -360,6 +360,11 @@ pub(crate) fn load_layers(
             layers.ai_tags.push(tag.to_owned());
         }
     }
+    for tag in crate::animals::animal_tags_for(connection, asset)? {
+        if !layers.ai_tags.contains(&tag) {
+            layers.ai_tags.push(tag);
+        }
+    }
     layers.description_override = connection
         .query_row(
             "SELECT description FROM asset_description_overrides WHERE asset_id = ?1",

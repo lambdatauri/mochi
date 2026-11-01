@@ -7,6 +7,7 @@
 mod ai_commands;
 mod ai_downloads;
 pub mod analysis;
+mod animal_pack;
 mod commands;
 mod duplicates;
 mod hashing;

@@ -622,7 +622,8 @@ Turning a pack off hides its tags through the §6.5 projection and keeps its sto
 
 **Animal pack.**
 
-- Candidates are assets whose scene scores for animal concepts pass a low, recall-oriented trigger cutoff, chosen separately from the tag cutoffs. The detector runs only on them and decides (ADR 0029).
+- Candidates are assets whose scene embedding scores at least 0.005 on any of 23 animal trigger prompts, a recall-oriented cutoff chosen separately from the tag cutoffs (about 5% of a library; ADR 0029). The detector runs only on them and decides. Storing a scene embedding records the candidate flag and, while the animal pack is on, queues the detection.
+- The animal worker is `mochi-vision-worker` in animals mode, a second supervised process on the scene pack's ONNX Runtime. Results (boxes as preview fractions, top three species, tags) are stored per asset in `asset_animals`, keyed by the pack's release identity and preprocessing version.
 - Boxes with confidence ≥ 0.5 are cropped (10% margin), squashed to 224×224, embedded with BioCLIP 2, and classified by softmax against the species table: 79,485 animal species, excluding taxa too small to photograph (`species-v1`, ADR 0029).
 - A species with probability ≥ 0.5 is tagged by its common name. Each broader group from genus to class whose summed probability is ≥ 0.5 adds its plain name from a curated list ("deer", "songbird", "bird"), so an uncertain crop still gets the broader names (`mochi-core::animals`). Tags use regional common names.
 - A **place** on a folder or group selects the prior. A captive place's species list boosts its species without excluding others; a wild place applies a regional range filter.

@@ -101,9 +101,93 @@ pub trait VisionEmbedder: Send + Sync {
     fn embed(&self, request: &EmbedRequest) -> Result<EmbedResult, VisionWorkerFailure>;
 }
 
+/// The animal pack's files: the detector, the BioCLIP 2 image encoder, and
+/// the species table, as one published release (ADR 0029). Part of every
+/// stored detection's key.
+pub const ANIMAL_MODEL_IDENTITY: &str = "lambdatauri/mochi-models@animal-pack-v1";
+
+/// Bump whenever detections for the same preview and files could change.
+/// Version 1: the preview squashed to 640×640 (bilinear, antialiased) with
+/// values in 0–1 for the detector; each animal box with confidence of at
+/// least [`ANIMAL_BOX_MIN`], grown by 10% of its size on every side and
+/// clamped to the image, squashed to 224×224 (bilinear, antialiased) and
+/// normalised with the CLIP mean and deviation for BioCLIP 2, as pybioclip
+/// does.
+pub const ANIMAL_PREPROCESS_VERSION: u32 = 1;
+
+/// Side of the square image the animal detector reads.
+pub const DETECTOR_IMAGE_SIZE: u32 = 640;
+
+/// Side of the square crop BioCLIP 2 reads.
+pub const CLASSIFIER_IMAGE_SIZE: u32 = 224;
+
+/// Lowest detector confidence for an animal box to be named (plan §6.7).
+pub const ANIMAL_BOX_MIN: f32 = 0.5;
+
+/// Most animals named in one image, most confident first.
+pub const MAX_ANIMALS_PER_IMAGE: usize = 10;
+
+/// Find and name the animals in one cached preview.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetectRequest {
+    pub id: u64,
+    pub preview: PathKey,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetectResponse {
+    pub id: u64,
+    pub result: DetectResult,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetectResult {
+    /// Every animal box of at least [`ANIMAL_BOX_MIN`], most confident
+    /// first, at most [`MAX_ANIMALS_PER_IMAGE`]. Empty when none was found.
+    Detected(Vec<AnimalDetection>),
+    Failed(VisionFailure),
+}
+
+/// One animal: where it is and what it is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnimalDetection {
+    /// Left, top, right, bottom as fractions of the preview's width and
+    /// height, so the box applies to any rendition of the image.
+    pub bbox: [f32; 4],
+    /// The detector's confidence.
+    pub confidence: f32,
+    /// The most likely species, most likely first, at most three.
+    pub species: Vec<SpeciesGuess>,
+    /// Tags from `mochi_core::animals::animal_tags`, most specific first.
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeciesGuess {
+    /// Genus and species epithet, such as "Branta canadensis".
+    pub binomial: String,
+    /// The common name, when the table has one.
+    pub common_name: Option<String>,
+    pub probability: f32,
+}
+
+/// Detects and names animals in one preview per call; the production
+/// implementation supervises an isolated worker process.
+pub trait AnimalDetector: Send + Sync {
+    fn detect(&self, request: &DetectRequest) -> Result<DetectResult, VisionWorkerFailure>;
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{EmbedRequest, EmbedResponse, EmbedResult, VisionErrorKind, VisionFailure};
+    use super::{
+        AnimalDetection, DetectRequest, DetectResponse, DetectResult, EmbedRequest, EmbedResponse,
+        EmbedResult, SpeciesGuess, VisionErrorKind, VisionFailure,
+    };
     use crate::PathKey;
 
     #[test]
@@ -143,6 +227,37 @@ mod tests {
                 response
             );
         }
+    }
+
+    #[test]
+    fn detections_round_trip() {
+        let response = DetectResponse {
+            id: 9,
+            result: DetectResult::Detected(vec![AnimalDetection {
+                bbox: [0.1, 0.2, 0.6, 0.9],
+                confidence: 0.92,
+                species: vec![SpeciesGuess {
+                    binomial: "Felis catus".to_owned(),
+                    common_name: Some("Cat".to_owned()),
+                    probability: 0.5,
+                }],
+                tags: vec!["cat".to_owned(), "mammal".to_owned()],
+            }]),
+        };
+        let line = serde_json::to_string(&response).unwrap();
+        assert_eq!(
+            serde_json::from_str::<DetectResponse>(&line).unwrap(),
+            response
+        );
+        let request = DetectRequest {
+            id: 1,
+            preview: PathKey::from_bytes(b"/a.webp".to_vec()),
+        };
+        let line = serde_json::to_string(&request).unwrap();
+        assert_eq!(
+            serde_json::from_str::<DetectRequest>(&line).unwrap(),
+            request
+        );
     }
 
     #[test]

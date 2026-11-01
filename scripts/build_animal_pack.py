@@ -293,6 +293,43 @@ def write_fixture(out: Path, fixture: Path, threads: int, rows_per_crop: int = 3
     print(f"fixture: {len(rows)} rows, {len(cases)} cases -> {fixture}")
 
 
+def worker_reference(out: Path, images: Path, dest: Path, threads: int) -> None:
+    """Expected detections for mochi-vision-worker's fixture previews, from
+    this reference pipeline over the built files."""
+    from PIL import Image
+
+    meta = json.loads((out / "species-v1.json").read_text(encoding="utf-8"))
+    taxa = meta["taxa"]
+    vectors = np.frombuffer((out / "species-v1.f16").read_bytes(), dtype="<f2").reshape(len(taxa), -1).astype(np.float32)
+    encoder = session(out / "bioclip2-image.onnx", threads)
+    detector = session(out / "detector.onnx", threads)
+    broad = json.loads(BROAD_NAMES.read_text(encoding="utf-8"))
+    groups = Groups(taxa)
+    expected = {}
+    for path in sorted(images.glob("*.webp")):
+        im = Image.open(path).convert("RGB")
+        x, sizes = detector_input(im)
+        labels, boxes, scores = detector.run(None, {"images": x, "orig_target_sizes": sizes})
+        found = []
+        for l, b, s in sorted(zip(labels[0], boxes[0], scores[0]), key=lambda t: -t[2]):
+            if l != 0 or s < 0.5:
+                continue
+            box = [float(v) for v in b]
+            e = encoder.run(None, {"pixels": bioclip_input(crop(im, box))[None]})[0][0]
+            probs = softmax(meta["logit_scale"] * (vectors @ e))
+            top = taxa[int(np.argmax(probs))]
+            found.append({
+                "bbox": [box[0] / im.width, box[1] / im.height, box[2] / im.width, box[3] / im.height],
+                "confidence": float(s),
+                "top_species": f"{top[5]} {top[6]}",
+                "top_probability": float(probs.max()),
+                "tags": animal_tags(taxa, groups, broad, probs),
+            })
+        expected[path.stem] = found
+    dest.write_text(json.dumps({"identity": "lambdatauri/mochi-models@animal-pack-v1", "images": expected}, indent=1))
+    print(json.dumps(expected, indent=1))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--work", required=True, help="cache for the pinned detector source and weights")
@@ -301,7 +338,12 @@ def main():
     p.add_argument("--crops", nargs="*", default=[], help="earlier species JSON files to compare with")
     p.add_argument("--threads", type=int, default=8)
     p.add_argument("--fixture", help="write mochi-core's test fixture from an existing --out and stop")
+    p.add_argument("--worker-reference", help="write mochi-vision-worker's expected detections and stop")
     a = p.parse_args()
+    if a.worker_reference:
+        fixtures = Path(__file__).resolve().parent.parent / "mochi-vision-worker/tests/fixtures"
+        worker_reference(Path(a.out), fixtures, Path(a.worker_reference), a.threads)
+        return
     if a.fixture:
         write_fixture(Path(a.out), Path(a.fixture), a.threads)
         return

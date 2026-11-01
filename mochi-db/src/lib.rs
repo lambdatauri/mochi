@@ -27,7 +27,8 @@ const HASH_CLAIM_BY_SOURCE_MIGRATION: &str =
     include_str!("../migrations/0015_hash_claim_by_source.sql");
 const ANALYSIS_PLUGINS_MIGRATION: &str = include_str!("../migrations/0016_analysis_plugins.sql");
 const VISION_EMBEDDINGS_MIGRATION: &str = include_str!("../migrations/0017_vision_embeddings.sql");
-const SCHEMA_VERSION: i64 = 17;
+const ANIMAL_DETECTIONS_MIGRATION: &str = include_str!("../migrations/0018_animal_detections.sql");
+const SCHEMA_VERSION: i64 = 18;
 
 mod ai;
 pub use ai::{
@@ -67,7 +68,11 @@ pub use browse::{
 };
 mod lookups;
 pub use lookups::MAX_KEYWORD_SUGGESTIONS;
+mod animals;
 mod read_pool;
+pub use animals::{
+    AnimalCounts, AnimalInstallation, AnimalRequest, NewAnimals, animal_job_from_payload,
+};
 mod vision;
 pub use read_pool::{MAX_READ_CONNECTIONS, PooledReader, ReadPool, ReadPoolOptions};
 pub use vision::{
@@ -234,6 +239,7 @@ impl Database {
             (15, HASH_CLAIM_BY_SOURCE_MIGRATION),
             (16, ANALYSIS_PLUGINS_MIGRATION),
             (17, VISION_EMBEDDINGS_MIGRATION),
+            (18, ANIMAL_DETECTIONS_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -586,7 +592,7 @@ mod tests {
             .connection
             .execute_batch(
                 // Recreate a version-5 database: undo every later migration.
-                "DROP TABLE asset_embeddings; DROP TABLE plugin_results; \
+                "DROP TABLE asset_animals; DROP TABLE asset_embeddings; DROP TABLE plugin_results; \
                  ALTER TABLE library_sources DROP COLUMN volume_label; \
                  ALTER TABLE library_sources DROP COLUMN volume_relative_key; \
                  DROP INDEX jobs_source_progress; \
