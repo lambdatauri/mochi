@@ -6,6 +6,7 @@ import type { CursorDto } from "../bindings/CursorDto";
 import type { GroupCursorDto } from "../bindings/GroupCursorDto";
 import type { GroupDetailDto } from "../bindings/GroupDetailDto";
 import type { GroupSummaryDto } from "../bindings/GroupSummaryDto";
+import type { LightroomPluginStatusDto } from "../bindings/LightroomPluginStatusDto";
 import { AssetGrid } from "../components/AssetGrid";
 import { Dialog } from "../components/Dialog";
 import { TagInput } from "../components/TagInput";
@@ -13,6 +14,7 @@ import { useToast } from "../components/Toast";
 import { assetMenuItems, useAnalyze } from "../useAnalyze";
 import { plural } from "../format";
 import { AssetPanel } from "./AssetPanel";
+import { openedInLightroomMessage } from "./LightroomSection";
 
 export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivity }: {
   groupId: string | null; onOpenGroup: (id: string | null) => void;
@@ -38,6 +40,15 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
   const [tagError, setTagError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [lightroom, setLightroom] = useState<LightroomPluginStatusDto | null>(null);
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    api.lightroomPlugin().then((plugin) => { if (current) setLightroom(plugin.status); },
+      () => { if (current) setLightroom(null); });
+    return () => { current = false; };
+  }, []);
 
   const refreshGroup = useCallback(async (id: string) => {
     const detail = await api.group(id);
@@ -127,6 +138,13 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setPending(false); }
   };
+  const openInLightroom = async () => {
+    if (!groupId) return;
+    setSending(true); setError(null);
+    try { showToast({ message: openedInLightroomMessage(await api.openGroupInLightroom(groupId)) }); }
+    catch (reason) { setError(errorMessage(reason)); }
+    finally { setSending(false); }
+  };
   const deleteGroup = async () => {
     if (!groupId) return;
     setPending(true); setError(null);
@@ -171,6 +189,10 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
             <button type="button" className="primary" disabled={analyzing || group.memberCount === 0}
               onClick={() => void analyze({ kind: "group", groupId: group.id })}>Analyze group</button>
             <button type="button" onClick={() => onShowInLibrary(group.id, group.name)}>Show in Library</button>
+            {lightroom !== null && lightroom !== "unsupported" && <button type="button"
+              disabled={sending || group.memberCount === 0} onClick={() => void openInLightroom()}
+              title="Add these images to Lightroom Classic where they are, as a collection">
+              Open in Lightroom Classic</button>}
             <button type="button" onClick={() => setConfirmDelete(true)}>Delete group</button></div>
         </header>
         <section className="group-tag-section"><h2>Manual tags</h2>

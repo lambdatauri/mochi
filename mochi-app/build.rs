@@ -73,6 +73,13 @@ const COMMANDS: &[&str] = &[
     "start_storage_move",
     "cancel_storage_move",
     "export_database",
+    "get_lightroom_plugin",
+    "install_lightroom_plugin",
+    "remove_lightroom_plugin",
+    "open_group_in_lightroom",
+    "use_found_lightroom_wine",
+    "choose_lightroom_wine_prefix",
+    "forget_lightroom_wine",
 ];
 
 fn main() {

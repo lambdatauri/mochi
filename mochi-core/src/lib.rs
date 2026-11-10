@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod animals;
 pub mod annotations;
+pub mod handoff;
 mod identity;
 mod jobs;
 mod paths;

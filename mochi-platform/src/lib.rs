@@ -15,6 +15,7 @@ mod containment;
 mod cpu;
 mod file_identity;
 mod libraries;
+mod lightroom;
 mod manifest;
 mod mounts;
 mod nvidia;
@@ -23,6 +24,7 @@ mod process;
 mod support;
 mod version;
 mod volumes;
+mod wine_lightroom;
 
 pub use accent::{parse_accent_dword, parse_accent_palette, system_accent_palette};
 pub use capabilities::{
@@ -34,6 +36,7 @@ pub use containment::ChildContainment;
 pub use cpu::{CpuFeature, CpuFeatures, FeatureState};
 pub use file_identity::{NativeFileIdentityProvider, filesystem_is_trusted, volume_key};
 pub use libraries::missing_system_libraries;
+pub use lightroom::{LightroomClassicHost, NativeLightroomClassic};
 pub use manifest::{
     ArtifactPin, ArtifactRole, Backend, EvidenceKind, EvidenceRecord, EvidenceStatus,
     InvalidSha256Digest, ManifestError, ManifestRow, Measurements, Quality, ReleaseEvidence,
@@ -55,3 +58,6 @@ pub use support::{
 };
 pub use version::{ComputeCapability, DottedVersion, InvalidVersion, PciDeviceId};
 pub use volumes::{VolumeIdentity, mounted_volumes, storage_medium, volume_of};
+pub use wine_lightroom::{
+    LightroomShortcut, WineLightroomClassic, is_wine_prefix, lightroom_shortcuts,
+};

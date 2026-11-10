@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-choose-lightroom-wine-prefix"
+description = "Enables the choose_lightroom_wine_prefix command without any pre-configured scope."
+commands.allow = ["choose_lightroom_wine_prefix"]
+
+[[permission]]
+identifier = "deny-choose-lightroom-wine-prefix"
+description = "Denies the choose_lightroom_wine_prefix command without any pre-configured scope."
+commands.deny = ["choose_lightroom_wine_prefix"]

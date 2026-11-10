@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-use-found-lightroom-wine"
+description = "Enables the use_found_lightroom_wine command without any pre-configured scope."
+commands.allow = ["use_found_lightroom_wine"]
+
+[[permission]]
+identifier = "deny-use-found-lightroom-wine"
+description = "Denies the use_found_lightroom_wine command without any pre-configured scope."
+commands.deny = ["use_found_lightroom_wine"]

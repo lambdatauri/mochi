@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The library window: read and filter the library, manage groups, browse detected sequences and duplicate copies, list jobs, change settings and hashing concurrency, read the system accent color, set up, download, and control local AI analysis, add, rescan, pause indexing of, re-attach, and remove sources, move the cache and models folders, rename the folders kept from Loupe, export the library database, and receive refresh events. No filesystem or shell access; network use is limited to user-approved pinned AI downloads made by Rust.",
+  "description": "The library window: read and filter the library, manage groups, browse detected sequences and duplicate copies, list jobs, change settings and hashing concurrency, read the system accent color, set up, download, and control local AI analysis, add, rescan, pause indexing of, re-attach, and remove sources, move the cache and models folders, rename the folders kept from Loupe, export the library database, install the Lightroom Classic plug-in (and on Linux point it at Lightroom under Wine) and open groups in Lightroom Classic by reference, and receive refresh events. No filesystem or shell access; network use is limited to user-approved pinned AI downloads made by Rust.",
   "windows": [
     "main"
   ],
@@ -78,6 +78,13 @@
     "allow-plan-storage-move",
     "allow-start-storage-move",
     "allow-cancel-storage-move",
-    "allow-export-database"
+    "allow-export-database",
+    "allow-get-lightroom-plugin",
+    "allow-install-lightroom-plugin",
+    "allow-remove-lightroom-plugin",
+    "allow-open-group-in-lightroom",
+    "allow-use-found-lightroom-wine",
+    "allow-choose-lightroom-wine-prefix",
+    "allow-forget-lightroom-wine"
   ]
 }

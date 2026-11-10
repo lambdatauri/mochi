@@ -1562,6 +1562,74 @@ dto! {
 }
 
 dto! {
+    /// The Mochi plug-in for Lightroom Classic (ADR 0030).
+    pub enum LightroomPluginStatusDto {
+        /// Lightroom Classic does not run on this system.
+        Unsupported,
+        /// Lightroom Classic has not been opened by this user.
+        NotDetected,
+        NotInstalled,
+        /// Installed by another version of Mochi; needs an update.
+        Outdated,
+        Installed,
+    }
+}
+
+dto! {
+    pub struct LightroomPluginDto {
+        pub status: LightroomPluginStatusDto,
+        /// On Linux, where Lightroom Classic can run under Wine; absent
+        /// elsewhere.
+        pub wine: Option<LightroomWineDto>,
+    }
+}
+
+dto! {
+    /// Lightroom Classic under Wine on Linux (ADR 0030).
+    pub struct LightroomWineDto {
+        /// The Wine folder in use, once set up.
+        pub prefix: Option<String>,
+        /// The name of the shortcut that starts Lightroom, once set up.
+        pub shortcut: Option<String>,
+        /// The Wine launcher that shortcut runs, such as "Neutron", or
+        /// "Wine"; absent before setup.
+        pub launcher: Option<String>,
+        /// Before setup: a Lightroom shortcut found with its Wine folder.
+        pub found: Option<LightroomWineFoundDto>,
+    }
+}
+
+dto! {
+    pub struct LightroomWineFoundDto {
+        pub shortcut: String,
+        pub prefix: String,
+        /// The Wine launcher the shortcut runs, such as "Neutron", or "Wine".
+        pub launcher: String,
+    }
+}
+
+dto! {
+    /// A group sent to Lightroom Classic. Images left out are counted.
+    pub struct OpenedInLightroomDto {
+        /// Images handed to Lightroom Classic.
+        #[ts(type = "number")]
+        pub sent: u64,
+        /// Images whose folders are offline.
+        #[ts(type = "number")]
+        pub offline: u64,
+        /// Images with no file left on disk.
+        #[ts(type = "number")]
+        pub missing: u64,
+        /// Images whose paths Lightroom Classic cannot be given.
+        #[ts(type = "number")]
+        pub unrepresentable: u64,
+        /// Lightroom Classic was started or brought forward; otherwise the
+        /// group opens the next time it starts.
+        pub lightroom_started: bool,
+    }
+}
+
+dto! {
     pub struct ExportedDatabaseDto {
         pub path: String,
         #[ts(type = "number")]
