@@ -210,6 +210,9 @@ pub struct LightroomShortcut {
     pub name: String,
     /// The Wine prefix its command names, when it names one Mochi can use.
     pub prefix: Option<PathBuf>,
+    /// The Wine launcher its command runs, such as Neutron or Bottles, for
+    /// naming it to the user; "Wine" when no known launcher is named.
+    pub launcher: String,
 }
 
 /// Lightroom shortcuts in the user's and the system's application menus,
@@ -275,11 +278,37 @@ fn parse_shortcut(path: &Path, text: &str) -> Option<LightroomShortcut> {
         .as_deref()
         .and_then(prefix_in_command)
         .filter(|prefix| is_wine_prefix(prefix));
+    let launcher = exec
+        .as_deref()
+        .map_or("Wine", launcher_in_command)
+        .to_owned();
     Some(LightroomShortcut {
         path: path.to_owned(),
         name,
         prefix,
+        launcher,
     })
+}
+
+/// The launcher a shortcut's command runs, past `env` and its variables.
+fn launcher_in_command(exec: &str) -> &'static str {
+    let program = exec
+        .split_whitespace()
+        .find(|word| *word != "env" && !word.contains('=') && !word.starts_with('-'))
+        .unwrap_or_default();
+    let program = program
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    match program.as_str() {
+        "neutron" => "Neutron",
+        "bottles-cli" | "bottles" => "Bottles",
+        "lutris" => "Lutris",
+        "flatpak" if exec.contains("com.usebottles.bottles") => "Bottles",
+        "flatpak" if exec.contains("net.lutris.Lutris") => "Lutris",
+        _ => "Wine",
+    }
 }
 
 /// The prefix a launcher command names with `WINEPREFIX=` or `--prefix`.
@@ -395,17 +424,24 @@ mod tests {
         let shortcut = parse_shortcut(Path::new("/a/lr.desktop"), &neutron).unwrap();
         assert_eq!(shortcut.name, "Lightroom Classic");
         assert_eq!(shortcut.prefix.as_deref(), Some(prefix.as_path()));
+        assert_eq!(shortcut.launcher, "Neutron");
 
         let wine = format!(
             "[Desktop Entry]\nName=Adobe Lightroom\nExec=env WINEPREFIX=\"{}\" wine Lightroom.exe\n",
             prefix.display()
         );
+        let plain = parse_shortcut(Path::new("/a/b.desktop"), &wine).unwrap();
+        assert_eq!(plain.prefix.as_deref(), Some(prefix.as_path()));
+        assert_eq!(plain.launcher, "Wine");
         assert_eq!(
-            parse_shortcut(Path::new("/a/b.desktop"), &wine)
-                .unwrap()
-                .prefix
-                .as_deref(),
-            Some(prefix.as_path())
+            launcher_in_command(
+                "flatpak run --command=bottles-cli com.usebottles.bottles run -p LR"
+            ),
+            "Bottles"
+        );
+        assert_eq!(
+            launcher_in_command("/usr/bin/lutris lutris:rungame/lightroom"),
+            "Lutris"
         );
         let no_prefix = "[Desktop Entry]\nName=Lightroom\nExec=lightroom --prefix /nowhere\n";
         assert_eq!(

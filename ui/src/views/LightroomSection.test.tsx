@@ -69,13 +69,16 @@ it("shows install errors from Rust", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Quit Lightroom Classic");
 });
 
-const found = { shortcut: "Lightroom Classic", prefix: "/home/ana/Prefixes/Adobe" };
-const wineReady = { prefix: "/home/ana/Prefixes/Adobe", shortcut: "Lightroom Classic", found: null };
+const found = { shortcut: "Lightroom Classic", prefix: "/home/ana/Prefixes/Adobe", launcher: "Neutron" };
+const wineReady = {
+  prefix: "/home/ana/Prefixes/Adobe", shortcut: "Lightroom Classic", launcher: "Neutron", found: null,
+};
+const notSetUp = { prefix: null, shortcut: null, launcher: null, found: null };
 
 it("offers the Lightroom found under Wine on Linux", async () => {
   invoke.mockImplementation((command: string) => {
     if (command === "get_lightroom_plugin")
-      return Promise.resolve({ status: "unsupported", wine: { prefix: null, shortcut: null, found } });
+      return Promise.resolve({ status: "unsupported", wine: { ...notSetUp, found } });
     if (command === "use_found_lightroom_wine")
       return Promise.resolve({ status: "notInstalled", wine: wineReady });
     return Promise.reject(new Error(command));
@@ -83,23 +86,26 @@ it("offers the Lightroom found under Wine on Linux", async () => {
   renderSection();
   expect(await screen.findByText(/Found “Lightroom Classic” in \/home\/ana\/Prefixes\/Adobe/))
     .toBeInTheDocument();
+  expect(screen.getByText("Lightroom Classic (Neutron)")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Install plug-in" })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Use it" }));
   expect(invoke).toHaveBeenCalledWith("use_found_lightroom_wine", undefined);
   expect(await screen.findByText("Wine folder: /home/ana/Prefixes/Adobe")).toBeInTheDocument();
   expect(screen.getByText("Started with “Lightroom Classic”.")).toBeInTheDocument();
+  expect(screen.getByText("Lightroom Classic (Neutron) is set up.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Install plug-in" })).toBeEnabled();
 });
 
 it("keeps the setup when choosing a Wine folder is canceled", async () => {
   invoke.mockImplementation((command: string) => {
     if (command === "get_lightroom_plugin")
-      return Promise.resolve({ status: "unsupported", wine: { prefix: null, shortcut: null, found: null } });
+      return Promise.resolve({ status: "unsupported", wine: notSetUp });
     if (command === "choose_lightroom_wine_prefix") return Promise.resolve(null);
     return Promise.reject(new Error(command));
   });
   renderSection();
-  await userEvent.click(await screen.findByRole("button", { name: "Choose Wine folder…" }));
+  expect(await screen.findByText("Lightroom Classic under Wine")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Choose Wine folder…" }));
   expect(invoke).toHaveBeenCalledWith("choose_lightroom_wine_prefix", undefined);
   expect(screen.getByRole("button", { name: "Choose Wine folder…" })).toBeEnabled();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -108,14 +114,15 @@ it("keeps the setup when choosing a Wine folder is canceled", async () => {
 it("stops using Lightroom under Wine after confirming", async () => {
   invoke.mockImplementation((command: string) => {
     if (command === "get_lightroom_plugin")
-      return Promise.resolve({ status: "installed", wine: { ...wineReady, shortcut: null } });
+      return Promise.resolve({ status: "installed", wine: { ...wineReady, shortcut: null, launcher: "Wine" } });
     if (command === "forget_lightroom_wine")
-      return Promise.resolve({ status: "unsupported", wine: { prefix: null, shortcut: null, found: null } });
+      return Promise.resolve({ status: "unsupported", wine: notSetUp });
     return Promise.reject(new Error(command));
   });
   renderSection();
   expect(await screen.findByText("No Lightroom shortcut was found, so start Lightroom Classic yourself."))
     .toBeInTheDocument();
+  expect(screen.getByText("Lightroom Classic (Wine)")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Stop using…" }));
   await userEvent.click(screen.getByRole("button", { name: "Stop using" }));
   expect(invoke).toHaveBeenCalledWith("forget_lightroom_wine", undefined);

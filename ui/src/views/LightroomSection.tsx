@@ -60,6 +60,10 @@ export function LightroomSection() {
   const status = plugin?.status;
   const installed = status === "installed" || status === "outdated";
   const wineReady = wine !== null && wine.prefix !== null;
+  // Named after the launcher it runs through, such as "Lightroom Classic
+  // (Neutron)"; a plain Wine setup is "(Wine)".
+  const launcher = wine?.launcher ?? wine?.found?.launcher ?? null;
+  const wineTitle = launcher === null ? "Lightroom Classic under Wine" : `Lightroom Classic (${launcher})`;
   return (
     <section className="settings-section" aria-labelledby="lightroom-title">
       <h2 id="lightroom-title">Lightroom Classic</h2>
@@ -71,7 +75,7 @@ export function LightroomSection() {
       {error !== null && <p className="form-error" role="alert">{error}</p>}
       {wine !== null && <div className="folder-rows"><div className="folder-row">
         <div className="folder-row-text">
-          <div className="option-card-header"><strong>Lightroom Classic under Wine</strong></div>
+          <div className="option-card-header"><strong>{wineTitle}</strong></div>
           {wine.prefix === null ? <>
             <p className="muted small">
               Lightroom Classic has no Linux version. If you run it under Wine, choose the Wine
@@ -88,11 +92,11 @@ export function LightroomSection() {
         <div className="card-actions">
           {wine.prefix === null && wine.found !== null && <button type="button" className="primary"
             disabled={busy} onClick={() => void act(api.useFoundLightroomWine,
-              "Lightroom Classic under Wine is set up.")}>Use it</button>}
+              `${wineTitle} is set up.`)}>Use it</button>}
           {wine.prefix === null && <button type="button" disabled={busy}
             className={wine.found === null ? "primary" : undefined}
             onClick={() => void act(api.chooseLightroomWinePrefix,
-              "Lightroom Classic under Wine is set up.")}>Choose Wine folder…</button>}
+              `${wineTitle} is set up.`)}>Choose Wine folder…</button>}
           {wineReady && <button type="button" disabled={busy}
             onClick={() => setConfirmForget(true)}>Stop using…</button>}
         </div>
@@ -133,7 +137,7 @@ export function LightroomSection() {
             api.removeLightroomPlugin, "The Lightroom Classic plug-in was removed.")}>Remove</button>
         </div>
       </Dialog>}
-      {confirmForget && <Dialog title="Stop using Lightroom Classic under Wine" onClose={() => {
+      {confirmForget && <Dialog title={`Stop using ${wineTitle}`} onClose={() => {
         if (!busy) setConfirmForget(false); }}>
         <p>
           Mochi removes its plug-in from this Wine folder. Collections and photos already in your
@@ -142,7 +146,7 @@ export function LightroomSection() {
         <div className="dialog-actions">
           <button type="button" onClick={() => setConfirmForget(false)} disabled={busy}>Cancel</button>
           <button type="button" className="danger" disabled={busy} onClick={() => void act(
-            api.forgetLightroomWine, "Mochi no longer uses Lightroom Classic under Wine.")}>
+            api.forgetLightroomWine, `Mochi no longer uses ${wineTitle}.`)}>
             Stop using</button>
         </div>
       </Dialog>}

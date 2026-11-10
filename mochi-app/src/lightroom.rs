@@ -22,8 +22,8 @@ use mochi_core::handoff::{
 };
 use mochi_db::{GroupHandoff, GroupIndexEntry, HandoffLocation, LightroomWine, ReadPool};
 use mochi_platform::{
-    LightroomClassicHost, NativeLightroomClassic, NativePathCodec, WineLightroomClassic,
-    is_wine_prefix, lightroom_shortcuts, path_from_key, path_key,
+    LightroomClassicHost, LightroomShortcut, NativeLightroomClassic, NativePathCodec,
+    WineLightroomClassic, is_wine_prefix, lightroom_shortcuts, path_from_key, path_key,
 };
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
@@ -428,10 +428,11 @@ async fn blocking<T: Send + 'static>(
 
 /// The Lightroom Classic shortcut the user's menus offer with a usable
 /// Wine prefix, if any.
-fn found_wine_shortcut() -> Option<(PathBuf, String, PathBuf)> {
-    lightroom_shortcuts()
-        .into_iter()
-        .find_map(|shortcut| Some((shortcut.path, shortcut.name, shortcut.prefix?)))
+fn found_wine_shortcut() -> Option<(LightroomShortcut, PathBuf)> {
+    lightroom_shortcuts().into_iter().find_map(|shortcut| {
+        let prefix = shortcut.prefix.clone()?;
+        Some((shortcut, prefix))
+    })
 }
 
 fn plugin_dto(
@@ -441,42 +442,48 @@ fn plugin_dto(
 ) -> LightroomPluginDto {
     let status = status_dto(plugin_status(host, handoff));
     let wine = WINE_SUPPORTED.then(|| match wine {
-        Some(wine) => LightroomWineDto {
-            prefix: path_from_key(&wine.prefix)
-                .ok()
-                .map(|prefix| prefix.display().to_string()),
-            shortcut: wine
+        Some(wine) => {
+            // The shortcut's name and launcher, as the menus show it now.
+            let shortcut = wine
                 .shortcut
                 .as_ref()
                 .and_then(|shortcut| path_from_key(shortcut).ok())
-                .map(|shortcut| shortcut_name(&shortcut)),
-            found: None,
-        },
+                .map(|path| {
+                    lightroom_shortcuts()
+                        .into_iter()
+                        .find(|shortcut| shortcut.path == path)
+                        .map_or_else(
+                            || {
+                                let name = path.file_stem().unwrap_or_default();
+                                (name.to_string_lossy().into_owned(), "Wine".to_owned())
+                            },
+                            |shortcut| (shortcut.name, shortcut.launcher),
+                        )
+                });
+            let launcher = shortcut
+                .as_ref()
+                .map_or_else(|| "Wine".to_owned(), |(_, launcher)| launcher.clone());
+            LightroomWineDto {
+                prefix: path_from_key(&wine.prefix)
+                    .ok()
+                    .map(|prefix| prefix.display().to_string()),
+                shortcut: shortcut.map(|(name, _)| name),
+                launcher: Some(launcher),
+                found: None,
+            }
+        }
         None => LightroomWineDto {
             prefix: None,
             shortcut: None,
-            found: found_wine_shortcut().map(|(_, name, prefix)| LightroomWineFoundDto {
-                shortcut: name,
+            launcher: None,
+            found: found_wine_shortcut().map(|(shortcut, prefix)| LightroomWineFoundDto {
+                shortcut: shortcut.name,
                 prefix: prefix.display().to_string(),
+                launcher: shortcut.launcher,
             }),
         },
     });
     LightroomPluginDto { status, wine }
-}
-
-fn shortcut_name(path: &Path) -> String {
-    lightroom_shortcuts()
-        .into_iter()
-        .find(|shortcut| shortcut.path == path)
-        .map_or_else(
-            || {
-                path.file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            },
-            |shortcut| shortcut.name,
-        )
 }
 
 #[tauri::command]
@@ -568,10 +575,10 @@ async fn set_wine(
 pub async fn use_found_lightroom_wine(
     state: State<'_, AppState>,
 ) -> CommandResult<LightroomPluginDto> {
-    let (shortcut, _, prefix) = blocking(found_wine_shortcut)
+    let (shortcut, prefix) = blocking(found_wine_shortcut)
         .await?
         .ok_or_else(|| "No Lightroom Classic shortcut with a Wine folder was found.".to_owned())?;
-    set_wine(&state, prefix, Some(shortcut)).await
+    set_wine(&state, prefix, Some(shortcut.path)).await
 }
 
 /// Ask for the Wine prefix Lightroom Classic runs in.

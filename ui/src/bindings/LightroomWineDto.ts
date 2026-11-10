@@ -14,6 +14,11 @@ prefix: string | null,
  */
 shortcut: string | null, 
 /**
+ * The Wine launcher that shortcut runs, such as "Neutron", or
+ * "Wine"; absent before setup.
+ */
+launcher: string | null, 
+/**
  * Before setup: a Lightroom shortcut found with its Wine folder.
  */
 found: LightroomWineFoundDto | null, };

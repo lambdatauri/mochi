@@ -1591,6 +1591,9 @@ dto! {
         pub prefix: Option<String>,
         /// The name of the shortcut that starts Lightroom, once set up.
         pub shortcut: Option<String>,
+        /// The Wine launcher that shortcut runs, such as "Neutron", or
+        /// "Wine"; absent before setup.
+        pub launcher: Option<String>,
         /// Before setup: a Lightroom shortcut found with its Wine folder.
         pub found: Option<LightroomWineFoundDto>,
     }
@@ -1600,6 +1603,8 @@ dto! {
     pub struct LightroomWineFoundDto {
         pub shortcut: String,
         pub prefix: String,
+        /// The Wine launcher the shortcut runs, such as "Neutron", or "Wine".
+        pub launcher: String,
     }
 }
 
