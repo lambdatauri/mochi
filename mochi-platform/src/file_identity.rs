@@ -19,12 +19,19 @@ use crate::paths::{CaseSensitivity, is_within};
 const UNIX_IDENTITY_TAG: u8 = 1;
 #[cfg(windows)]
 const WINDOWS_IDENTITY_TAG: u8 = 2;
+/// Unix layout keyed by the filesystem's stable identity (the Linux
+/// filesystem UUID) instead of the device number, which changes when a
+/// removable disk is attached again (ADR 0031).
+#[cfg(unix)]
+const UNIX_VOLUME_IDENTITY_TAG: u8 = 3;
 
 /// Local filesystems with stable file IDs and fine-grained timestamps. ReFS is
 /// excluded until 128-bit file IDs are read; FAT, exFAT, network, and FUSE
 /// filesystems are excluded because IDs or timestamps are unreliable there.
+/// `ntfs3` is the Linux kernel NTFS driver, whose inode numbers are MFT
+/// record numbers; `fuseblk` (ntfs-3g) is not trusted.
 const TRUSTED_FILESYSTEMS: &[&str] = &[
-    "apfs", "btrfs", "ext2", "ext3", "ext4", "f2fs", "hfs", "ntfs", "xfs", "zfs",
+    "apfs", "btrfs", "ext2", "ext3", "ext4", "f2fs", "hfs", "ntfs", "ntfs3", "xfs", "zfs",
 ];
 
 #[must_use]
@@ -40,11 +47,27 @@ pub fn volume_key(path: &Path) -> io::Result<u64> {
     volume_id(path)
 }
 
+/// What the source root's filesystem allows a fingerprint to carry.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Trust {
+    /// File IDs and timestamps are trustworthy. `volume` is the platform's
+    /// volume key, checked per file; `stable` names the volume in the
+    /// identity where it survives remounting.
+    Identity {
+        volume: u64,
+        stable: Option<Vec<u8>>,
+    },
+    /// A local disk whose file IDs are unreliable: hashes may be reused only
+    /// at the same path while size and modification time match.
+    Path { volume: u64 },
+    /// Network, FUSE, or undetermined: always hash in full.
+    None,
+}
+
 /// Fingerprints files beneath one source root.
 #[derive(Clone, Debug)]
 pub struct NativeFileIdentityProvider {
-    /// Volume of the source root when its filesystem is trusted.
-    trusted_volume: Option<u64>,
+    trust: Trust,
 }
 
 impl NativeFileIdentityProvider {
@@ -53,37 +76,44 @@ impl NativeFileIdentityProvider {
         let root = fs::canonicalize(root)?;
         let mounts = crate::mounts::local_mounts()
             .into_iter()
-            .map(|mount| (mount.mount_point, mount.file_system))
+            .map(|mount| (mount.mount_point, (mount.file_system, mount.device)))
             .collect::<Vec<_>>();
-        let Some((mount, file_system)) = containing_mount(&root, &mounts) else {
+        let Some((mount, (file_system, device))) = containing_mount(&root, &mounts) else {
             return Ok(Self::untrusted());
         };
-        if !filesystem_is_trusted(file_system) {
-            return Ok(Self::untrusted());
-        }
         // Only local disks are listed, so a shorter local mount may match a
         // root on a network or FUSE volume. Requiring the same volume closes
         // that gap.
-        let root_volume = volume_id(&root)?;
-        if root_volume != volume_id(mount)? {
+        let volume = volume_id(&root)?;
+        if volume != volume_id(mount)? {
             return Ok(Self::untrusted());
         }
-        Ok(Self {
-            trusted_volume: Some(root_volume),
-        })
+        let trust = if filesystem_is_trusted(file_system) {
+            Trust::Identity {
+                volume,
+                stable: crate::volumes::volume_identity(mount, device).map(String::into_bytes),
+            }
+        } else {
+            Trust::Path { volume }
+        };
+        Ok(Self { trust })
     }
 
     /// A provider that never emits an identity, forcing full hashing.
     #[must_use]
     pub const fn untrusted() -> Self {
-        Self {
-            trusted_volume: None,
-        }
+        Self { trust: Trust::None }
     }
 
     #[must_use]
     pub const fn is_trusted(&self) -> bool {
-        self.trusted_volume.is_some()
+        matches!(self.trust, Trust::Identity { .. })
+    }
+
+    /// True for a local disk whose hashes may be reused by path.
+    #[must_use]
+    pub const fn reuses_by_path(&self) -> bool {
+        matches!(self.trust, Trust::Path { .. })
     }
 }
 
@@ -98,14 +128,19 @@ impl FileIdentityProvider for NativeFileIdentityProvider {
                 "not a regular file",
             ));
         }
-        let identity = match self.trusted_volume {
-            Some(volume) => native_identity(path, &metadata, volume)?,
-            None => None,
+        let (identity, reuse_by_path) = match &self.trust {
+            Trust::Identity { volume, stable } => (
+                native_identity(path, &metadata, *volume, stable.as_deref())?,
+                false,
+            ),
+            Trust::Path { volume } => (None, on_volume(path, &metadata, *volume)?),
+            Trust::None => (None, false),
         };
         Ok(FileLocatorFingerprint {
             identity,
             byte_length: metadata.len(),
             modified_at: metadata.modified()?,
+            reuse_by_path,
         })
     }
 }
@@ -151,17 +186,26 @@ fn volume_id(path: &Path) -> io::Result<u64> {
     Ok(fs::metadata(path)?.dev())
 }
 
-/// Device, inode, and birth time (or inode change time where birth time is
-/// unavailable) so a recycled inode never matches an earlier file.
+#[cfg(unix)]
+fn on_volume(_path: &Path, metadata: &Metadata, volume: u64) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    Ok(metadata.dev() == volume)
+}
+
+/// Volume, inode, and birth time (or inode change time where birth time is
+/// unavailable) so a recycled inode never matches an earlier file. The
+/// volume is its stable identity where known, else the device number.
 #[cfg(unix)]
 fn native_identity(
     _path: &Path,
     metadata: &Metadata,
-    trusted_volume: u64,
+    volume: u64,
+    stable: Option<&[u8]>,
 ) -> io::Result<Option<FileIdentity>> {
     use std::os::unix::fs::MetadataExt;
 
-    if metadata.dev() != trusted_volume {
+    if metadata.dev() != volume {
         return Ok(None);
     }
     let token = match metadata.created() {
@@ -174,12 +218,38 @@ fn native_identity(
             token
         }
     };
-    let mut bytes = Vec::with_capacity(29);
-    bytes.push(UNIX_IDENTITY_TAG);
-    bytes.extend_from_slice(&metadata.dev().to_le_bytes());
-    bytes.extend_from_slice(&metadata.ino().to_le_bytes());
-    bytes.extend_from_slice(&token);
-    Ok(Some(FileIdentity::from_bytes(bytes)))
+    Ok(Some(FileIdentity::from_bytes(unix_identity_bytes(
+        metadata.dev(),
+        stable,
+        metadata.ino(),
+        &token,
+    ))))
+}
+
+/// Tag 3 with the length-prefixed stable volume name when one is known and
+/// short enough to prefix; otherwise tag 1 with the device number.
+#[cfg(unix)]
+fn unix_identity_bytes(
+    device: u64,
+    stable: Option<&[u8]>,
+    inode: u64,
+    token: &[u8; 12],
+) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(64);
+    match stable.and_then(|name| u8::try_from(name.len()).ok().map(|len| (name, len))) {
+        Some((name, len)) => {
+            bytes.push(UNIX_VOLUME_IDENTITY_TAG);
+            bytes.push(len);
+            bytes.extend_from_slice(name);
+        }
+        None => {
+            bytes.push(UNIX_IDENTITY_TAG);
+            bytes.extend_from_slice(&device.to_le_bytes());
+        }
+    }
+    bytes.extend_from_slice(&inode.to_le_bytes());
+    bytes.extend_from_slice(token);
+    bytes
 }
 
 #[cfg(windows)]
@@ -200,12 +270,19 @@ fn windows_information(path: &Path) -> io::Result<winapi_util::file::Information
     winapi_util::file::information(&handle)
 }
 
-/// Volume serial, 64-bit file index, and creation time.
+#[cfg(windows)]
+fn on_volume(path: &Path, _metadata: &Metadata, volume: u64) -> io::Result<bool> {
+    Ok(windows_information(path)?.volume_serial_number() == volume)
+}
+
+/// Volume serial, 64-bit file index, and creation time. The serial already
+/// survives remounting, so the stable name is not needed.
 #[cfg(windows)]
 fn native_identity(
     path: &Path,
     metadata: &Metadata,
     trusted_volume: u64,
+    _stable: Option<&[u8]>,
 ) -> io::Result<Option<FileIdentity>> {
     let information = windows_information(path)?;
     if information.volume_serial_number() != trusted_volume {
@@ -234,7 +311,7 @@ mod tests {
 
     #[test]
     fn only_local_filesystems_with_stable_ids_are_trusted() {
-        for trusted in ["ext4", "NTFS", "apfs", "xfs", "btrfs"] {
+        for trusted in ["ext4", "NTFS", "ntfs3", "apfs", "xfs", "btrfs"] {
             assert!(filesystem_is_trusted(trusted), "{trusted}");
         }
         for untrusted in [
@@ -243,6 +320,52 @@ mod tests {
         ] {
             assert!(!filesystem_is_trusted(untrusted), "{untrusted}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_identity_names_the_stable_volume_instead_of_the_device() {
+        use super::unix_identity_bytes;
+
+        let token = [9_u8; 12];
+        let uuid = Some(b"uuid:0f1e".as_slice());
+        // The same disk attached again under another device number.
+        assert_eq!(
+            unix_identity_bytes(2049, uuid, 42, &token),
+            unix_identity_bytes(2065, uuid, 42, &token)
+        );
+        assert_ne!(
+            unix_identity_bytes(2049, uuid, 42, &token),
+            unix_identity_bytes(2049, Some(b"uuid:0f1f".as_slice()), 42, &token)
+        );
+        assert_ne!(
+            unix_identity_bytes(2049, uuid, 42, &token),
+            unix_identity_bytes(2049, uuid, 43, &token)
+        );
+        // Without a stable name the device number identifies the volume.
+        let fallback = unix_identity_bytes(2049, None, 42, &token);
+        assert_eq!(fallback[0], 1);
+        assert_ne!(fallback, unix_identity_bytes(2065, None, 42, &token));
+        // A length prefix keeps names from running into the inode.
+        assert_ne!(
+            unix_identity_bytes(
+                0,
+                Some(b"ab".as_slice()),
+                u64::from_le_bytes(*b"c\0\0\0\0\0\0\0"),
+                &token
+            ),
+            unix_identity_bytes(0, Some(b"abc".as_slice()), 0, &token)
+        );
+    }
+
+    #[test]
+    fn untrusted_provider_never_reuses_by_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("a.raw");
+        fs::write(&path, b"x").unwrap();
+        let provider = NativeFileIdentityProvider::untrusted();
+        assert!(!provider.reuses_by_path());
+        assert!(!provider.fingerprint(&path).unwrap().reuse_by_path);
     }
 
     #[test]
@@ -279,6 +402,7 @@ mod tests {
             .fingerprint(&path)
             .unwrap();
         assert_eq!(fingerprint.identity, None);
+        assert!(!fingerprint.reuse_by_path);
         assert_eq!(fingerprint.byte_length, 5);
         assert!(
             NativeFileIdentityProvider::untrusted()

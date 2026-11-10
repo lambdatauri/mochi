@@ -123,6 +123,15 @@ pub trait LocationRepository {
         &self,
         fingerprint: &FileLocatorFingerprint,
     ) -> Result<Option<ContentHash>, Self::Error>;
+    /// The hash recorded for the retained location at `relative_path` in
+    /// `source_id`, when its recorded size and modification time match
+    /// `fingerprint`. Only for fingerprints that allow reuse by path.
+    fn reusable_hash_at_path(
+        &self,
+        source_id: Uuid,
+        relative_path: &PathKey,
+        fingerprint: &FileLocatorFingerprint,
+    ) -> Result<Option<ContentHash>, Self::Error>;
     fn register_hashed_location(
         &mut self,
         location: &HashedLocation<'_>,

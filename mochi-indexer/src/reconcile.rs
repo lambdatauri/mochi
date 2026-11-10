@@ -128,9 +128,14 @@ where
             }
         };
         if let Some(fingerprint) = &fingerprint {
-            let reusable = repository
-                .reusable_hash(fingerprint)
-                .map_err(repository_error)?;
+            let reusable = if fingerprint.identity.is_some() {
+                repository.reusable_hash(fingerprint)
+            } else if fingerprint.reuse_by_path {
+                repository.reusable_hash_at_path(source_id, &relative_path, fingerprint)
+            } else {
+                Ok(None)
+            }
+            .map_err(repository_error)?;
             if let Some(hash) = reusable {
                 repository
                     .register_hashed_location(&HashedLocation {

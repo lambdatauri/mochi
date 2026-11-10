@@ -101,6 +101,52 @@ impl Database {
             .transpose()
     }
 
+    /// The hash already verified for the retained location at `relative_path`
+    /// when its recorded size and modification time still match. Used only
+    /// for local disks whose file IDs cannot be trusted (ADR 0031).
+    pub fn reusable_hash_at_path(
+        &self,
+        source_id: Uuid,
+        relative_path: &PathKey,
+        fingerprint: &FileLocatorFingerprint,
+    ) -> Result<Option<ContentHash>, DbError> {
+        if !fingerprint.reuse_by_path {
+            return Ok(None);
+        }
+        let (Ok(byte_length), Ok(modified_ns)) = (
+            sql_length(fingerprint.byte_length),
+            unix_nanos(fingerprint.modified_at),
+        ) else {
+            return Ok(None);
+        };
+        let digest: Option<Vec<u8>> = self
+            .connection
+            .query_row(
+                "SELECT a.content_hash FROM file_locations l \
+                 JOIN content_assets a ON a.id = l.asset_id \
+                 WHERE l.source_id = ?1 AND l.relative_path_key = ?2 \
+                 AND l.byte_length = ?3 AND l.modified_ns = ?4 \
+                 AND l.availability != 'missing' \
+                 AND a.byte_length = ?3 AND a.hash_algorithm = 'blake3'",
+                params![
+                    source_id.to_string(),
+                    relative_path.as_bytes(),
+                    byte_length,
+                    modified_ns
+                ],
+                |row| row.get(0),
+            )
+            .optional()?;
+        digest
+            .map(|digest| {
+                let digest: [u8; 32] = digest
+                    .try_into()
+                    .map_err(|_| DbError::InvalidStoredValue("content_assets"))?;
+                Ok(ContentHash::blake3(digest, fingerprint.byte_length))
+            })
+            .transpose()
+    }
+
     /// Complete an authoritative scan: locations it did not observe become
     /// missing, and assets without any retained location become orphaned.
     /// Only the source's current generation may finish.
@@ -185,6 +231,15 @@ impl LocationRepository for Database {
         fingerprint: &FileLocatorFingerprint,
     ) -> Result<Option<ContentHash>, DbError> {
         Database::reusable_hash(self, fingerprint)
+    }
+
+    fn reusable_hash_at_path(
+        &self,
+        source_id: Uuid,
+        relative_path: &PathKey,
+        fingerprint: &FileLocatorFingerprint,
+    ) -> Result<Option<ContentHash>, DbError> {
+        Database::reusable_hash_at_path(self, source_id, relative_path, fingerprint)
     }
 
     fn register_hashed_location(&mut self, location: &HashedLocation<'_>) -> Result<Uuid, DbError> {
@@ -366,6 +421,54 @@ mod tests {
         ] {
             assert_eq!(database.reusable_hash(&changed).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn hash_is_reused_by_path_only_for_matching_size_time_and_retained_location() {
+        let mut database = Database::open_in_memory_for_tests();
+        let source = database.add_source(&key("/disk"), "/disk").unwrap();
+        let other = database.add_source(&key("/other"), "/other").unwrap();
+        let hash = ContentHash::blake3([7; 32], 12);
+        register_with(
+            &mut database,
+            source,
+            "a.raw",
+            hash,
+            &fingerprint(None, 12, time(10)),
+            0,
+        );
+        let path_only = |byte_length, seconds| {
+            let mut observed = fingerprint(None, byte_length, time(seconds));
+            observed.reuse_by_path = true;
+            observed
+        };
+        let reused = |database: &Database,
+                      source,
+                      path: &str,
+                      observed: mochi_core::FileLocatorFingerprint| {
+            database
+                .reusable_hash_at_path(source, &key(path), &observed)
+                .unwrap()
+        };
+
+        assert_eq!(
+            reused(&database, source, "a.raw", path_only(12, 10)),
+            Some(hash)
+        );
+        assert_eq!(reused(&database, source, "a.raw", path_only(13, 10)), None);
+        assert_eq!(reused(&database, source, "a.raw", path_only(12, 11)), None);
+        assert_eq!(reused(&database, source, "b.raw", path_only(12, 10)), None);
+        assert_eq!(reused(&database, other, "a.raw", path_only(12, 10)), None);
+        // Network and FUSE fingerprints do not allow it.
+        assert_eq!(
+            reused(&database, source, "a.raw", fingerprint(None, 12, time(10))),
+            None
+        );
+
+        // A location a complete scan did not find is not trusted again.
+        let generation = database.begin_source_scan(source).unwrap();
+        database.finish_source_scan(source, generation).unwrap();
+        assert_eq!(reused(&database, source, "a.raw", path_only(12, 10)), None);
     }
 
     #[test]

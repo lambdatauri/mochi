@@ -29,6 +29,12 @@ pub struct FileLocatorFingerprint {
     pub identity: Option<FileIdentity>,
     pub byte_length: u64,
     pub modified_at: SystemTime,
+    /// True when, without an identity, a hash already verified at the same
+    /// source and relative path may be reused while size and modification
+    /// time still match. Only local disks whose file IDs are unreliable
+    /// (FAT, exFAT, NTFS through FUSE) allow it; network and FUSE mounts
+    /// never do (ADR 0031).
+    pub reuse_by_path: bool,
 }
 
 pub trait FileIdentityProvider {

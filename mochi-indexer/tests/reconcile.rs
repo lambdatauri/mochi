@@ -329,3 +329,95 @@ fn non_utf8_file_names_round_trip_through_jobs() {
         [HashOutcome::Registered { .. }]
     ));
 }
+
+/// A local disk whose file IDs are unreliable, as exFAT is (ADR 0031).
+struct PathOnlyIdentity;
+
+impl mochi_core::FileIdentityProvider for PathOnlyIdentity {
+    type Error = std::io::Error;
+
+    fn fingerprint(
+        &self,
+        path: &std::path::Path,
+    ) -> std::io::Result<mochi_core::FileLocatorFingerprint> {
+        let mut fingerprint = NativeFileIdentityProvider::untrusted().fingerprint(path)?;
+        fingerprint.reuse_by_path = true;
+        Ok(fingerprint)
+    }
+}
+
+fn reconcile_path_only(library: &mut Library) -> mochi_indexer::ReconcileCounts {
+    let (counts, _) = completed(
+        reconcile_source(SourceScan {
+            source_id: library.source,
+            root: &library.root,
+            repository: &mut library.database,
+            identity: &PathOnlyIdentity,
+            classifier: &NativeEntryClassifier,
+            codec: &NativePathCodec,
+            cancel: &AtomicBool::new(false),
+            now: 0,
+        })
+        .unwrap(),
+    );
+    counts
+}
+
+#[test]
+fn local_disks_without_file_ids_reuse_hashes_by_path_size_and_time() {
+    use mochi_core::FileIdentityProvider as _;
+
+    let mut library = Library::new();
+    let path = library.write("a.cr3", b"first");
+    library.write("b.nef", b"other");
+    assert_eq!(reconcile_path_only(&mut library).queued_hashes, 2);
+    library.run_hash_jobs();
+
+    let counts = reconcile_path_only(&mut library);
+    assert_eq!((counts.reused_hashes, counts.queued_hashes), (2, 0));
+
+    // Same size, later modification time: hashed again.
+    fs::write(&path, b"again").unwrap();
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    drop(file);
+    let counts = reconcile_path_only(&mut library);
+    assert_eq!((counts.reused_hashes, counts.queued_hashes), (1, 1));
+    library.run_hash_jobs();
+    assert_eq!(library.database.counts().unwrap().unique_images, 2);
+
+    // A network or FUSE source never reuses by path.
+    assert!(
+        !NativeFileIdentityProvider::untrusted()
+            .fingerprint(&path)
+            .unwrap()
+            .reuse_by_path
+    );
+}
+
+#[test]
+fn relocated_local_disks_reuse_hashes_by_path() {
+    let mut library = Library::new();
+    library.write("2024/a.cr3", b"first");
+    library.write("2024/b.nef", b"other");
+    reconcile_path_only(&mut library);
+    library.run_hash_jobs();
+
+    // The disk comes back under another mount point.
+    let moved = library.root.with_file_name("elsewhere");
+    fs::rename(&library.root, &moved).unwrap();
+    library.root = moved;
+    library
+        .database
+        .relocate_source(
+            library.source,
+            &path_key(&library.root),
+            &library.root.to_string_lossy(),
+            &|_, _| false,
+        )
+        .unwrap();
+    let counts = reconcile_path_only(&mut library);
+    assert_eq!((counts.reused_hashes, counts.queued_hashes), (2, 0));
+    assert_eq!(library.database.counts().unwrap().unique_images, 2);
+}
