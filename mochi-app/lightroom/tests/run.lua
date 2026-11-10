@@ -23,7 +23,7 @@ local FOLDER = "/data/lightroom-handoff"
 
 -- The fake SDK ---------------------------------------------------------
 
-local fs, catalog, dialogs, bezels, writeStatus, onWrite
+local fs, catalog, dialogs, bezels, writeStatus, onWrite, progress, cancelAfter
 
 local function newCatalog()
   local photos = {}
@@ -123,7 +123,15 @@ local sdk = {
     child = function(parent, name) return parent .. "/" .. name end,
     extension = function(path) return path:match("%.([^./\\]+)$") or "" end,
   },
-  LrTasks = { pcall = pcall },
+  LrProgressScope = function(options)
+    progress = { title = options.title, portions = {}, isDone = false }
+    function progress:setCancelable(value) self.cancelable = value end
+    function progress:setPortionComplete(done, total) self.portions[#self.portions + 1] = { done, total } end
+    function progress:isCanceled() return cancelAfter ~= nil and #self.portions >= cancelAfter end
+    function progress:done() self.isDone = true end
+    return progress
+  end,
+  LrTasks = { pcall = pcall, yield = function() end },
 }
 function import(name) -- luacheck: ignore (the SDK's global)
   return assert(sdk[name], "unexpected import " .. name)
@@ -143,7 +151,28 @@ local function reset()
   fs = { [PLUGIN .. "/handoff-folder.txt"] = FOLDER .. "\n", [FOLDER] = true, [REQUEST] = FIXTURE }
   catalog = newCatalog()
   dialogs, bezels = {}, {}
-  writeStatus, onWrite = "executed", nil
+  writeStatus, onWrite, progress, cancelAfter = "executed", nil, nil, nil
+end
+
+-- A request for `count` images, one copy each, all on disk.
+local function largeRequest(count)
+  local lines = { "mochi-handoff\t1", "request\t00000000-0000-0000-0000-000000000001",
+    "group\t00000000-0000-0000-0000-000000000002\tBig" }
+  for index = 1, count do
+    local path = string.format("/photos/%03d.CR3", index)
+    fs[path] = "file"
+    lines[#lines + 1] = string.format("photo\t00000000-0000-0000-0000-%012d\t%s", index, path)
+  end
+  lines[#lines + 1] = "end"
+  return table.concat(lines, "\n") .. "\n"
+end
+
+local function count(map)
+  local total = 0
+  for _ in pairs(map) do
+    total = total + 1
+  end
+  return total
 end
 
 -- Tests ----------------------------------------------------------------
@@ -260,6 +289,62 @@ tests["the menu command explains an empty queue and a broken install"] = functio
   assert(#dialogs == 2 and dialogs[2].title == "Reinstall the Mochi plug-in")
   MochiImport.openPending(false)
   assert(#dialogs == 2, "the background check stays quiet")
+end
+
+tests["adds a large group in batches the collection shows as they land"] = function()
+  reset()
+  fs[REQUEST] = largeRequest(60)
+  local membersAtWrite = {}
+  onWrite = function()
+    local collection = catalog.collections["Mochi/Big"]
+    membersAtWrite[#membersAtWrite + 1] = collection and count(collection.members) or 0
+  end
+  MochiImport.openPending(false)
+  assert(count(catalog.photos) == 60)
+  assert(count(catalog.collections["Mochi/Big"].members) == 60)
+  -- The empty collection, then three batches of at most 25, each followed
+  -- by gathering it.
+  assert(catalog.writes == 7, catalog.writes)
+  assert(table.concat(membersAtWrite, ",") == "0,0,25,25,50,50,60", table.concat(membersAtWrite, ","))
+  assert(#progress.portions == 3 and progress.portions[3][1] == 50 and progress.portions[3][2] == 60)
+  assert(progress.cancelable and progress.isDone)
+  assert(fs[REQUEST] == nil)
+  assert(bezels[1]:find("60 photos", 1, true), bezels[1])
+end
+
+tests["canceling keeps the photos added so far and ends the request"] = function()
+  reset()
+  fs[REQUEST] = largeRequest(60)
+  cancelAfter = 2
+  MochiImport.openPending(false)
+  assert(count(catalog.photos) == 50)
+  assert(count(catalog.collections["Mochi/Big"].members) == 50)
+  assert(fs[REQUEST] == nil, "a canceled request is not reopened")
+  assert(progress.isDone)
+  assert(bezels[1]:find("^Stopped: 50 photos"), bezels[1])
+end
+
+tests["an interrupted open resumes without adding twice"] = function()
+  reset()
+  fs[REQUEST] = largeRequest(60)
+  local writes = 0
+  onWrite = function()
+    writes = writes + 1
+    if writes == 4 then
+      writeStatus = "aborted"
+    end
+  end
+  MochiImport.openPending(false)
+  -- The second batch was added, but the catalog was busy before it joined
+  -- the collection.
+  assert(count(catalog.photos) == 50 and fs[REQUEST], "added batches stay")
+  assert(count(catalog.collections["Mochi/Big"].members) == 25)
+  writeStatus, onWrite = "executed", nil
+  MochiImport.openPending(false)
+  assert(count(catalog.photos) == 60)
+  assert(count(catalog.collections["Mochi/Big"].members) == 60)
+  assert(fs[REQUEST] == nil)
+  assert(bezels[1]:find("60 photos", 1, true), bezels[1])
 end
 
 local names = {}

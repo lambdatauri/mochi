@@ -13,6 +13,7 @@ local LrApplication = import "LrApplication"
 local LrDialogs = import "LrDialogs"
 local LrFileUtils = import "LrFileUtils"
 local LrPathUtils = import "LrPathUtils"
+local LrProgressScope = import "LrProgressScope"
 local LrTasks = import "LrTasks"
 
 local Handoff = require "MochiHandoff"
@@ -21,6 +22,8 @@ local M = {}
 
 -- Seconds to wait for the catalog when another task is writing to it.
 local WRITE_TIMEOUT = 30
+-- Photographs added per catalog write; see openGroup.
+local BATCH_SIZE = 25
 -- Paths named in one message about photographs that could not be added.
 local LISTED_FAILURES = 10
 
@@ -63,55 +66,57 @@ local function announceOnce(path, text, title, message)
   LrDialogs.message(title, message, "warning")
 end
 
--- Returns nil when the catalog stayed busy, so the request is tried again.
-local function catalogPhotos(catalog, handoff)
-  local result = { photos = {}, added = 0, existing = 0, failed = {} }
-  local missing = {}
+-- The photographs listed in a request that are already in the catalog,
+-- under any of their copies, and the requested images that are not.
+local function findInCatalog(catalog, handoff)
+  local found, missing = {}, {}
   for _, item in ipairs(handoff.photos) do
-    local found
+    local photo
     for _, path in ipairs(item.paths) do
-      found = catalog:findPhotoByPath(path)
-      if found then
+      photo = catalog:findPhotoByPath(path)
+      if photo then
         break
       end
     end
-    if found then
-      result.photos[#result.photos + 1] = found
-      result.existing = result.existing + 1
+    if photo then
+      found[#found + 1] = photo
     else
       missing[#missing + 1] = item
     end
   end
-  if #missing == 0 then
-    return result
-  end
+  return found, missing
+end
 
+-- Adds one batch by reference, trying each copy in order. Returns the added
+-- photographs and the first path of each image that could not be added, or
+-- nil when the catalog stayed busy.
+local function addBatch(catalog, items)
+  local added, failed = {}, {}
   local status = catalog:withWriteAccessDo("Add Photos from Mochi", function()
-    for _, item in ipairs(missing) do
+    for _, item in ipairs(items) do
       local photo
       for _, path in ipairs(item.paths) do
         if LrFileUtils.exists(path) == "file" then
-          local ok, added = LrTasks.pcall(function()
+          local ok, result = LrTasks.pcall(function()
             return catalog:addPhoto(path)
           end)
-          if ok and added then
-            photo = added
+          if ok and result then
+            photo = result
             break
           end
         end
       end
       if photo then
-        result.photos[#result.photos + 1] = photo
-        result.added = result.added + 1
+        added[#added + 1] = photo
       else
-        result.failed[#result.failed + 1] = item.paths[1]
+        failed[#failed + 1] = item.paths[1]
       end
     end
   end, { timeout = WRITE_TIMEOUT })
   if status ~= "executed" then
     return nil
   end
-  return result
+  return added, failed
 end
 
 -- Returns the collection, or nil when the catalog stayed busy.
@@ -139,8 +144,12 @@ end
 
 local function report(handoff, result)
   local total = result.added + result.existing
-  LrDialogs.showBezel(string.format("%s from Mochi in \226\128\156%s\226\128\157",
-    plural(total, "photo"), handoff.groupName))
+  local summary = string.format("%s from Mochi in \226\128\156%s\226\128\157",
+    plural(total, "photo"), handoff.groupName)
+  if result.canceled then
+    summary = "Stopped: " .. summary
+  end
+  LrDialogs.showBezel(summary)
   if #result.failed == 0 then
     return
   end
@@ -156,6 +165,48 @@ local function report(handoff, result)
     "These files were moved, renamed, or are on a drive that is not connected, "
       .. "or Lightroom Classic cannot read them:\n\n" .. table.concat(lines, "\n"),
     "warning")
+end
+
+--[[
+Adds the request's photographs in batches, each in its own catalog write,
+and gathers each batch into the collection as it lands. Lightroom reads
+every new file as it adds it, so one write for a large group would hold the
+catalog for minutes with nothing to show and lose everything if Lightroom
+stopped; batches show progress, can be canceled, and survive an interrupted
+run, whose photographs the next run finds in the catalog. Returns nil when
+the catalog stayed busy, so the request is tried again.
+]]
+local function openGroup(catalog, handoff, progress)
+  local found, missing = findInCatalog(catalog, handoff)
+  local result = { added = 0, existing = #found, failed = {}, canceled = false }
+  local collection = gather(catalog, handoff.groupName, found)
+  if not collection then
+    return nil
+  end
+  LrTasks.pcall(function()
+    catalog:setActiveSources({ collection })
+  end)
+  for first = 1, #missing, BATCH_SIZE do
+    if progress:isCanceled() then
+      result.canceled = true
+      break
+    end
+    progress:setPortionComplete(first - 1, #missing)
+    local batch = {}
+    for index = first, math.min(first + BATCH_SIZE - 1, #missing) do
+      batch[#batch + 1] = missing[index]
+    end
+    local added, failed = addBatch(catalog, batch)
+    if not added or not gather(catalog, handoff.groupName, added) then
+      return nil
+    end
+    result.added = result.added + #added
+    for _, path in ipairs(failed) do
+      result.failed[#result.failed + 1] = path
+    end
+    LrTasks.yield()
+  end
+  return result
 end
 
 local function openRequest(catalog, path)
@@ -174,27 +225,27 @@ local function openRequest(catalog, path)
     return
   end
 
-  local result = catalogPhotos(catalog, handoff)
+  local progress = LrProgressScope({
+    title = string.format("Opening \226\128\156%s\226\128\157 from Mochi", handoff.groupName),
+  })
+  progress:setCancelable(true)
+  local ok, result = LrTasks.pcall(openGroup, catalog, handoff, progress)
+  progress:done()
+  if not ok then
+    announceOnce(path, text, "Mochi could not open a group", tostring(result))
+    return
+  end
   if not result then
     return
   end
-  local ok, collection = LrTasks.pcall(gather, catalog, handoff.groupName, result.photos)
-  if not ok then
-    announceOnce(path, text, "Mochi could not create the collection", tostring(collection))
-    return
-  end
-  if not collection then
-    return
-  end
 
-  -- Keep a newer request Mochi wrote for this group while this one ran.
+  -- Keep a newer request Mochi wrote for this group while this one ran. A
+  -- canceled request is done too: the user stopped it, and Mochi can send
+  -- the group again.
   if LrFileUtils.readFile(path) == text then
     LrFileUtils.delete(path)
   end
   announced[path] = nil
-  LrTasks.pcall(function()
-    catalog:setActiveSources({ collection })
-  end)
   report(handoff, result)
 end
 
