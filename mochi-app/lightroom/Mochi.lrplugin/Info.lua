@@ -12,10 +12,12 @@ return {
   LrInitPlugin = "Init.lua",
   LrShutdownPlugin = "Shutdown.lua",
   LrExportMenuItems = {
+    { title = "Open a Mochi Group\226\128\166", file = "OpenGroup.lua" },
     { title = "Open Groups Sent from Mochi", file = "OpenPending.lua" },
   },
   LrLibraryMenuItems = {
+    { title = "Open a Mochi Group\226\128\166", file = "OpenGroup.lua" },
     { title = "Open Groups Sent from Mochi", file = "OpenPending.lua" },
   },
-  VERSION = { major = 1, minor = 0, revision = 0 },
+  VERSION = { major = 1, minor = 1, revision = 0 },
 }

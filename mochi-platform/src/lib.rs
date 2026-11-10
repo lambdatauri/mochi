@@ -24,6 +24,7 @@ mod process;
 mod support;
 mod version;
 mod volumes;
+mod wine_lightroom;
 
 pub use accent::{parse_accent_dword, parse_accent_palette, system_accent_palette};
 pub use capabilities::{
@@ -57,3 +58,6 @@ pub use support::{
 };
 pub use version::{ComputeCapability, DottedVersion, InvalidVersion, PciDeviceId};
 pub use volumes::{VolumeIdentity, mounted_volumes, storage_medium, volume_of};
+pub use wine_lightroom::{
+    LightroomShortcut, WineLightroomClassic, is_wine_prefix, lightroom_shortcuts,
+};

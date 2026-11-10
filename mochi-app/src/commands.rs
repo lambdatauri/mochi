@@ -127,7 +127,10 @@ where
     F: FnOnce(&mut mochi_db::Database) -> Result<T, DbError> + Send + 'static,
 {
     match state.writer.call(command).await {
-        Ok(Ok(value)) => Ok(value),
+        Ok(Ok(value)) => {
+            crate::lightroom::spawn_group_index_refresh(state);
+            Ok(value)
+        }
         Ok(Err(DbError::GroupNameTaken)) => {
             Err("A group with this name already exists.".to_owned())
         }

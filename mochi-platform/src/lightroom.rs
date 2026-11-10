@@ -3,12 +3,15 @@
 //! Lightroom Classic loads every plug-in in its per-user `Modules` folder at
 //! startup. Mochi installs its plug-in there only when the user asks, and
 //! never reads or writes a Lightroom catalog. Lightroom Classic exists only
-//! on Windows and macOS; elsewhere these report it as unavailable.
+//! on Windows and macOS; elsewhere the native host reports it as
+//! unavailable, and Linux can use Lightroom under Wine (`wine_lightroom`).
 
 #[cfg(any(windows, target_os = "macos", test))]
 use std::ffi::OsString;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use crate::display_path;
 
 /// The macOS bundle identifier every Lightroom Classic release has kept.
 #[cfg(any(target_os = "macos", test))]
@@ -24,6 +27,23 @@ pub trait LightroomClassicHost: Send + Sync {
     /// Start Lightroom Classic, or bring the running one forward. Fails with
     /// [`io::ErrorKind::NotFound`] when it is not installed.
     fn launch(&self) -> io::Result<()>;
+
+    /// Every name Lightroom Classic may know `path` by, preferred first;
+    /// empty when it cannot reach it. Natively that is the one path people
+    /// see, without the Windows verbatim prefix `canonicalize` adds. Under
+    /// Wine a file can be reached through several drive letters, and which
+    /// ones exist can change between sessions.
+    fn lightroom_paths(&self, path: &Path) -> Vec<String> {
+        path.to_str()
+            .map(|_| display_path(path))
+            .into_iter()
+            .collect()
+    }
+
+    /// The name Lightroom Classic should use for `path`.
+    fn lightroom_path(&self, path: &Path) -> Option<String> {
+        self.lightroom_paths(path).into_iter().next()
+    }
 }
 
 /// The host's installed Lightroom Classic.

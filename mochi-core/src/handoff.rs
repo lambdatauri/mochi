@@ -22,6 +22,20 @@
 //! the first one that exists. `%`, tabs, line breaks, and other control
 //! characters inside a field are written as `%XX`. The closing `end` line
 //! lets the reader tell a complete file from a truncated one.
+//!
+//! While the plug-in is installed, Mochi also keeps a group list in the same
+//! folder, so a group can be chosen from inside Lightroom Classic. It uses
+//! the same records, with one `group` line per group followed by its
+//! `photo` lines:
+//!
+//! ```text
+//! mochi-groups→1
+//! group→<uuid>→<group name>
+//! photo→<asset uuid>→<path>
+//! group→<uuid>→<group name>
+//! photo→<asset uuid>→<path>
+//! end
+//! ```
 
 use std::fmt::Write as _;
 
@@ -31,6 +45,9 @@ use uuid::Uuid;
 pub const HANDOFF_FORMAT_VERSION: u32 = 1;
 /// Extension of handoff files in the handoff folder.
 pub const HANDOFF_EXTENSION: &str = "mochihandoff";
+
+/// File name of the group list in the handoff folder.
+pub const GROUP_INDEX_FILE: &str = "groups.mochigroups";
 
 /// One logical image and the native paths of its available copies, most
 /// preferred first. Never empty.
@@ -69,13 +86,52 @@ impl LightroomHandoff {
             self.group_id,
             escape(&self.group_name)
         );
-        for photo in &self.photos {
-            for path in &photo.paths {
-                let _ = writeln!(text, "photo\t{}\t{}", photo.asset_id, escape(path));
-            }
+        write_photos(&mut text, &self.photos);
+        text.push_str("end\n");
+        text
+    }
+}
+
+/// One group in the group list.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct IndexedGroup {
+    pub group_id: Uuid,
+    pub group_name: String,
+    pub photos: Vec<HandoffPhoto>,
+}
+
+/// Every group the plug-in can offer, with every known copy of each image,
+/// including copies in folders that are offline now: the list is read later,
+/// when those folders may be back, and the plug-in skips files that are not
+/// there.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct GroupIndex {
+    pub groups: Vec<IndexedGroup>,
+}
+
+impl GroupIndex {
+    #[must_use]
+    pub fn encode(&self) -> String {
+        let mut text = format!("mochi-groups\t{HANDOFF_FORMAT_VERSION}\n");
+        for group in &self.groups {
+            let _ = writeln!(
+                text,
+                "group\t{}\t{}",
+                group.group_id,
+                escape(&group.group_name)
+            );
+            write_photos(&mut text, &group.photos);
         }
         text.push_str("end\n");
         text
+    }
+}
+
+fn write_photos(text: &mut String, photos: &[HandoffPhoto]) {
+    for photo in photos {
+        for path in &photo.paths {
+            let _ = writeln!(text, "photo\t{}\t{}", photo.asset_id, escape(path));
+        }
     }
 }
 
@@ -124,6 +180,31 @@ mod tests {
     fn encoding_matches_the_fixture_the_plug_in_tests_read() {
         let expected = include_str!("../../mochi-app/lightroom/tests/fixture.mochihandoff");
         assert_eq!(fixture().encode(), expected);
+    }
+
+    #[test]
+    fn group_list_matches_the_fixture_the_plug_in_tests_read() {
+        let handoff = fixture();
+        let index = GroupIndex {
+            groups: vec![
+                IndexedGroup {
+                    group_id: handoff.group_id,
+                    group_name: handoff.group_name,
+                    photos: handoff.photos,
+                },
+                IndexedGroup {
+                    group_id: id(5),
+                    group_name: "Lofoten".to_owned(),
+                    photos: vec![HandoffPhoto {
+                        asset_id: id(6),
+                        paths: vec![r"E:\Lofoten\_DSC1234.ARW".to_owned()],
+                    }],
+                },
+            ],
+        };
+        let expected = include_str!("../../mochi-app/lightroom/tests/groups.mochigroups");
+        assert_eq!(index.encode(), expected);
+        assert_eq!(GroupIndex::default().encode(), "mochi-groups\t1\nend\n");
     }
 
     #[test]

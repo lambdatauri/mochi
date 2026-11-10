@@ -18,12 +18,13 @@ local function readFile(path)
 end
 
 local FIXTURE = readFile(root .. "/tests/fixture.mochihandoff")
+local GROUPS = readFile(root .. "/tests/groups.mochigroups")
 local PLUGIN = "/plugins/Mochi.lrplugin"
 local FOLDER = "/data/lightroom-handoff"
 
 -- The fake SDK ---------------------------------------------------------
 
-local fs, catalog, dialogs, bezels, writeStatus, onWrite, progress, cancelAfter
+local fs, catalog, dialogs, bezels, writeStatus, onWrite, progress, cancelAfter, picker
 
 local function newCatalog()
   local photos = {}
@@ -86,6 +87,48 @@ local sdk = {
   LrDialogs = {
     message = function(title, message) dialogs[#dialogs + 1] = { title = title, message = message } end,
     showBezel = function(message) bezels[#bezels + 1] = message end,
+    -- `picker` plays the user: it gets the checkbox labels and returns the
+    -- indexes to tick, or nil to cancel.
+    presentModalDialog = function(options)
+      local properties = options.contents.bind_to_object
+      local labels, keys = {}, {}
+      local function walk(view)
+        if type(view) ~= "table" then
+          return
+        end
+        if view.value and view.value.bind then
+          labels[#labels + 1] = view.title
+          keys[#keys + 1] = view.value.bind
+        end
+        for _, child in ipairs(view) do
+          walk(child)
+        end
+      end
+      walk(options.contents)
+      local ticked = picker(labels, options)
+      if not ticked then
+        return "cancel"
+      end
+      for _, index in ipairs(ticked) do
+        properties[keys[index]] = true
+      end
+      return "ok"
+    end,
+  },
+  LrBinding = { makePropertyTable = function() return {} end },
+  LrFunctionContext = { callWithContext = function(_, action) return action({}) end },
+  LrView = {
+    bind = function(key) return { bind = key } end,
+    osFactory = function()
+      local view = function(_, properties) return properties end
+      return {
+        column = view,
+        checkbox = view,
+        static_text = view,
+        scrolled_view = view,
+        control_spacing = function() return 8 end,
+      }
+    end,
   },
   LrFileUtils = {
     readFile = function(path)
@@ -151,7 +194,7 @@ local function reset()
   fs = { [PLUGIN .. "/handoff-folder.txt"] = FOLDER .. "\n", [FOLDER] = true, [REQUEST] = FIXTURE }
   catalog = newCatalog()
   dialogs, bezels = {}, {}
-  writeStatus, onWrite, progress, cancelAfter = "executed", nil, nil, nil
+  writeStatus, onWrite, progress, cancelAfter, picker = "executed", nil, nil, nil, nil
 end
 
 -- A request for `count` images, one copy each, all on disk.
@@ -345,6 +388,86 @@ tests["an interrupted open resumes without adding twice"] = function()
   assert(count(catalog.collections["Mochi/Big"].members) == 60)
   assert(fs[REQUEST] == nil)
   assert(bezels[1]:find("60 photos", 1, true), bezels[1])
+end
+
+local GROUP_LIST = FOLDER .. "/groups.mochigroups"
+
+tests["parses the group list Mochi keeps"] = function()
+  local index = assert(Handoff.parseIndex(GROUPS))
+  assert(#index.groups == 2)
+  local first, second = index.groups[1], index.groups[2]
+  assert(first.groupId == "00000000-0000-0000-0000-000000000002" and first.groupName == GROUP)
+  assert(#first.photos == 2 and first.photos[1].paths[2] == BACKUP and first.photos[2].paths[1] == OTHER)
+  assert(second.groupName == "Lofoten" and second.photos[1].paths[1] == "E:\\Lofoten\\_DSC1234.ARW")
+  assert(#assert(Handoff.parseIndex("mochi-groups\t1\nend\n")).groups == 0)
+  local _, reason = Handoff.parseIndex((GROUPS:gsub("^mochi%-groups\t1", "mochi-groups\t2")))
+  assert(reason == "version")
+  _, reason = Handoff.parseIndex(GROUPS:sub(1, -5))
+  assert(reason == "incomplete")
+  _, reason = Handoff.parseIndex("mochi-groups\t1\nphoto\t00000000-0000-0000-0000-000000000001\t/a\nend\n")
+  assert(reason == "invalid", "a photo needs a group")
+  _, reason = Handoff.parseIndex(FIXTURE)
+  assert(reason == "invalid", "a handoff is not a group list")
+  _, reason = Handoff.parse(GROUPS)
+  assert(reason == "invalid", "a group list is not a handoff")
+end
+
+tests["opens the groups chosen from Mochi's list"] = function()
+  reset()
+  fs[REQUEST] = nil
+  fs[GROUP_LIST] = GROUPS
+  fs[FIRST], fs[OTHER], fs["E:\\Lofoten\\_DSC1234.ARW"] = "file", "file", "file"
+  local shown
+  picker = function(labels)
+    shown = labels
+    return { 2 }
+  end
+  MochiImport.chooseAndOpen()
+  assert(shown[1] == GROUP .. " \226\128\148 2 photos", shown[1])
+  assert(shown[2] == "Lofoten \226\128\148 1 photo", shown[2])
+  assert(catalog.collections["Mochi/Lofoten"].members["E:\\Lofoten\\_DSC1234.ARW"])
+  assert(catalog.collections["Mochi/" .. GROUP] == nil, "only the ticked group opens")
+  assert(count(catalog.photos) == 1)
+  assert(fs[GROUP_LIST] == GROUPS, "the list is Mochi's to change")
+  assert(#dialogs == 0 and bezels[1]:find("Lofoten", 1, true), bezels[1])
+
+  -- Choosing both later reuses Lofoten's photo and adds the other group.
+  picker = function() return { 1, 2 } end
+  MochiImport.chooseAndOpen()
+  assert(count(catalog.photos) == 3)
+  assert(count(catalog.collections["Mochi/" .. GROUP].members) == 2)
+  assert(count(catalog.collections["Mochi/Lofoten"].members) == 1)
+end
+
+tests["canceling the group dialog opens nothing"] = function()
+  reset()
+  fs[GROUP_LIST] = GROUPS
+  picker = function() return nil end
+  MochiImport.chooseAndOpen()
+  assert(catalog.writes == 0 and #dialogs == 0)
+  picker = function() return {} end
+  MochiImport.chooseAndOpen()
+  assert(catalog.writes == 0 and #dialogs == 0)
+end
+
+tests["the group dialog explains a missing, newer, or empty list"] = function()
+  reset()
+  picker = function() error("no dialog expected") end
+  MochiImport.chooseAndOpen()
+  assert(dialogs[1].title == "No groups from Mochi yet")
+  fs[GROUP_LIST] = (GROUPS:gsub("^mochi%-groups\t1", "mochi-groups\t2"))
+  MochiImport.chooseAndOpen()
+  assert(dialogs[2].title == "Update the Mochi plug-in")
+  fs[GROUP_LIST] = GROUPS:sub(1, 30)
+  MochiImport.chooseAndOpen()
+  assert(dialogs[3].title == "Mochi is updating its groups")
+  fs[GROUP_LIST] = "mochi-groups\t1\nend\n"
+  MochiImport.chooseAndOpen()
+  assert(dialogs[4].title == "No groups in Mochi")
+  fs[PLUGIN .. "/handoff-folder.txt"] = nil
+  MochiImport.chooseAndOpen()
+  assert(dialogs[5].title == "Reinstall the Mochi plug-in")
+  assert(catalog.writes == 0)
 end
 
 local names = {}

@@ -13,9 +13,9 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 function respond(status: LightroomPluginStatusDto, after: LightroomPluginStatusDto = status) {
   invoke.mockImplementation((command: string) => {
-    if (command === "get_lightroom_plugin") return Promise.resolve({ status });
+    if (command === "get_lightroom_plugin") return Promise.resolve({ status, wine: null });
     if (command === "install_lightroom_plugin" || command === "remove_lightroom_plugin")
-      return Promise.resolve({ status: after });
+      return Promise.resolve({ status: after, wine: null });
     return Promise.reject(new Error(command));
   });
 }
@@ -61,12 +61,66 @@ it("updates an outdated plug-in and removes it after confirming", async () => {
 
 it("shows install errors from Rust", async () => {
   invoke.mockImplementation((command: string) => command === "get_lightroom_plugin"
-    ? Promise.resolve({ status: "notInstalled" })
+    ? Promise.resolve({ status: "notInstalled", wine: null })
     // Commands reject with the message Rust chose.
     : Promise.reject("The plug-in could not be installed. Quit Lightroom Classic and try again."));
   renderSection();
   await userEvent.click(await screen.findByRole("button", { name: "Install plug-in" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Quit Lightroom Classic");
+});
+
+const found = { shortcut: "Lightroom Classic", prefix: "/home/ana/Prefixes/Adobe" };
+const wineReady = { prefix: "/home/ana/Prefixes/Adobe", shortcut: "Lightroom Classic", found: null };
+
+it("offers the Lightroom found under Wine on Linux", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_lightroom_plugin")
+      return Promise.resolve({ status: "unsupported", wine: { prefix: null, shortcut: null, found } });
+    if (command === "use_found_lightroom_wine")
+      return Promise.resolve({ status: "notInstalled", wine: wineReady });
+    return Promise.reject(new Error(command));
+  });
+  renderSection();
+  expect(await screen.findByText(/Found “Lightroom Classic” in \/home\/ana\/Prefixes\/Adobe/))
+    .toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Install plug-in" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Use it" }));
+  expect(invoke).toHaveBeenCalledWith("use_found_lightroom_wine", undefined);
+  expect(await screen.findByText("Wine folder: /home/ana/Prefixes/Adobe")).toBeInTheDocument();
+  expect(screen.getByText("Started with “Lightroom Classic”.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Install plug-in" })).toBeEnabled();
+});
+
+it("keeps the setup when choosing a Wine folder is canceled", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_lightroom_plugin")
+      return Promise.resolve({ status: "unsupported", wine: { prefix: null, shortcut: null, found: null } });
+    if (command === "choose_lightroom_wine_prefix") return Promise.resolve(null);
+    return Promise.reject(new Error(command));
+  });
+  renderSection();
+  await userEvent.click(await screen.findByRole("button", { name: "Choose Wine folder…" }));
+  expect(invoke).toHaveBeenCalledWith("choose_lightroom_wine_prefix", undefined);
+  expect(screen.getByRole("button", { name: "Choose Wine folder…" })).toBeEnabled();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("stops using Lightroom under Wine after confirming", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_lightroom_plugin")
+      return Promise.resolve({ status: "installed", wine: { ...wineReady, shortcut: null } });
+    if (command === "forget_lightroom_wine")
+      return Promise.resolve({ status: "unsupported", wine: { prefix: null, shortcut: null, found: null } });
+    return Promise.reject(new Error(command));
+  });
+  renderSection();
+  expect(await screen.findByText("No Lightroom shortcut was found, so start Lightroom Classic yourself."))
+    .toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Stop using…" }));
+  await userEvent.click(screen.getByRole("button", { name: "Stop using" }));
+  expect(invoke).toHaveBeenCalledWith("forget_lightroom_wine", undefined);
+  expect(await screen.findByRole("button", { name: "Choose Wine folder…" })).toBeInTheDocument();
+  expect(screen.queryByText("Installed")).not.toBeInTheDocument();
 });
 
 it("describes a handoff", () => {

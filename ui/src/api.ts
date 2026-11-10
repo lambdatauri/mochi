@@ -141,6 +141,11 @@ export const api = {
   lightroomPlugin: () => invoke<LightroomPluginDto>("get_lightroom_plugin"),
   installLightroomPlugin: () => invoke<LightroomPluginDto>("install_lightroom_plugin"),
   removeLightroomPlugin: () => invoke<LightroomPluginDto>("remove_lightroom_plugin"),
+  useFoundLightroomWine: () => invoke<LightroomPluginDto>("use_found_lightroom_wine"),
+  /** Asks for the Wine folder in a native dialog; null when canceled. */
+  chooseLightroomWinePrefix: () =>
+    invoke<LightroomPluginDto | null>("choose_lightroom_wine_prefix"),
+  forgetLightroomWine: () => invoke<LightroomPluginDto>("forget_lightroom_wine"),
   jobs: (states: JobStateDto[], after: JobCursorDto | null = null, limit = 50) =>
     invoke<JobPageDto>("list_jobs", { states, after, limit }),
 };

@@ -223,9 +223,74 @@ fn repoint_profiles(
     Ok(())
 }
 
+/// Lightroom Classic under Wine on Linux (ADR 0030): the prefix it runs in
+/// and the desktop shortcut that starts it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LightroomWine {
+    pub prefix: PathKey,
+    pub shortcut: Option<PathKey>,
+}
+
+const LIGHTROOM_WINE: &str = "lightroom_wine";
+
+#[derive(Serialize, Deserialize)]
+struct StoredLightroomWine {
+    prefix: String,
+    shortcut: Option<String>,
+}
+
+fn read_lightroom_wine(connection: &Connection) -> Result<Option<LightroomWine>, DbError> {
+    let stored: Option<StoredLightroomWine> = setting(connection, LIGHTROOM_WINE, None)?;
+    Ok(stored.and_then(|stored| {
+        let wine = Some(LightroomWine {
+            prefix: decode_key(&stored.prefix)?,
+            shortcut: match stored.shortcut {
+                Some(shortcut) => Some(decode_key(&shortcut)?),
+                None => None,
+            },
+        });
+        if wine.is_none() {
+            tracing::warn!("invalid stored Lightroom Wine setup; ignoring it");
+        }
+        wine
+    }))
+}
+
+impl Database {
+    pub fn lightroom_wine(&self) -> Result<Option<LightroomWine>, DbError> {
+        read_lightroom_wine(&self.connection)
+    }
+
+    /// Remember, or with `None` forget, where Lightroom runs under Wine.
+    pub fn set_lightroom_wine(&mut self, wine: Option<&LightroomWine>) -> Result<(), DbError> {
+        match wine {
+            None => {
+                self.connection
+                    .execute("DELETE FROM settings WHERE key = ?1", [LIGHTROOM_WINE])?;
+            }
+            Some(wine) => {
+                let stored = StoredLightroomWine {
+                    prefix: encode_key(&wine.prefix),
+                    shortcut: wine.shortcut.as_ref().map(encode_key),
+                };
+                self.connection.execute(
+                    "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE \
+                     SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                    params![LIGHTROOM_WINE, serde_json::to_string(&stored)?],
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl PooledReader {
     pub fn settings(&self) -> Result<Settings, DbError> {
         read_settings(self)
+    }
+
+    pub fn lightroom_wine(&self) -> Result<Option<LightroomWine>, DbError> {
+        read_lightroom_wine(self)
     }
 
     pub fn storage_location(&self, kind: StorageKind) -> Result<Option<PathKey>, DbError> {
@@ -236,6 +301,38 @@ impl PooledReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lightroom_wine_round_trips_and_forgets() {
+        let mut db = Database::open_in_memory_for_tests();
+        assert_eq!(db.lightroom_wine().unwrap(), None);
+        let wine = LightroomWine {
+            prefix: PathKey::from_bytes(b"\x01/home/ana/Prefix".to_vec()),
+            shortcut: Some(PathKey::from_bytes(b"\x01/home/ana/lr.desktop".to_vec())),
+        };
+        db.set_lightroom_wine(Some(&wine)).unwrap();
+        assert_eq!(db.lightroom_wine().unwrap(), Some(wine.clone()));
+        let without = LightroomWine {
+            shortcut: None,
+            ..wine
+        };
+        db.set_lightroom_wine(Some(&without)).unwrap();
+        assert_eq!(db.lightroom_wine().unwrap(), Some(without));
+        db.connection
+            .execute(
+                "UPDATE settings SET value = '{\"prefix\":\"zz\",\"shortcut\":null}' \
+                 WHERE key = 'lightroom_wine'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            db.lightroom_wine().unwrap(),
+            None,
+            "a damaged value is ignored"
+        );
+        db.set_lightroom_wine(None).unwrap();
+        assert_eq!(db.lightroom_wine().unwrap(), None);
+    }
 
     #[test]
     fn round_trip_and_invalid_fallback() {

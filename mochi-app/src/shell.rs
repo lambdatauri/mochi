@@ -155,6 +155,8 @@ async fn list_sources(state: State<'_, AppState>) -> CommandResult<Vec<SourceDto
 
 /// Tell the interface that folder availability or the library changed.
 fn notify_sources_changed(app: &AppHandle, state: &AppState) {
+    // Folders coming online or moving change the paths Lightroom is offered.
+    crate::lightroom::spawn_group_index_refresh(state);
     if let Ok(reader) = state.reads.get() {
         if let Ok(dashboard) = dashboard(&reader, &state.monitor, &state.hash_throughput) {
             let _ = app.emit("library-changed", dashboard);
@@ -915,6 +917,7 @@ pub fn run() {
         })
         .setup(|app| {
             let state = start(app.handle())?;
+            crate::lightroom::spawn_group_index_refresh(&state);
             app.manage(state);
             Ok(())
         })
@@ -993,7 +996,10 @@ pub fn run() {
             crate::lightroom::get_lightroom_plugin,
             crate::lightroom::install_lightroom_plugin,
             crate::lightroom::remove_lightroom_plugin,
-            crate::lightroom::open_group_in_lightroom
+            crate::lightroom::open_group_in_lightroom,
+            crate::lightroom::use_found_lightroom_wine,
+            crate::lightroom::choose_lightroom_wine_prefix,
+            crate::lightroom::forget_lightroom_wine
         ])
         .build(tauri::generate_context!())
         .expect("the Mochi application could not start");

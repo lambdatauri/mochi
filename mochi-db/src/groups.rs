@@ -33,19 +33,27 @@ pub struct GroupDetail {
     pub inherited_tags: Vec<InheritedTag>,
 }
 
-/// One readable copy of an image: a location that is online in an online
-/// source.
+/// One copy of an image: a folder and the file's path inside it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HandoffLocation {
     pub source_root: PathKey,
     pub relative_path: PathKey,
 }
 
-/// A group member with at least one readable copy, most preferred first.
+/// A group member and its copies, most preferred first.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HandoffAsset {
     pub asset_id: Uuid,
     pub locations: Vec<HandoffLocation>,
+}
+
+/// One group in the list the Lightroom Classic plug-in offers (ADR 0030).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GroupIndexEntry {
+    pub id: Uuid,
+    pub name: String,
+    /// Members with at least one known copy, online or not.
+    pub assets: Vec<HandoffAsset>,
 }
 
 /// What a group can hand to an external editor by reference (ADR 0030).
@@ -340,7 +348,63 @@ pub(crate) fn group_handoff(connection: &Connection, id: Uuid) -> Result<GroupHa
     Ok(handoff)
 }
 
+/// Every group with a member that has a known copy, by name, with all of
+/// those copies whether their folders are online or not. Copies are in the
+/// same order as `group_handoff`, so either way the same file is preferred.
+pub(crate) fn group_index(connection: &Connection) -> Result<Vec<GroupIndexEntry>, DbError> {
+    let mut statement = connection.prepare(
+        "SELECT g.id, g.name, m.asset_id, s.path_key, l.relative_path_key \
+         FROM asset_groups g \
+         JOIN asset_group_members m ON m.group_id = g.id \
+         JOIN file_locations l ON l.asset_id = m.asset_id AND l.availability != 'missing' \
+         JOIN library_sources s ON s.id = l.source_id \
+         ORDER BY g.name_key, g.id, m.added_at, m.asset_id, s.display_path, \
+         l.relative_display_path",
+    )?;
+    let rows = statement.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, Vec<u8>>(3)?,
+            r.get::<_, Vec<u8>>(4)?,
+        ))
+    })?;
+    let mut groups: Vec<GroupIndexEntry> = Vec::new();
+    for row in rows {
+        let (group, name, asset, root, relative) = row?;
+        let group = Uuid::parse_str(&group)?;
+        let asset = Uuid::parse_str(&asset)?;
+        if groups.last().is_none_or(|last| last.id != group) {
+            groups.push(GroupIndexEntry {
+                id: group,
+                name,
+                assets: Vec::new(),
+            });
+        }
+        let assets = &mut groups.last_mut().expect("pushed above").assets;
+        if assets.last().is_none_or(|last| last.asset_id != asset) {
+            assets.push(HandoffAsset {
+                asset_id: asset,
+                locations: Vec::new(),
+            });
+        }
+        assets
+            .last_mut()
+            .expect("pushed above")
+            .locations
+            .push(HandoffLocation {
+                source_root: PathKey::from_bytes(root),
+                relative_path: PathKey::from_bytes(relative),
+            });
+    }
+    Ok(groups)
+}
+
 impl PooledReader {
+    pub fn group_index(&self) -> Result<Vec<GroupIndexEntry>, DbError> {
+        group_index(self)
+    }
     pub fn group_handoff(&self, id: Uuid) -> Result<GroupHandoff, DbError> {
         group_handoff(self, id)
     }
@@ -486,6 +550,71 @@ mod tests {
                 .unwrap()
                 .available
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn group_index_lists_every_known_copy_of_every_group_by_name() {
+        let mut db = Database::open_in_memory_for_tests();
+        let photos = db.add_source(&key("/photos"), "/photos").unwrap();
+        let away = db.add_source(&key("/away"), "/away").unwrap();
+        let both = register(&mut db, photos, "b.cr3", 1, 0);
+        register(&mut db, away, "b.cr3", 1, 0);
+        let offline = register(&mut db, away, "o.cr3", 2, 0);
+        let orphan = register(&mut db, photos, "gone.cr3", 3, 0);
+        db.connection
+            .execute(
+                "UPDATE file_locations SET availability = 'missing' \
+                 WHERE relative_display_path = 'gone.cr3'",
+                [],
+            )
+            .unwrap();
+        db.mark_source_unreachable(away).unwrap();
+        let zebra = db.create_group("zebra", &[both], &[]).unwrap();
+        let alps = db
+            .create_group("Alps", &[offline, orphan, both], &[])
+            .unwrap();
+        db.create_group("Empty", &[], &[]).unwrap();
+        db.create_group("Gone", &[orphan], &[]).unwrap();
+
+        let text = |key: &PathKey| String::from_utf8(key.as_bytes().to_vec()).unwrap();
+        type Summary = (Uuid, String, Vec<(Uuid, Vec<String>)>);
+        let summary: Vec<Summary> = group_index(&db.connection)
+            .unwrap()
+            .into_iter()
+            .map(|group| {
+                let mut assets: Vec<(Uuid, Vec<String>)> = group
+                    .assets
+                    .iter()
+                    .map(|asset| {
+                        let paths = asset
+                            .locations
+                            .iter()
+                            .map(|l| format!("{}/{}", text(&l.source_root), text(&l.relative_path)))
+                            .collect();
+                        (asset.asset_id, paths)
+                    })
+                    .collect();
+                // Members added together share a time; their order is the
+                // asset id, which the test does not control.
+                assets.sort();
+                (group.id, group.name, assets)
+            })
+            .collect();
+        let both_copies = vec!["/away/b.cr3".to_owned(), "/photos/b.cr3".to_owned()];
+        let mut alps_assets = vec![
+            (offline, vec!["/away/o.cr3".to_owned()]),
+            (both, both_copies.clone()),
+        ];
+        alps_assets.sort();
+        // Groups by name, ignoring case; offline copies kept, missing ones
+        // and groups with nothing to open left out.
+        assert_eq!(
+            summary,
+            vec![
+                (alps, "Alps".to_owned(), alps_assets),
+                (zebra, "zebra".to_owned(), vec![(both, both_copies)]),
+            ]
         );
     }
 

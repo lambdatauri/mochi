@@ -1578,6 +1578,28 @@ dto! {
 dto! {
     pub struct LightroomPluginDto {
         pub status: LightroomPluginStatusDto,
+        /// On Linux, where Lightroom Classic can run under Wine; absent
+        /// elsewhere.
+        pub wine: Option<LightroomWineDto>,
+    }
+}
+
+dto! {
+    /// Lightroom Classic under Wine on Linux (ADR 0030).
+    pub struct LightroomWineDto {
+        /// The Wine folder in use, once set up.
+        pub prefix: Option<String>,
+        /// The name of the shortcut that starts Lightroom, once set up.
+        pub shortcut: Option<String>,
+        /// Before setup: a Lightroom shortcut found with its Wine folder.
+        pub found: Option<LightroomWineFoundDto>,
+    }
+}
+
+dto! {
+    pub struct LightroomWineFoundDto {
+        pub shortcut: String,
+        pub prefix: String,
     }
 }
 

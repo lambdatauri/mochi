@@ -6,21 +6,33 @@
 //! and starts Lightroom Classic; the plug-in adds the listed originals in
 //! place and gathers them in a collection named after the group. Originals
 //! are never copied, moved, or changed.
+//!
+//! While the plug-in is installed, Mochi also keeps a list of its groups in
+//! the handoff folder, rewritten whenever groups or folders change, so a
+//! group can be chosen from inside Lightroom Classic.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use mochi_core::PathCodec;
-use mochi_core::handoff::{HandoffPhoto, LightroomHandoff};
-use mochi_db::GroupHandoff;
-use mochi_platform::{
-    LightroomClassicHost, NativeLightroomClassic, NativePathCodec, display_path, path_from_key,
+use mochi_core::handoff::{
+    GROUP_INDEX_FILE, GroupIndex, HandoffPhoto, IndexedGroup, LightroomHandoff,
 };
-use tauri::State;
+use mochi_db::{GroupHandoff, GroupIndexEntry, HandoffLocation, LightroomWine, ReadPool};
+use mochi_platform::{
+    LightroomClassicHost, NativeLightroomClassic, NativePathCodec, WineLightroomClassic,
+    is_wine_prefix, lightroom_shortcuts, path_from_key, path_key,
+};
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
-use crate::ipc::{LightroomPluginDto, LightroomPluginStatusDto, OpenedInLightroomDto};
+use crate::ipc::{
+    LightroomPluginDto, LightroomPluginStatusDto, LightroomWineDto, LightroomWineFoundDto,
+    OpenedInLightroomDto,
+};
 use crate::shell::{AppState, CommandResult, parse_id, read};
 
 /// The plug-in folder's name inside Lightroom's `Modules` folder.
@@ -48,6 +60,14 @@ const PLUGIN_FILES: &[(&str, &str)] = &[
     (
         "OpenPending.lua",
         include_str!("../lightroom/Mochi.lrplugin/OpenPending.lua"),
+    ),
+    (
+        "OpenGroup.lua",
+        include_str!("../lightroom/Mochi.lrplugin/OpenGroup.lua"),
+    ),
+    (
+        "MochiPicker.lua",
+        include_str!("../lightroom/Mochi.lrplugin/MochiPicker.lua"),
     ),
     (
         "MochiState.lua",
@@ -81,19 +101,22 @@ pub fn handoff_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(HANDOFF_FOLDER)
 }
 
-fn handoff_folder_text(handoff: &Path) -> io::Result<String> {
-    handoff
-        .to_str()
+/// The handoff folder as Lightroom names it.
+fn handoff_folder_text(host: &dyn LightroomClassicHost, handoff: &Path) -> io::Result<String> {
+    host.lightroom_path(handoff)
         .map(|path| format!("{path}\n"))
-        .ok_or_else(|| io::Error::other("Mochi's data folder path is not valid Unicode"))
+        .ok_or_else(|| io::Error::other("Lightroom Classic cannot reach Mochi's data folder"))
 }
 
-fn expected_files(handoff: &Path) -> io::Result<Vec<(&'static str, String)>> {
+fn expected_files(
+    host: &dyn LightroomClassicHost,
+    handoff: &Path,
+) -> io::Result<Vec<(&'static str, String)>> {
     let mut files: Vec<(&str, String)> = PLUGIN_FILES
         .iter()
         .map(|(name, contents)| (*name, (*contents).to_owned()))
         .collect();
-    files.push((HANDOFF_FOLDER_FILE, handoff_folder_text(handoff)?));
+    files.push((HANDOFF_FOLDER_FILE, handoff_folder_text(host, handoff)?));
     Ok(files)
 }
 
@@ -108,7 +131,7 @@ pub fn plugin_status(host: &dyn LightroomClassicHost, handoff: &Path) -> PluginS
     if !plugin.join("Info.lua").is_file() {
         return PluginStatus::NotInstalled;
     }
-    let Ok(expected) = expected_files(handoff) else {
+    let Ok(expected) = expected_files(host, handoff) else {
         return PluginStatus::Outdated;
     };
     let current = expected.iter().all(|(name, contents)| {
@@ -139,7 +162,7 @@ pub fn install_plugin(host: &dyn LightroomClassicHost, handoff: &Path) -> io::Re
     }
     fs::create_dir_all(handoff)?;
     fs::create_dir_all(&modules)?;
-    let files = expected_files(handoff)?;
+    let files = expected_files(host, handoff)?;
     let id = Uuid::new_v4();
     let staged = modules.join(format!(".{PLUGIN_FOLDER}.{id}.new"));
     let write = || -> io::Result<()> {
@@ -173,12 +196,21 @@ pub fn install_plugin(host: &dyn LightroomClassicHost, handoff: &Path) -> io::Re
     Ok(())
 }
 
-/// Remove the plug-in Mochi installed. Collections and photographs it added
-/// stay in the catalog.
-pub fn remove_plugin(host: &dyn LightroomClassicHost) -> io::Result<()> {
+/// Remove the plug-in Mochi installed, and the group list kept for it.
+/// Collections and photographs it added stay in the catalog.
+pub fn remove_plugin(host: &dyn LightroomClassicHost, handoff: &Path) -> io::Result<()> {
     let Some(modules) = host.modules_dir() else {
         return Ok(());
     };
+    {
+        let _writing = GROUP_INDEX_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match fs::remove_file(handoff.join(GROUP_INDEX_FILE)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
     let plugin = modules.join(PLUGIN_FOLDER);
     // Only a folder holding Mochi's own plug-in is ever deleted.
     let ours = fs::read_to_string(plugin.join("Info.lua"))
@@ -200,7 +232,11 @@ pub struct HandoffOutcome {
 }
 
 /// Native paths of a group's available copies, in the database's order.
-pub fn build_handoff(group_id: Uuid, group: GroupHandoff) -> (LightroomHandoff, HandoffOutcome) {
+pub fn build_handoff(
+    host: &dyn LightroomClassicHost,
+    group_id: Uuid,
+    group: GroupHandoff,
+) -> (LightroomHandoff, HandoffOutcome) {
     let mut outcome = HandoffOutcome {
         offline: group.offline,
         missing: group.missing,
@@ -208,18 +244,7 @@ pub fn build_handoff(group_id: Uuid, group: GroupHandoff) -> (LightroomHandoff, 
     };
     let mut photos = Vec::with_capacity(group.available.len());
     for asset in group.available {
-        let paths: Vec<String> = asset
-            .locations
-            .iter()
-            .filter_map(|location| {
-                let root = path_from_key(&location.source_root).ok()?;
-                let relative = NativePathCodec.decode(&location.relative_path).ok()?;
-                let path = root.join(relative);
-                // Lightroom is given the path people see, without the
-                // Windows verbatim prefix `canonicalize` adds to roots.
-                path.to_str().map(|_| display_path(&path))
-            })
-            .collect();
+        let paths = lightroom_paths(host, &asset.locations);
         if paths.is_empty() {
             outcome.unrepresentable += 1;
         } else {
@@ -241,18 +266,146 @@ pub fn build_handoff(group_id: Uuid, group: GroupHandoff) -> (LightroomHandoff, 
     )
 }
 
-/// Write a handoff so the plug-in only ever sees a complete file. A newer
-/// request for the same group replaces a pending one.
-pub fn write_handoff(handoff_dir: &Path, handoff: &LightroomHandoff) -> io::Result<()> {
-    fs::create_dir_all(handoff_dir)?;
-    let temporary = handoff_dir.join(format!(".{}.tmp", handoff.request_id));
-    if let Err(error) = fs::write(&temporary, handoff.encode()) {
+/// The paths Lightroom is given for an image's copies, each under every name
+/// Lightroom may know it by so a photo already in the catalog is found,
+/// skipping copies that cannot be decoded here or that Lightroom cannot name.
+fn lightroom_paths(host: &dyn LightroomClassicHost, locations: &[HandoffLocation]) -> Vec<String> {
+    locations
+        .iter()
+        .filter_map(|location| {
+            let root = path_from_key(&location.source_root).ok()?;
+            let relative = NativePathCodec.decode(&location.relative_path).ok()?;
+            Some(host.lightroom_paths(&root.join(relative)))
+        })
+        .flatten()
+        .fold(Vec::new(), |mut paths, path| {
+            // Two copies can share a name under different drive letters.
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+            paths
+        })
+}
+
+/// The group list for the plug-in. Images with no usable path, and groups
+/// left with no images, are not offered.
+pub fn build_group_index(
+    host: &dyn LightroomClassicHost,
+    groups: Vec<GroupIndexEntry>,
+) -> GroupIndex {
+    let groups = groups
+        .into_iter()
+        .filter_map(|group| {
+            let photos: Vec<HandoffPhoto> = group
+                .assets
+                .iter()
+                .filter_map(|asset| {
+                    let paths = lightroom_paths(host, &asset.locations);
+                    (!paths.is_empty()).then_some(HandoffPhoto {
+                        asset_id: asset.asset_id,
+                        paths,
+                    })
+                })
+                .collect();
+            (!photos.is_empty()).then_some(IndexedGroup {
+                group_id: group.id,
+                group_name: group.name,
+                photos,
+            })
+        })
+        .collect();
+    GroupIndex { groups }
+}
+
+/// Serializes group list writes, so an older list never replaces a newer
+/// one and removal never races a write.
+static GROUP_INDEX_LOCK: Mutex<()> = Mutex::new(());
+
+/// Rewrite the group list while the plug-in is installed. Without the
+/// plug-in nothing is written.
+pub fn refresh_group_index(
+    host: &dyn LightroomClassicHost,
+    handoff: &Path,
+    reads: &ReadPool,
+) -> io::Result<()> {
+    let _writing = GROUP_INDEX_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !matches!(
+        plugin_status(host, handoff),
+        PluginStatus::Installed | PluginStatus::Outdated
+    ) {
+        return Ok(());
+    }
+    let groups = reads
+        .get()
+        .and_then(|reader| reader.group_index())
+        .map_err(io::Error::other)?;
+    write_atomically(
+        handoff,
+        GROUP_INDEX_FILE,
+        &build_group_index(host, groups).encode(),
+    )
+}
+
+/// Refresh the group list in the background after groups or folders change.
+pub(crate) fn spawn_group_index_refresh(state: &AppState) {
+    let reads = state.reads.clone();
+    let handoff = handoff_dir(&state.storage.data_dir);
+    tauri::async_runtime::spawn_blocking(move || {
+        let wine = reads.get().and_then(|reader| reader.lightroom_wine());
+        let Ok(wine) = wine else {
+            return;
+        };
+        if let Err(error) = refresh_group_index(&*host_for(wine.as_ref()), &handoff, &reads) {
+            tracing::warn!(kind = ?error.kind(), "Lightroom group list could not be written");
+        }
+    });
+}
+
+/// Whether this system can use Lightroom Classic under Wine.
+const WINE_SUPPORTED: bool = cfg!(target_os = "linux");
+
+/// The Lightroom Classic Mochi works with: the native one on Windows and
+/// macOS, or on Linux the one under Wine the user set up.
+fn host_for(wine: Option<&LightroomWine>) -> Arc<dyn LightroomClassicHost> {
+    if WINE_SUPPORTED
+        && let Some(wine) = wine
+        && let Ok(prefix) = path_from_key(&wine.prefix)
+    {
+        let shortcut = wine
+            .shortcut
+            .as_ref()
+            .and_then(|shortcut| path_from_key(shortcut).ok());
+        return Arc::new(WineLightroomClassic::new(prefix, shortcut));
+    }
+    Arc::new(NativeLightroomClassic)
+}
+
+async fn current_host(
+    state: &State<'_, AppState>,
+) -> CommandResult<(Arc<dyn LightroomClassicHost>, Option<LightroomWine>)> {
+    let wine = read(state, |reader| reader.lightroom_wine()).await?;
+    Ok((host_for(wine.as_ref()), wine))
+}
+
+/// Write `name` in `folder` so the plug-in only ever sees a complete file.
+fn write_atomically(folder: &Path, name: &str, contents: &str) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    let temporary = folder.join(format!(".{}.tmp", Uuid::new_v4()));
+    if let Err(error) = fs::write(&temporary, contents) {
         let _ = fs::remove_file(&temporary);
         return Err(error);
     }
-    fs::rename(&temporary, handoff_dir.join(handoff.file_name())).inspect_err(|_| {
+    fs::rename(&temporary, folder.join(name)).inspect_err(|_| {
         let _ = fs::remove_file(&temporary);
     })
+}
+
+/// Write a handoff so the plug-in only ever sees a complete file. A newer
+/// request for the same group replaces a pending one.
+pub fn write_handoff(handoff_dir: &Path, handoff: &LightroomHandoff) -> io::Result<()> {
+    write_atomically(handoff_dir, &handoff.file_name(), &handoff.encode())
 }
 
 fn status_dto(status: PluginStatus) -> LightroomPluginStatusDto {
@@ -273,13 +426,64 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| "the request was interrupted".to_owned())
 }
 
+/// The Lightroom Classic shortcut the user's menus offer with a usable
+/// Wine prefix, if any.
+fn found_wine_shortcut() -> Option<(PathBuf, String, PathBuf)> {
+    lightroom_shortcuts()
+        .into_iter()
+        .find_map(|shortcut| Some((shortcut.path, shortcut.name, shortcut.prefix?)))
+}
+
+fn plugin_dto(
+    host: &dyn LightroomClassicHost,
+    handoff: &Path,
+    wine: Option<&LightroomWine>,
+) -> LightroomPluginDto {
+    let status = status_dto(plugin_status(host, handoff));
+    let wine = WINE_SUPPORTED.then(|| match wine {
+        Some(wine) => LightroomWineDto {
+            prefix: path_from_key(&wine.prefix)
+                .ok()
+                .map(|prefix| prefix.display().to_string()),
+            shortcut: wine
+                .shortcut
+                .as_ref()
+                .and_then(|shortcut| path_from_key(shortcut).ok())
+                .map(|shortcut| shortcut_name(&shortcut)),
+            found: None,
+        },
+        None => LightroomWineDto {
+            prefix: None,
+            shortcut: None,
+            found: found_wine_shortcut().map(|(_, name, prefix)| LightroomWineFoundDto {
+                shortcut: name,
+                prefix: prefix.display().to_string(),
+            }),
+        },
+    });
+    LightroomPluginDto { status, wine }
+}
+
+fn shortcut_name(path: &Path) -> String {
+    lightroom_shortcuts()
+        .into_iter()
+        .find(|shortcut| shortcut.path == path)
+        .map_or_else(
+            || {
+                path.file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            },
+            |shortcut| shortcut.name,
+        )
+}
+
 #[tauri::command]
 pub async fn get_lightroom_plugin(state: State<'_, AppState>) -> CommandResult<LightroomPluginDto> {
     let handoff = handoff_dir(&state.storage.data_dir);
-    let status = blocking(move || plugin_status(&NativeLightroomClassic, &handoff)).await?;
-    Ok(LightroomPluginDto {
-        status: status_dto(status),
-    })
+    let (host, wine) = current_host(&state).await?;
+    blocking(move || plugin_dto(&*host, &handoff, wine.as_ref())).await
 }
 
 #[tauri::command]
@@ -287,9 +491,14 @@ pub async fn install_lightroom_plugin(
     state: State<'_, AppState>,
 ) -> CommandResult<LightroomPluginDto> {
     let handoff = handoff_dir(&state.storage.data_dir);
-    let status = blocking(move || {
-        install_plugin(&NativeLightroomClassic, &handoff)
-            .map(|()| plugin_status(&NativeLightroomClassic, &handoff))
+    let reads = state.reads.clone();
+    let (host, wine) = current_host(&state).await?;
+    blocking(move || -> io::Result<LightroomPluginDto> {
+        install_plugin(&*host, &handoff)?;
+        if let Err(error) = refresh_group_index(&*host, &handoff, &reads) {
+            tracing::warn!(kind = ?error.kind(), "Lightroom group list could not be written");
+        }
+        Ok(plugin_dto(&*host, &handoff, wine.as_ref()))
     })
     .await?
     .map_err(|error| match error.kind() {
@@ -301,9 +510,6 @@ pub async fn install_lightroom_plugin(
             tracing::warn!(kind = ?error.kind(), "Lightroom plug-in install failed");
             "The plug-in could not be installed. Quit Lightroom Classic and try again.".to_owned()
         }
-    })?;
-    Ok(LightroomPluginDto {
-        status: status_dto(status),
     })
 }
 
@@ -312,18 +518,130 @@ pub async fn remove_lightroom_plugin(
     state: State<'_, AppState>,
 ) -> CommandResult<LightroomPluginDto> {
     let handoff = handoff_dir(&state.storage.data_dir);
-    let status = blocking(move || {
-        remove_plugin(&NativeLightroomClassic)
-            .map(|()| plugin_status(&NativeLightroomClassic, &handoff))
+    let (host, wine) = current_host(&state).await?;
+    blocking(move || {
+        remove_plugin(&*host, &handoff).map(|()| plugin_dto(&*host, &handoff, wine.as_ref()))
     })
     .await?
     .map_err(|error| {
         tracing::warn!(kind = ?error.kind(), "Lightroom plug-in removal failed");
         "The plug-in could not be removed. Quit Lightroom Classic and try again.".to_owned()
-    })?;
-    Ok(LightroomPluginDto {
-        status: status_dto(status),
     })
+}
+
+/// Remember where Lightroom Classic runs under Wine. A different prefix
+/// means a different Lightroom: Mochi's plug-in leaves the previous one.
+async fn set_wine(
+    state: &State<'_, AppState>,
+    prefix: PathBuf,
+    shortcut: Option<PathBuf>,
+) -> CommandResult<LightroomPluginDto> {
+    if !WINE_SUPPORTED {
+        return Err("Lightroom Classic under Wine is only for Linux.".to_owned());
+    }
+    let handoff = handoff_dir(&state.storage.data_dir);
+    let (previous, _) = current_host(state).await?;
+    let wine = LightroomWine {
+        prefix: path_key(&prefix),
+        shortcut: shortcut.as_deref().map(path_key),
+    };
+    let stored = wine.clone();
+    state
+        .writer
+        .call(move |db| db.set_lightroom_wine(Some(&stored)))
+        .await
+        .map_err(|_| "The setting could not be saved.".to_owned())?
+        .map_err(|_| "The setting could not be saved.".to_owned())?;
+    let host = host_for(Some(&wine));
+    blocking(move || {
+        if previous.modules_dir() != host.modules_dir() {
+            let _ = remove_plugin(&*previous, &handoff);
+        }
+        plugin_dto(&*host, &handoff, Some(&wine))
+    })
+    .await
+}
+
+/// Use the Lightroom Classic shortcut found in the application menus and
+/// the Wine prefix its command names.
+#[tauri::command]
+pub async fn use_found_lightroom_wine(
+    state: State<'_, AppState>,
+) -> CommandResult<LightroomPluginDto> {
+    let (shortcut, _, prefix) = blocking(found_wine_shortcut)
+        .await?
+        .ok_or_else(|| "No Lightroom Classic shortcut with a Wine folder was found.".to_owned())?;
+    set_wine(&state, prefix, Some(shortcut)).await
+}
+
+/// Ask for the Wine prefix Lightroom Classic runs in.
+#[tauri::command]
+pub async fn choose_lightroom_wine_prefix(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<Option<LightroomPluginDto>> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Choose the Wine folder Lightroom Classic runs in")
+        .pick_folder(move |folder| {
+            let _ = sender.send(folder);
+        });
+    let Some(folder) = receiver.await.ok().flatten() else {
+        return Ok(None);
+    };
+    let prefix = folder
+        .into_path()
+        .map_err(|_| "the chosen folder is not a local path".to_owned())?;
+    let (prefix, shortcut) = blocking(move || -> Result<(PathBuf, Option<PathBuf>), String> {
+        let prefix = fs::canonicalize(&prefix)
+            .map_err(|_| "The chosen folder could not be opened.".to_owned())?;
+        if !is_wine_prefix(&prefix) {
+            return Err(
+                "This is not a Wine folder: it has no drive_c and dosdevices folders.".to_owned(),
+            );
+        }
+        // Prefer the shortcut that names this prefix, then any Lightroom one.
+        let shortcuts = lightroom_shortcuts();
+        let shortcut = shortcuts
+            .iter()
+            .find(|shortcut| {
+                shortcut
+                    .prefix
+                    .as_ref()
+                    .and_then(|named| fs::canonicalize(named).ok())
+                    .is_some_and(|named| named == prefix)
+            })
+            .or_else(|| shortcuts.first())
+            .map(|shortcut| shortcut.path.clone());
+        Ok((prefix, shortcut))
+    })
+    .await??;
+    set_wine(&state, prefix, shortcut).await.map(Some)
+}
+
+/// Stop using Lightroom Classic under Wine, removing Mochi's plug-in from it.
+#[tauri::command]
+pub async fn forget_lightroom_wine(
+    state: State<'_, AppState>,
+) -> CommandResult<LightroomPluginDto> {
+    let handoff = handoff_dir(&state.storage.data_dir);
+    let (host, _) = current_host(&state).await?;
+    blocking({
+        let handoff = handoff.clone();
+        move || remove_plugin(&*host, &handoff)
+    })
+    .await?
+    .map_err(|_| {
+        "The plug-in could not be removed. Quit Lightroom Classic and try again.".to_owned()
+    })?;
+    state
+        .writer
+        .call(|db| db.set_lightroom_wine(None))
+        .await
+        .map_err(|_| "The setting could not be saved.".to_owned())?
+        .map_err(|_| "The setting could not be saved.".to_owned())?;
+    blocking(move || plugin_dto(&NativeLightroomClassic, &handoff, None)).await
 }
 
 /// Send a group to Lightroom Classic and start it. Lightroom adds the
@@ -335,9 +653,10 @@ pub async fn open_group_in_lightroom(
 ) -> CommandResult<OpenedInLightroomDto> {
     let group_id = parse_id(&id)?;
     let handoff_folder = handoff_dir(&state.storage.data_dir);
+    let (host, _) = current_host(&state).await?;
     let installed = {
-        let handoff_folder = handoff_folder.clone();
-        blocking(move || plugin_status(&NativeLightroomClassic, &handoff_folder)).await?
+        let (host, handoff_folder) = (host.clone(), handoff_folder.clone());
+        blocking(move || plugin_status(&*host, &handoff_folder)).await?
     };
     match installed {
         PluginStatus::Installed => {}
@@ -357,7 +676,7 @@ pub async fn open_group_in_lightroom(
     let group = read(&state, move |reader| reader.group_handoff(group_id))
         .await
         .map_err(|_| "This group no longer exists.".to_owned())?;
-    let (handoff, outcome) = build_handoff(group_id, group);
+    let (handoff, outcome) = build_handoff(&*host, group_id, group);
     if handoff.photos.is_empty() {
         return Err(
             "None of this group's images are available. Connect their folders and try again."
@@ -366,7 +685,7 @@ pub async fn open_group_in_lightroom(
     }
     let launched = blocking(move || -> io::Result<bool> {
         write_handoff(&handoff_folder, &handoff)?;
-        Ok(match NativeLightroomClassic.launch() {
+        Ok(match host.launch() {
             Ok(()) => true,
             Err(error) => {
                 tracing::warn!(kind = ?error.kind(), "Lightroom Classic did not start");
@@ -394,7 +713,7 @@ mod tests {
 
     use mochi_core::PathKey;
     use mochi_db::{HandoffAsset, HandoffLocation};
-    use mochi_platform::path_key;
+    use mochi_platform::{display_path, path_key};
 
     use super::*;
 
@@ -452,8 +771,13 @@ mod tests {
             .collect();
         assert_eq!(leftovers, vec![std::ffi::OsString::from(PLUGIN_FOLDER)]);
 
-        remove_plugin(&host).unwrap();
+        fs::write(handoff.join(GROUP_INDEX_FILE), "mochi-groups\t1\nend\n").unwrap();
+        remove_plugin(&host, &handoff).unwrap();
         assert_eq!(plugin_status(&host, &handoff), PluginStatus::NotInstalled);
+        assert!(
+            !handoff.join(GROUP_INDEX_FILE).exists(),
+            "the group list goes too"
+        );
         assert!(
             handoff.is_dir(),
             "pending requests are not Lightroom's to delete"
@@ -471,9 +795,10 @@ mod tests {
             "return { LrToolkitIdentifier = \"x\" }",
         )
         .unwrap();
-        remove_plugin(&host).unwrap();
+        let handoff = root.path().join(HANDOFF_FOLDER);
+        remove_plugin(&host, &handoff).unwrap();
         assert!(plugin.join("Info.lua").is_file());
-        remove_plugin(&FakeLightroom(None)).unwrap();
+        remove_plugin(&FakeLightroom(None), &handoff).unwrap();
     }
 
     fn location(root: &Path, relative: &str) -> HandoffLocation {
@@ -515,7 +840,7 @@ mod tests {
             missing: 1,
         };
         let group_id = Uuid::from_u128(9);
-        let (handoff, outcome) = build_handoff(group_id, group);
+        let (handoff, outcome) = build_handoff(&NativeLightroomClassic, group_id, group);
         assert_eq!(
             outcome,
             HandoffOutcome {
@@ -547,6 +872,7 @@ mod tests {
         let folder = root.path().join(HANDOFF_FOLDER);
         write_handoff(&folder, &handoff).unwrap();
         let (newer, _) = build_handoff(
+            &NativeLightroomClassic,
             group_id,
             GroupHandoff {
                 name: "Picks".to_owned(),
@@ -566,6 +892,158 @@ mod tests {
             "one request per group"
         );
         assert_eq!(fs::read_to_string(&files[0]).unwrap(), newer.encode());
+    }
+
+    #[test]
+    fn group_lists_offer_groups_with_usable_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let (first, second) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let unusable = HandoffLocation {
+            source_root: PathKey::from_bytes(vec![0xff, 1]),
+            relative_path: PathKey::from_bytes(vec![0xff, 1]),
+        };
+        let index = build_group_index(
+            &NativeLightroomClassic,
+            vec![
+                GroupIndexEntry {
+                    id: Uuid::from_u128(10),
+                    name: "Picks".to_owned(),
+                    assets: vec![
+                        HandoffAsset {
+                            asset_id: first,
+                            locations: vec![unusable.clone(), location(root.path(), "a/one.cr3")],
+                        },
+                        HandoffAsset {
+                            asset_id: second,
+                            locations: vec![unusable.clone()],
+                        },
+                    ],
+                },
+                GroupIndexEntry {
+                    id: Uuid::from_u128(11),
+                    name: "Unusable".to_owned(),
+                    assets: vec![HandoffAsset {
+                        asset_id: second,
+                        locations: vec![unusable],
+                    }],
+                },
+            ],
+        );
+        assert_eq!(
+            index,
+            GroupIndex {
+                groups: vec![IndexedGroup {
+                    group_id: Uuid::from_u128(10),
+                    group_name: "Picks".to_owned(),
+                    photos: vec![HandoffPhoto {
+                        asset_id: first,
+                        paths: vec![display_path(&root.path().join("a").join("one.cr3"))],
+                    }],
+                }],
+            }
+        );
+    }
+
+    /// Lightroom reaching only `reachable`, naming files there like Wine.
+    struct WineLike {
+        modules: PathBuf,
+        reachable: PathBuf,
+    }
+
+    impl LightroomClassicHost for WineLike {
+        fn modules_dir(&self) -> Option<PathBuf> {
+            Some(self.modules.clone())
+        }
+        fn launch(&self) -> io::Result<()> {
+            Ok(())
+        }
+        fn lightroom_paths(&self, path: &Path) -> Vec<String> {
+            let Ok(rest) = path.strip_prefix(&self.reachable) else {
+                return Vec::new();
+            };
+            let parts: Vec<String> = rest
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            let name = parts.join("\\");
+            vec![format!("Y:\\{name}"), format!("Z:\\{name}")]
+        }
+    }
+
+    #[test]
+    fn lightroom_under_wine_gets_paths_as_wine_names_them() {
+        let root = tempfile::tempdir().unwrap();
+        let reachable = root.path().join("visible");
+        let host = WineLike {
+            modules: root.path().join("Lightroom").join("Modules"),
+            reachable: reachable.clone(),
+        };
+        fs::create_dir_all(root.path().join("Lightroom")).unwrap();
+        let handoff = reachable.join("Mochi").join(HANDOFF_FOLDER);
+        install_plugin(&host, &handoff).unwrap();
+        assert_eq!(plugin_status(&host, &handoff), PluginStatus::Installed);
+        assert_eq!(
+            fs::read_to_string(host.modules.join(PLUGIN_FOLDER).join(HANDOFF_FOLDER_FILE)).unwrap(),
+            format!("Y:\\Mochi\\{HANDOFF_FOLDER}\n")
+        );
+        let unreachable = root.path().join("hidden").join(HANDOFF_FOLDER);
+        assert!(install_plugin(&host, &unreachable).is_err());
+
+        let (seen, unseen) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let group = GroupHandoff {
+            name: "Picks".to_owned(),
+            available: vec![
+                HandoffAsset {
+                    asset_id: seen,
+                    locations: vec![
+                        location(&root.path().join("hidden"), "a.cr3"),
+                        location(&reachable, "b/a.cr3"),
+                    ],
+                },
+                HandoffAsset {
+                    asset_id: unseen,
+                    locations: vec![location(&root.path().join("hidden"), "c.cr3")],
+                },
+            ],
+            offline: 0,
+            missing: 0,
+        };
+        let (handoff, outcome) = build_handoff(&host, Uuid::from_u128(9), group);
+        assert_eq!((outcome.sent, outcome.unrepresentable), (1, 1));
+        assert_eq!(
+            handoff.photos[0].paths,
+            vec![r"Y:\b\a.cr3".to_owned(), r"Z:\b\a.cr3".to_owned()]
+        );
+    }
+
+    #[test]
+    fn group_lists_are_written_only_while_the_plug_in_is_installed() {
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join("library.sqlite");
+        drop(mochi_db::Database::open(&database).unwrap());
+        let reads = ReadPool::open(&database, mochi_db::ReadPoolOptions::default()).unwrap();
+        let handoff = root.path().join("Mochi").join(HANDOFF_FOLDER);
+        let list = handoff.join(GROUP_INDEX_FILE);
+        let host = lightroom(root.path());
+
+        refresh_group_index(&FakeLightroom(None), &handoff, &reads).unwrap();
+        fs::create_dir_all(root.path().join("Adobe").join("Lightroom")).unwrap();
+        refresh_group_index(&host, &handoff, &reads).unwrap();
+        assert!(!list.exists(), "nothing is written without the plug-in");
+
+        install_plugin(&host, &handoff).unwrap();
+        refresh_group_index(&host, &handoff, &reads).unwrap();
+        assert_eq!(fs::read_to_string(&list).unwrap(), "mochi-groups\t1\nend\n");
+        let names: Vec<_> = fs::read_dir(&handoff)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from(GROUP_INDEX_FILE)]);
+
+        remove_plugin(&host, &handoff).unwrap();
+        assert!(!list.exists());
+        refresh_group_index(&host, &handoff, &reads).unwrap();
+        assert!(!list.exists(), "removal stops the list");
     }
 
     /// The plug-in's own tests, against a fake Lightroom SDK. They need a

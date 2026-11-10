@@ -17,6 +17,7 @@ local LrProgressScope = import "LrProgressScope"
 local LrTasks = import "LrTasks"
 
 local Handoff = require "MochiHandoff"
+local Picker = require "MochiPicker"
 
 local M = {}
 
@@ -209,6 +210,25 @@ local function openGroup(catalog, handoff, progress)
   return result
 end
 
+-- Opens one group under a progress bar and reports it. Returns "busy" when
+-- the catalog stayed busy, "done" otherwise, or nil and the error.
+local function run(catalog, handoff)
+  local progress = LrProgressScope({
+    title = string.format("Opening \226\128\156%s\226\128\157 from Mochi", handoff.groupName),
+  })
+  progress:setCancelable(true)
+  local ok, result = LrTasks.pcall(openGroup, catalog, handoff, progress)
+  progress:done()
+  if not ok then
+    return nil, tostring(result)
+  end
+  if not result then
+    return "busy"
+  end
+  report(handoff, result)
+  return "done"
+end
+
 local function openRequest(catalog, path)
   local text = LrFileUtils.readFile(path)
   local handoff, reason = Handoff.parse(text)
@@ -225,20 +245,14 @@ local function openRequest(catalog, path)
     return
   end
 
-  local progress = LrProgressScope({
-    title = string.format("Opening \226\128\156%s\226\128\157 from Mochi", handoff.groupName),
-  })
-  progress:setCancelable(true)
-  local ok, result = LrTasks.pcall(openGroup, catalog, handoff, progress)
-  progress:done()
-  if not ok then
-    announceOnce(path, text, "Mochi could not open a group", tostring(result))
+  local status, failure = run(catalog, handoff)
+  if not status then
+    announceOnce(path, text, "Mochi could not open a group", failure)
     return
   end
-  if not result then
+  if status == "busy" then
     return
   end
-
   -- Keep a newer request Mochi wrote for this group while this one ran. A
   -- canceled request is done too: the user stopped it, and Mochi can send
   -- the group again.
@@ -246,7 +260,31 @@ local function openRequest(catalog, path)
     LrFileUtils.delete(path)
   end
   announced[path] = nil
-  report(handoff, result)
+end
+
+-- Runs `work` unless another open is running, so the background check and
+-- the menu commands never add the same photographs at once. Returns false
+-- when busy.
+local function exclusive(work)
+  if busy then
+    return false
+  end
+  busy = true
+  local ok, failure = LrTasks.pcall(work)
+  busy = false
+  if not ok then
+    error(failure, 0)
+  end
+  return true
+end
+
+local function folderOrExplain(manual)
+  local folder = M.handoffFolder()
+  if not folder and manual then
+    LrDialogs.message("Reinstall the Mochi plug-in",
+      "In Mochi, open Settings and install the Lightroom Classic plug-in again.", "warning")
+  end
+  return folder
 end
 
 --[[
@@ -254,17 +292,9 @@ Opens every pending request. `manual` is true from the menu command, which
 also explains when there is nothing to open.
 ]]
 function M.openPending(manual)
-  if busy then
-    return
-  end
-  busy = true
-  local ok, failure = LrTasks.pcall(function()
-    local folder = M.handoffFolder()
+  local ok, failure = LrTasks.pcall(exclusive, function()
+    local folder = folderOrExplain(manual)
     if not folder then
-      if manual then
-        LrDialogs.message("Reinstall the Mochi plug-in",
-          "In Mochi, open Settings and install the Lightroom Classic plug-in again.", "warning")
-      end
       return
     end
     local requests = pendingRequests(folder)
@@ -277,9 +307,77 @@ function M.openPending(manual)
       openRequest(catalog, path)
     end
   end)
-  busy = false
   if not ok and manual then
     LrDialogs.message("Mochi could not open a group", tostring(failure), "critical")
+  end
+end
+
+-- The group list Mochi keeps, or nil after explaining why it cannot be used.
+local function readGroupList()
+  local folder = folderOrExplain(true)
+  if not folder then
+    return nil
+  end
+  local text = LrFileUtils.readFile(LrPathUtils.child(folder, Handoff.GROUP_INDEX_FILE))
+  if type(text) ~= "string" then
+    LrDialogs.message("No groups from Mochi yet",
+      "Open Mochi on this computer; it lists its groups here while the plug-in is installed.",
+      "info")
+    return nil
+  end
+  local index, reason = Handoff.parseIndex(text)
+  if index then
+    return index
+  end
+  if reason == "version" then
+    LrDialogs.message("Update the Mochi plug-in",
+      "This list was written by a newer version of Mochi. In Mochi, open Settings and "
+        .. "update the Lightroom Classic plug-in, then restart Lightroom Classic.", "warning")
+  elseif reason == "incomplete" then
+    LrDialogs.message("Mochi is updating its groups", "Try again in a moment.", "info")
+  else
+    LrDialogs.message("Mochi could not list its groups",
+      "The list from Mochi is damaged. Open Mochi to write it again.", "warning")
+  end
+  return nil
+end
+
+--[[
+File > Plug-in Extras > Open a Mochi Group: lets the user choose groups from
+the list Mochi keeps, then opens each one as a collection.
+]]
+function M.chooseAndOpen()
+  local index = readGroupList()
+  if not index then
+    return
+  end
+  if #index.groups == 0 then
+    LrDialogs.message("No groups in Mochi",
+      "Groups with photos on a known drive appear here. Create one in Mochi first.", "info")
+    return
+  end
+  local chosen = Picker.choose(index.groups)
+  if not chosen or #chosen == 0 then
+    return
+  end
+  local ok, ran = LrTasks.pcall(exclusive, function()
+    local catalog = LrApplication.activeCatalog()
+    for _, group in ipairs(chosen) do
+      local status, failure = run(catalog, group)
+      if not status then
+        LrDialogs.message("Mochi could not open a group", failure, "critical")
+      elseif status == "busy" then
+        LrDialogs.message("Lightroom Classic is busy",
+          "Another task is using the catalog. Try again when it finishes.", "info")
+        return
+      end
+    end
+  end)
+  if not ok then
+    LrDialogs.message("Mochi could not open a group", tostring(ran), "critical")
+  elseif not ran then
+    LrDialogs.message("Mochi is already opening a group",
+      "Try again when it finishes.", "info")
   end
 end
 
