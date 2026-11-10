@@ -25,6 +25,8 @@ local FOLDER = "/data/lightroom-handoff"
 -- The fake SDK ---------------------------------------------------------
 
 local fs, catalog, dialogs, bezels, writeStatus, onWrite, progress, cancelAfter, picker
+-- Lines the plug-in logs, and the fake clock, in seconds.
+local logged, clock = {}, 0
 
 local function newCatalog()
   local photos = {}
@@ -175,6 +177,14 @@ local sdk = {
     return progress
   end,
   LrTasks = { pcall = pcall, yield = function() end },
+  LrDate = { currentTime = function() clock = clock + 0.5 return clock end },
+  LrLogger = function()
+    local logger = {}
+    function logger:enable(target) self.target = target end
+    function logger:info(text) logged[#logged + 1] = text end
+    function logger:infof(format, ...) logged[#logged + 1] = string.format(format, ...) end
+    return logger
+  end,
 }
 function import(name) -- luacheck: ignore (the SDK's global)
   return assert(sdk[name], "unexpected import " .. name)
@@ -195,6 +205,7 @@ local function reset()
   catalog = newCatalog()
   dialogs, bezels = {}, {}
   writeStatus, onWrite, progress, cancelAfter, picker = "executed", nil, nil, nil, nil
+  logged = {}
 end
 
 -- A request for `count` images, one copy each, all on disk.
@@ -353,6 +364,19 @@ tests["adds a large group in batches the collection shows as they land"] = funct
   assert(progress.cancelable and progress.isDone)
   assert(fs[REQUEST] == nil)
   assert(bezels[1]:find("60 photos", 1, true), bezels[1])
+end
+
+tests["logs timings and counts for each batch, never paths"] = function()
+  reset()
+  fs[REQUEST] = largeRequest(30)
+  MochiImport.openPending(false)
+  local text = table.concat(logged, "\n")
+  assert(#logged == 4, text)
+  assert(logged[1]:find("^open: 30 images, 0 in catalog, 30 to add"), logged[1])
+  assert(logged[2]:find("^batch 1: 25 images, 25 added, 0 failed; write [%d.]+s %(wait"), logged[2])
+  assert(logged[3]:find("^batch 26: 5 images, 5 added"), logged[3])
+  assert(logged[4]:find("^open: done in [%d.]+s, 30 added, 0 already in catalog, 0 failed$"), logged[4])
+  assert(not text:find("/photos/", 1, true), text)
 end
 
 tests["canceling keeps the photos added so far and ends the request"] = function()

@@ -10,8 +10,10 @@ catalog is removed or changed, and later Lightroom edits are not sent back.
 ]]
 
 local LrApplication = import "LrApplication"
+local LrDate = import "LrDate"
 local LrDialogs = import "LrDialogs"
 local LrFileUtils = import "LrFileUtils"
+local LrLogger = import "LrLogger"
 local LrPathUtils = import "LrPathUtils"
 local LrProgressScope = import "LrProgressScope"
 local LrTasks = import "LrTasks"
@@ -27,6 +29,15 @@ local WRITE_TIMEOUT = 30
 local BATCH_SIZE = 25
 -- Paths named in one message about photographs that could not be added.
 local LISTED_FAILURES = 10
+
+-- Timings and counts, never paths, in Lightroom's log folder
+-- (Logs/LrClassicLogs/Mochi.log), so a slow open can be explained.
+local log = LrLogger("Mochi")
+log:enable("logfile")
+
+local function since(start)
+  return LrDate.currentTime() - start
+end
 
 local busy = false
 -- Requests the user was already told about, by path, so a request this
@@ -91,16 +102,25 @@ end
 -- Adds one batch by reference, trying each copy in order. Returns the added
 -- photographs and the first path of each image that could not be added, or
 -- nil when the catalog stayed busy.
-local function addBatch(catalog, items)
+local function addBatch(catalog, items, timing)
   local added, failed = {}, {}
+  local asked = LrDate.currentTime()
   local status = catalog:withWriteAccessDo("Add Photos from Mochi", function()
+    timing.wait = since(asked)
     for _, item in ipairs(items) do
       local photo
       for _, path in ipairs(item.paths) do
-        if LrFileUtils.exists(path) == "file" then
+        local checked = LrDate.currentTime()
+        local exists = LrFileUtils.exists(path) == "file"
+        timing.exists = timing.exists + since(checked)
+        if exists then
+          local adding = LrDate.currentTime()
           local ok, result = LrTasks.pcall(function()
             return catalog:addPhoto(path)
           end)
+          local took = since(adding)
+          timing.add = timing.add + took
+          timing.slowest = math.max(timing.slowest, took)
           if ok and result then
             photo = result
             break
@@ -114,6 +134,7 @@ local function addBatch(catalog, items)
       end
     end
   end, { timeout = WRITE_TIMEOUT })
+  timing.write = since(asked)
   if status ~= "executed" then
     return nil
   end
@@ -178,10 +199,14 @@ run, whose photographs the next run finds in the catalog. Returns nil when
 the catalog stayed busy, so the request is tried again.
 ]]
 local function openGroup(catalog, handoff, progress)
+  local started = LrDate.currentTime()
   local found, missing = findInCatalog(catalog, handoff)
+  log:infof("open: %d images, %d in catalog, %d to add, lookup %.2fs",
+    #handoff.photos, #found, #missing, since(started))
   local result = { added = 0, existing = #found, failed = {}, canceled = false }
   local collection = gather(catalog, handoff.groupName, found)
   if not collection then
+    log:info("open: catalog busy")
     return nil
   end
   LrTasks.pcall(function()
@@ -197,16 +222,30 @@ local function openGroup(catalog, handoff, progress)
     for index = first, math.min(first + BATCH_SIZE - 1, #missing) do
       batch[#batch + 1] = missing[index]
     end
-    local added, failed = addBatch(catalog, batch)
-    if not added or not gather(catalog, handoff.groupName, added) then
+    local timing = { wait = 0, exists = 0, add = 0, slowest = 0, write = 0 }
+    local added, failed = addBatch(catalog, batch, timing)
+    if not added then
+      log:infof("batch %d: catalog busy after %.2fs", first, timing.write)
       return nil
     end
+    local gathering = LrDate.currentTime()
+    if not gather(catalog, handoff.groupName, added) then
+      log:infof("batch %d: catalog busy", first)
+      return nil
+    end
+    log:infof("batch %d: %d images, %d added, %d failed; write %.2fs (wait %.2fs, "
+        .. "file checks %.2fs, addPhoto %.2fs, %.2fs a photo, slowest %.2fs); collection %.2fs",
+      first, #batch, #added, #failed, timing.write, timing.wait, timing.exists, timing.add,
+      timing.add / math.max(#added + #failed, 1), timing.slowest, since(gathering))
     result.added = result.added + #added
     for _, path in ipairs(failed) do
       result.failed[#result.failed + 1] = path
     end
     LrTasks.yield()
   end
+  log:infof("open: done in %.2fs, %d added, %d already in catalog, %d failed%s",
+    since(started), result.added, result.existing, #result.failed,
+    result.canceled and ", canceled" or "")
   return result
 end
 
