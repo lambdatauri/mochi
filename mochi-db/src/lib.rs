@@ -457,6 +457,7 @@ pub(crate) mod test_support {
             identity: identity.map(|bytes| FileIdentity::from_bytes(bytes.to_vec())),
             byte_length,
             modified_at,
+            reuse_by_path: false,
         }
     }
 

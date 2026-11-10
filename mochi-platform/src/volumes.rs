@@ -99,7 +99,7 @@ fn relative_to(path: &Path, ancestor: &Path) -> PathBuf {
 /// Windows: the volume serial read from a handle to the mount point. It
 /// changes only when the volume is formatted.
 #[cfg(windows)]
-fn volume_identity(mount_point: &Path, _device: &Path) -> Option<String> {
+pub(crate) fn volume_identity(mount_point: &Path, _device: &Path) -> Option<String> {
     use std::os::windows::fs::OpenOptionsExt;
 
     // FILE_FLAG_BACKUP_SEMANTICS lets a directory be opened.
@@ -116,7 +116,7 @@ fn volume_identity(mount_point: &Path, _device: &Path) -> Option<String> {
 /// Linux: the filesystem UUID whose `/dev/disk/by-uuid` link names the
 /// volume's device.
 #[cfg(target_os = "linux")]
-fn volume_identity(_mount_point: &Path, device: &Path) -> Option<String> {
+pub(crate) fn volume_identity(_mount_point: &Path, device: &Path) -> Option<String> {
     let device = fs::canonicalize(device).ok()?;
     fs::read_dir("/dev/disk/by-uuid")
         .ok()?
@@ -126,7 +126,7 @@ fn volume_identity(_mount_point: &Path, device: &Path) -> Option<String> {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn volume_identity(_mount_point: &Path, _device: &Path) -> Option<String> {
+pub(crate) fn volume_identity(_mount_point: &Path, _device: &Path) -> Option<String> {
     None
 }
 

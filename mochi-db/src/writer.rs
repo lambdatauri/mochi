@@ -245,6 +245,19 @@ impl LocationRepository for DatabaseWriter {
         self.try_call_blocking(move |db| db.reusable_hash(&fingerprint))
     }
 
+    fn reusable_hash_at_path(
+        &self,
+        source_id: Uuid,
+        relative_path: &PathKey,
+        fingerprint: &FileLocatorFingerprint,
+    ) -> Result<Option<ContentHash>, WriterError> {
+        let relative_path = relative_path.clone();
+        let fingerprint = fingerprint.clone();
+        self.try_call_blocking(move |db| {
+            db.reusable_hash_at_path(source_id, &relative_path, &fingerprint)
+        })
+    }
+
     fn register_hashed_location(
         &mut self,
         location: &HashedLocation<'_>,

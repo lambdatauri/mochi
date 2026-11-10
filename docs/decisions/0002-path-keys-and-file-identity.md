@@ -8,15 +8,15 @@ Status: accepted for implementation. Windows behavior is compile-checked only an
 
 **Trusted identity.** A fingerprint carries an identity only when all of these hold:
 
-- The source root's containing mount uses NTFS, APFS, HFS, ext2–4, XFS, Btrfs, F2FS or ZFS.
+- The source root's containing mount uses NTFS (including Linux `ntfs3`), APFS, HFS, ext2–4, XFS, Btrfs, F2FS or ZFS.
 - The root is on the same volume as that mount point.
 - The file is on the root's volume.
 
-Everything else is fully rehashed. This includes network, FUSE, FAT/exFAT, WSL drvfs/9p and ReFS. ReFS is excluded until 128-bit file IDs are read. The volume check is required because `sysinfo` leaves CIFS/NFS mounts out of its Linux mount list, so a network root would otherwise match `/`.
+Everything else gets no identity. Network, FUSE, WSL drvfs/9p and ReFS are fully rehashed; local FAT/exFAT and `fuseblk` disks reuse hashes by path instead (ADR 0031). ReFS is excluded until 128-bit file IDs are read. The volume check is required because `sysinfo` leaves CIFS/NFS mounts out of its Linux mount list, so a network root would otherwise match `/`.
 
 **Identity contents.**
 
-- Unix: device, inode, and birth time, falling back to inode change time.
+- Unix: volume, inode, and birth time, falling back to inode change time. The volume is the filesystem UUID where Linux exposes one, else the device number (ADR 0031).
 - Windows: volume serial, 64-bit file index, and creation time.
 
 The time token keeps a recycled file ID from matching an earlier file. Windows identity is read with `winapi-util`, so `mochi-platform` keeps `forbid(unsafe_code)`. The hash cache is keyed by identity and is valid only while size and modification time (integer nanoseconds) still match.

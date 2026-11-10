@@ -297,7 +297,7 @@ discover location
 For each newly discovered location:
 
 1. Read size, modification time, and platform file identity.
-2. Reuse a verified hash only when the same trustworthy local physical identity, size, and modification time are already recorded. Include volume identity and an available creation/change token in the fingerprint; [file IDs can be recycled](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information). If identity or timestamp fidelity is uncertain, hash the full file.
+2. Reuse a verified hash when the same trustworthy local physical identity, size, and modification time are already recorded. Include a volume identity that survives remounting (Windows volume serial, Linux filesystem UUID) and an available creation/change token in the fingerprint; [file IDs can be recycled](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information). On a local disk whose file IDs are unreliable (FAT, exFAT, NTFS through ntfs-3g), reuse instead the hash recorded for the retained location at the same source and relative path while its size and modification time still match (ADR 0031). Network and FUSE sources, and every other uncertain case, hash the full file.
 3. Otherwise open the original read-only and stream every byte through BLAKE3.
 4. Capture size and modification time before and after hashing.
 5. If either changes during hashing, discard the result and retry later.
@@ -337,7 +337,7 @@ Hard links with the same platform identity may reuse a verified hash immediately
 - Use filesystem watchers for responsiveness, but treat full scans as authoritative.
 - Retain a logical asset when one location disappears but another copy remains.
 - Retain metadata and previews as offline when every location is unavailable.
-- Network sources (SMB/NAS) are allowed but labeled experimental. They are scan-only (no watchers), read-only for XMP write-back, and fully rehashed on reconciliation unless a future adapter establishes a trustworthy stable identity. Relative path, size, and modification time alone never authorize hash reuse; [network file information may be partial](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle).
+- Network sources (SMB/NAS) are allowed but labeled experimental. They are scan-only (no watchers), read-only for XMP write-back, and fully rehashed on reconciliation unless a future adapter establishes a trustworthy stable identity. Relative path, size, and modification time never authorize hash reuse on a network source; [network file information may be partial](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfileinformationbyhandle).
 - Skip cloud-sync placeholders (OneDrive Files On-Demand, Dropbox, iCloud dataless files) by default, because reading them makes the sync client download the whole file. Detect them through platform attributes such as `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` and `FILE_ATTRIBUTE_OFFLINE`, report the skipped count, and offer a per-source opt-in to download and index them.
 - If a RAW's camera is not supported by LibRaw yet, the MVP keeps its location and content identity but reports its preview as `unsupported`; LibRaw rejects such files before exposing an embedded preview (ADR 0006). Embedded-preview-only support may be added after the MVP.
 
