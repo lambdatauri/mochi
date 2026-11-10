@@ -23,6 +23,8 @@ import type { HashingSettingsDto } from "./bindings/HashingSettingsDto";
 import type { AssetTileDto } from "./bindings/AssetTileDto";
 import type { DuplicatePageDto } from "./bindings/DuplicatePageDto";
 import type { LegacyFoldersDto } from "./bindings/LegacyFoldersDto";
+import type { LightroomPluginDto } from "./bindings/LightroomPluginDto";
+import type { OpenedInLightroomDto } from "./bindings/OpenedInLightroomDto";
 import type { SequenceDetailDto } from "./bindings/SequenceDetailDto";
 import type { SequenceSummaryDto } from "./bindings/SequenceSummaryDto";
 import type { JobCursorDto } from "./bindings/JobCursorDto";
@@ -83,6 +85,7 @@ export const api = {
   addToGroup: (id: string, assetIds: string[]) => invoke<null>("add_to_group", { id, assetIds }),
   removeFromGroup: (id: string, assetIds: string[]) => invoke<null>("remove_from_group", { id, assetIds }),
   setGroupTags: (id: string, tags: string[]) => invoke<null>("set_group_tags", { id, tags }),
+  openGroupInLightroom: (id: string) => invoke<OpenedInLightroomDto>("open_group_in_lightroom", { id }),
   duplicates: (after: CursorDto | null) =>
     invoke<DuplicatePageDto>("list_duplicates", { after, limit: PAGE_SIZE }),
   sequences: () => invoke<SequenceSummaryDto[]>("list_sequences"),
@@ -135,6 +138,9 @@ export const api = {
     invoke<null>("start_storage_move", { id, removeOld }),
   cancelStorageMove: () => invoke<null>("cancel_storage_move"),
   exportDatabase: () => invoke<ExportedDatabaseDto | null>("export_database"),
+  lightroomPlugin: () => invoke<LightroomPluginDto>("get_lightroom_plugin"),
+  installLightroomPlugin: () => invoke<LightroomPluginDto>("install_lightroom_plugin"),
+  removeLightroomPlugin: () => invoke<LightroomPluginDto>("remove_lightroom_plugin"),
   jobs: (states: JobStateDto[], after: JobCursorDto | null = null, limit = 50) =>
     invoke<JobPageDto>("list_jobs", { states, after, limit }),
 };

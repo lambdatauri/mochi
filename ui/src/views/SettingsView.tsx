@@ -19,6 +19,7 @@ import { useToast } from "../components/Toast";
 import { formatBytes, formatCount, plural } from "../format";
 import type { Theme } from "../types/settings";
 import { useSettings } from "../useSettings";
+import { LightroomSection } from "./LightroomSection";
 
 const themes: { value: Theme; label: string }[] = [
   { value: "system", label: "System" },
@@ -646,6 +647,7 @@ export function SettingsView() {
     <HardwareSection setup={setup} download={download} />
     <PluginsSection />
     <IndexingSection />
+    <LightroomSection />
     <StorageSection />
     {download.dialog}
   </section>;

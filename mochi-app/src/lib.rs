@@ -13,6 +13,7 @@ mod duplicates;
 mod hashing;
 pub mod ipc;
 mod legacy_folders;
+mod lightroom;
 pub mod monitor;
 pub mod plugins;
 mod preview;

@@ -41,7 +41,9 @@ pub use settings::{
     BackendPreference, MovedModelProfile, Settings, SettingsPatch, StorageKind, Theme,
 };
 mod groups;
-pub use groups::{GroupDetail, GroupSummary, InheritedTag};
+pub use groups::{
+    GroupDetail, GroupHandoff, GroupSummary, HandoffAsset, HandoffLocation, InheritedTag,
+};
 mod duplicates;
 pub use duplicates::{DuplicateImage, DuplicateLocation, DuplicatePage, DuplicateSummary};
 mod export;

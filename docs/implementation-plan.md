@@ -60,6 +60,8 @@ Mochi will interoperate with **Lightroom Classic through XMP**, not through Ligh
 
 Users whose keywords exist only in the Lightroom catalog must enable **Automatically Write Changes Into XMP** or invoke **Save Metadata to File** before Mochi can import them. Lightroom may require **Read Metadata from File** after Mochi writes new sidecar keywords.
 
+Groups can also be opened in Lightroom Classic by reference through Mochi's own opt-in plug-in, which uses Adobe's Lua SDK (ADR 0030). Mochi writes a handoff file and starts Lightroom. The plug-in adds the originals where they are, reuses photographs already in the catalog, and gathers them in a collection named after the group. It only adds; nothing is synchronized back. Mochi still never reads or writes the catalog file.
+
 ## 2. Application architecture
 
 ### 2.1 Workspace layout
@@ -190,6 +192,7 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `list_groups`, `get_group`, `create_group`, `rename_group`, `delete_group`, `add_to_group`, `remove_from_group`, `set_group_tags`
 - `get_system_capabilities`
 - `get_storage`, `plan_storage_move`, `start_storage_move`, `cancel_storage_move`, `export_database`
+- `get_lightroom_plugin`, `install_lightroom_plugin`, `remove_lightroom_plugin`, `open_group_in_lightroom` (ADR 0030)
 - `set_description`
 - `revert_description`
 - `edit_asset_tags`
@@ -713,7 +716,7 @@ Groups screen (ADR 0008):
 
 - User-created collections of logical assets, created from a Library selection with a name and manual tags.
 - Each group shows its manual tags and **inherited tags**: the deduplicated union of its members' effective tags, excluding hidden tags and tags already set manually, with member counts. Group tags stay on the group; they never enter image tags, search documents, or XMP.
-- Rename, edit tags, remove members, delete, **Analyze group**, and **Show in Library**.
+- Rename, edit tags, remove members, delete, **Analyze group**, **Show in Library**, and, where Lightroom Classic runs, **Open in Lightroom Classic** (ADR 0030). A toast counts members left out because their folders are offline or their files are gone.
 
 Duplicates screen (ADR 0020):
 
@@ -736,6 +739,7 @@ Settings screen:
 - Places: create captive or wild places, edit a captive place's species list, and assign places to folders and groups (§6.7).
 - Processing hardware: detected CPU, memory, and GPU, each backend's availability or disabled reason, measured or reference rate, quality note, and a recommendation computed in Rust. Changing the backend never re-queues work.
 - Storage: the cache, AI models, and data folders with **Change** and **Use default** for the first two, a review of each move (size, free space, warnings, and whether to remove the old copies), and move progress with cancel (§5.2).
+- Lightroom Classic (Windows and macOS only): the Mochi plug-in's state, with **Install plug-in**, **Update plug-in**, and **Remove** (ADR 0030).
 - Library data: **Export library** (§7.2).
 
 Folders screen: each source with **Rescan** and **Remove**; removal asks what happens to its index (§7.2). An offline source shows why ("Disk not connected" with the disk label, or "Folder not found") and offers **Locate folder…** instead of **Rescan**, plus **Re-attach** when its disk was found under another drive letter (ADR 0015). The Library shows a notice while any folder is offline. A notice links to orphaned images kept from removed folders.

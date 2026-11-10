@@ -1562,6 +1562,47 @@ dto! {
 }
 
 dto! {
+    /// The Mochi plug-in for Lightroom Classic (ADR 0030).
+    pub enum LightroomPluginStatusDto {
+        /// Lightroom Classic does not run on this system.
+        Unsupported,
+        /// Lightroom Classic has not been opened by this user.
+        NotDetected,
+        NotInstalled,
+        /// Installed by another version of Mochi; needs an update.
+        Outdated,
+        Installed,
+    }
+}
+
+dto! {
+    pub struct LightroomPluginDto {
+        pub status: LightroomPluginStatusDto,
+    }
+}
+
+dto! {
+    /// A group sent to Lightroom Classic. Images left out are counted.
+    pub struct OpenedInLightroomDto {
+        /// Images handed to Lightroom Classic.
+        #[ts(type = "number")]
+        pub sent: u64,
+        /// Images whose folders are offline.
+        #[ts(type = "number")]
+        pub offline: u64,
+        /// Images with no file left on disk.
+        #[ts(type = "number")]
+        pub missing: u64,
+        /// Images whose paths Lightroom Classic cannot be given.
+        #[ts(type = "number")]
+        pub unrepresentable: u64,
+        /// Lightroom Classic was started or brought forward; otherwise the
+        /// group opens the next time it starts.
+        pub lightroom_started: bool,
+    }
+}
+
+dto! {
     pub struct ExportedDatabaseDto {
         pub path: String,
         #[ts(type = "number")]

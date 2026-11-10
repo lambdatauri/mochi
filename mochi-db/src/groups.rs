@@ -1,3 +1,4 @@
+use mochi_core::PathKey;
 use mochi_core::annotations::normalize_tags;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
@@ -30,6 +31,32 @@ pub struct GroupDetail {
     pub member_count: u64,
     pub manual_tags: Vec<String>,
     pub inherited_tags: Vec<InheritedTag>,
+}
+
+/// One readable copy of an image: a location that is online in an online
+/// source.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HandoffLocation {
+    pub source_root: PathKey,
+    pub relative_path: PathKey,
+}
+
+/// A group member with at least one readable copy, most preferred first.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HandoffAsset {
+    pub asset_id: Uuid,
+    pub locations: Vec<HandoffLocation>,
+}
+
+/// What a group can hand to an external editor by reference (ADR 0030).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GroupHandoff {
+    pub name: String,
+    pub available: Vec<HandoffAsset>,
+    /// Members whose retained copies are all in offline folders.
+    pub offline: u64,
+    /// Members with no retained copy at all (orphaned images).
+    pub missing: u64,
 }
 
 fn name_key(name: &str) -> Result<(String, String), DbError> {
@@ -246,7 +273,77 @@ pub(crate) fn group_detail(connection: &Connection, id: Uuid) -> Result<GroupDet
     })
 }
 
+/// Copies are ordered by folder and path, so repeated handoffs prefer the
+/// same file and never make an editor add a second copy of an image.
+pub(crate) fn group_handoff(connection: &Connection, id: Uuid) -> Result<GroupHandoff, DbError> {
+    let name: String = connection
+        .query_row(
+            "SELECT name FROM asset_groups WHERE id = ?1",
+            [id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(DbError::UnknownGroup)?;
+    let mut statement = connection.prepare(
+        "SELECT m.asset_id, l.availability = 'online' AND s.availability = 'online', \
+         s.path_key, l.relative_path_key \
+         FROM asset_group_members m \
+         LEFT JOIN file_locations l ON l.asset_id = m.asset_id AND l.availability != 'missing' \
+         LEFT JOIN library_sources s ON s.id = l.source_id \
+         WHERE m.group_id = ?1 \
+         ORDER BY m.added_at, m.asset_id, s.display_path, l.relative_display_path",
+    )?;
+    type Row = (String, Option<bool>, Option<Vec<u8>>, Option<Vec<u8>>);
+    let rows: Vec<Row> = statement
+        .query_map([id.to_string()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut handoff = GroupHandoff {
+        name,
+        available: Vec::new(),
+        offline: 0,
+        missing: 0,
+    };
+    let mut index = 0;
+    while index < rows.len() {
+        let asset = &rows[index].0;
+        let end = rows[index..]
+            .iter()
+            .position(|row| &row.0 != asset)
+            .map_or(rows.len(), |offset| index + offset);
+        let copies = &rows[index..end];
+        let locations: Vec<HandoffLocation> = copies
+            .iter()
+            .filter_map(
+                |(_, readable, root, relative)| match (readable, root, relative) {
+                    (Some(true), Some(root), Some(relative)) => Some(HandoffLocation {
+                        source_root: PathKey::from_bytes(root.clone()),
+                        relative_path: PathKey::from_bytes(relative.clone()),
+                    }),
+                    _ => None,
+                },
+            )
+            .collect();
+        if !locations.is_empty() {
+            handoff.available.push(HandoffAsset {
+                asset_id: Uuid::parse_str(asset)?,
+                locations,
+            });
+        } else if copies.iter().any(|row| row.1.is_some()) {
+            handoff.offline += 1;
+        } else {
+            handoff.missing += 1;
+        }
+        index = end;
+    }
+    Ok(handoff)
+}
+
 impl PooledReader {
+    pub fn group_handoff(&self, id: Uuid) -> Result<GroupHandoff, DbError> {
+        group_handoff(self, id)
+    }
     pub fn list_groups(
         &self,
         after: Option<(&str, Uuid)>,
@@ -318,6 +415,78 @@ mod tests {
             group_detail(&db.connection, group),
             Err(DbError::UnknownGroup)
         ));
+    }
+
+    #[test]
+    fn handoff_lists_readable_copies_in_a_stable_order_and_counts_the_rest() {
+        let mut db = Database::open_in_memory_for_tests();
+        let backup = db.add_source(&key("/backup"), "/backup").unwrap();
+        let photos = db.add_source(&key("/photos"), "/photos").unwrap();
+        let away = db.add_source(&key("/away"), "/away").unwrap();
+        let copied = register(&mut db, photos, "b.cr3", 1, 0);
+        register(&mut db, backup, "b.cr3", 1, 0);
+        register(&mut db, photos, "a/b.cr3", 1, 0);
+        let mixed = register(&mut db, away, "m.cr3", 2, 0);
+        register(&mut db, photos, "m.cr3", 2, 0);
+        let offline = register(&mut db, away, "o.cr3", 3, 0);
+        let orphan = register(&mut db, photos, "gone.cr3", 4, 0);
+        db.connection
+            .execute(
+                "UPDATE file_locations SET availability = 'missing' \
+                 WHERE relative_display_path = 'gone.cr3'",
+                [],
+            )
+            .unwrap();
+        db.mark_source_unreachable(away).unwrap();
+        let group = db
+            .create_group("Trip", &[copied, mixed, offline, orphan], &[])
+            .unwrap();
+
+        let handoff = group_handoff(&db.connection, group).unwrap();
+        assert_eq!(handoff.name, "Trip");
+        assert_eq!((handoff.offline, handoff.missing), (1, 1));
+        let paths: Vec<(Uuid, Vec<(String, String)>)> = handoff
+            .available
+            .iter()
+            .map(|asset| {
+                let text = |key: &PathKey| String::from_utf8(key.as_bytes().to_vec()).unwrap();
+                (
+                    asset.asset_id,
+                    asset
+                        .locations
+                        .iter()
+                        .map(|l| (text(&l.source_root), text(&l.relative_path)))
+                        .collect(),
+                )
+            })
+            .collect();
+        let pair = |root: &str, path: &str| (root.to_owned(), path.to_owned());
+        let mut expected = vec![
+            (
+                copied,
+                vec![
+                    pair("/backup", "b.cr3"),
+                    pair("/photos", "a/b.cr3"),
+                    pair("/photos", "b.cr3"),
+                ],
+            ),
+            (mixed, vec![pair("/photos", "m.cr3")]),
+        ];
+        let mut actual = paths;
+        expected.sort();
+        actual.sort();
+        assert_eq!(actual, expected);
+        assert!(matches!(
+            group_handoff(&db.connection, Uuid::new_v4()),
+            Err(DbError::UnknownGroup)
+        ));
+        let empty = db.create_group("Empty", &[], &[]).unwrap();
+        assert!(
+            group_handoff(&db.connection, empty)
+                .unwrap()
+                .available
+                .is_empty()
+        );
     }
 
     #[test]

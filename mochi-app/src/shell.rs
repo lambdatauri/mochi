@@ -989,7 +989,11 @@ pub fn run() {
             storage::plan_storage_move,
             storage::start_storage_move,
             storage::cancel_storage_move,
-            storage::export_database
+            storage::export_database,
+            crate::lightroom::get_lightroom_plugin,
+            crate::lightroom::install_lightroom_plugin,
+            crate::lightroom::remove_lightroom_plugin,
+            crate::lightroom::open_group_in_lightroom
         ])
         .build(tauri::generate_context!())
         .expect("the Mochi application could not start");

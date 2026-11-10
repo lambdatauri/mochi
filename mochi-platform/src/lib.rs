@@ -15,6 +15,7 @@ mod containment;
 mod cpu;
 mod file_identity;
 mod libraries;
+mod lightroom;
 mod manifest;
 mod mounts;
 mod nvidia;
@@ -34,6 +35,7 @@ pub use containment::ChildContainment;
 pub use cpu::{CpuFeature, CpuFeatures, FeatureState};
 pub use file_identity::{NativeFileIdentityProvider, filesystem_is_trusted, volume_key};
 pub use libraries::missing_system_libraries;
+pub use lightroom::{LightroomClassicHost, NativeLightroomClassic};
 pub use manifest::{
     ArtifactPin, ArtifactRole, Backend, EvidenceKind, EvidenceRecord, EvidenceStatus,
     InvalidSha256Digest, ManifestError, ManifestRow, Measurements, Quality, ReleaseEvidence,

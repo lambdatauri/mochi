@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remove-lightroom-plugin"
+description = "Enables the remove_lightroom_plugin command without any pre-configured scope."
+commands.allow = ["remove_lightroom_plugin"]
+
+[[permission]]
+identifier = "deny-remove-lightroom-plugin"
+description = "Denies the remove_lightroom_plugin command without any pre-configured scope."
+commands.deny = ["remove_lightroom_plugin"]

@@ -609,6 +609,39 @@ it("shows manual and inherited group tags and renames a group", async () => {
   expect(await screen.findByRole("heading", { name: "Best" })).toBeInTheDocument();
 });
 
+it("opens a group in Lightroom Classic and says what was left out", async () => {
+  let status = "unsupported";
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1 }));
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    if (command === "list_groups") return Promise.resolve({ groups: [{ id: "g1", name: "Trip",
+      memberCount: 3, coverAssetId: null, manualTags: [] }], next: null });
+    if (command === "get_group") return Promise.resolve({ id: "g1", name: "Trip",
+      memberCount: 3, manualTags: [], inheritedTags: [], createdAt: "", updatedAt: "" });
+    if (command === "list_group_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_lightroom_plugin") return Promise.resolve({ status });
+    if (command === "open_group_in_lightroom") return Promise.resolve({
+      sent: 2, offline: 1, missing: 0, unrepresentable: 0, lightroomStarted: true });
+    return Promise.reject(new Error(command));
+  });
+  const { unmount } = render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(screen.getByRole("button", { name: "Groups" }));
+  await userEvent.click(await screen.findByRole("button", { name: /Trip/ }));
+  expect(await screen.findByRole("heading", { name: "Trip" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Open in Lightroom Classic" })).not.toBeInTheDocument();
+  unmount();
+
+  status = "installed";
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(screen.getByRole("button", { name: "Groups" }));
+  await userEvent.click(await screen.findByRole("button", { name: /Trip/ }));
+  await userEvent.click(await screen.findByRole("button", { name: "Open in Lightroom Classic" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("open_group_in_lightroom", { id: "g1" }));
+  expect(await screen.findByText(
+    "Sent 2 images to Lightroom Classic. Left out: 1 image in disconnected folders.")).toBeInTheDocument();
+});
+
 it("adds a selection to an existing group and opens the group filter", async () => {
   invoke.mockImplementation((command: string) => {
     if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1, uniqueImages: 2 }));
