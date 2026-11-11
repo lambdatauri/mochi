@@ -38,10 +38,12 @@ pub enum WriterError {
     Database(#[from] DbError),
 }
 
-/// Counts commands the writer has completed, so readers can tell when their
+/// Counts writer commands that changed rows, so readers can tell when their
 /// projections of the database may be out of date. It is bumped before the
 /// caller is answered, so a caller that saw its write finish also sees the
-/// new generation. A panicking command rolls back and is not counted.
+/// new generation. Commands that change nothing, such as reads and claims
+/// that find no job, leave it alone; otherwise idle polling would keep every
+/// projection stale. A panicking command rolls back and is not counted.
 #[derive(Clone, Debug, Default)]
 pub struct WriteGeneration(Arc<AtomicU64>);
 
@@ -118,7 +120,7 @@ impl DatabaseWriter {
         Ok((Self { sender, generation }, WriterThread(thread)))
     }
 
-    /// The generation bumped after every command this writer completes.
+    /// The generation bumped after every command that changed rows.
     pub fn generation(&self) -> WriteGeneration {
         self.generation.clone()
     }
@@ -133,8 +135,11 @@ impl DatabaseWriter {
         let generation = self.generation.clone();
         self.sender
             .send(Box::new(move |database| {
+                let before = database.total_changes();
                 let result = command(database);
-                generation.bump();
+                if database.total_changes() != before {
+                    generation.bump();
+                }
                 let _ = reply.send(result);
             }))
             .await
@@ -156,8 +161,11 @@ impl DatabaseWriter {
         let generation = self.generation.clone();
         self.sender
             .blocking_send(Box::new(move |database| {
+                let before = database.total_changes();
                 let result = command(database);
-                generation.bump();
+                if database.total_changes() != before {
+                    generation.bump();
+                }
                 let _ = reply.send(result);
             }))
             .map_err(|_| WriterError::Stopped)?;
@@ -359,13 +367,29 @@ mod tests {
     }
 
     #[test]
-    fn every_command_bumps_the_write_generation() {
+    fn only_commands_that_change_rows_bump_the_write_generation() {
         let (writer, thread) = writer();
         let generation = writer.generation();
         let before = generation.current();
         writer.call_blocking(|_| ()).unwrap();
+        assert!(
+            writer
+                .call_blocking(|db| db.claim_job(0, 10))
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(generation.current(), before);
+        writer
+            .call_blocking(|db| db.enqueue_job(JobKind::FullFileHashing, "hash:a", "{}", 0))
+            .unwrap()
+            .unwrap();
         assert_eq!(generation.current(), before + 1);
-        let panicked = writer.call_blocking(|_| -> () { panic!("boom") });
+        let panicked = writer.call_blocking(|db| -> () {
+            db.enqueue_job(JobKind::FullFileHashing, "hash:b", "{}", 0)
+                .unwrap();
+            panic!("boom")
+        });
         assert!(matches!(panicked, Err(WriterError::Stopped)));
         assert_eq!(generation.current(), before + 1);
         drop(writer);

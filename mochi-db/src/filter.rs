@@ -194,7 +194,8 @@ pub(crate) fn where_clause(filter: &LibraryFilter, parameters: &mut Vec<Value>) 
     }];
     if let Some(query) = filter.query.as_ref().filter(|q| !q.trim().is_empty()) {
         parameters.push(crate::search::literal_query(query).into());
-        parts.push(format!("EXISTS (SELECT 1 FROM search_documents d JOIN search_fts f ON f.rowid = d.id WHERE d.asset_id = a.id AND search_fts MATCH ?{})",parameters.len()));
+        // Uncorrelated, so FTS runs the MATCH once instead of once per asset.
+        parts.push(format!("a.id IN (SELECT d.asset_id FROM search_fts f JOIN search_documents d ON d.id = f.rowid WHERE search_fts MATCH ?{})", parameters.len()));
     }
     if let Some(terms) = or_values(
         filter.years.iter().map(|v| format!("{v:04}").into()),

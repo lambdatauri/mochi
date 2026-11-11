@@ -568,7 +568,7 @@ mod tests {
         db.connection.execute_batch(
             "DROP TABLE asset_animals;
              ALTER TABLE asset_embeddings DROP COLUMN animal_candidate;
-             DELETE FROM schema_migrations WHERE version=18;
+             DELETE FROM schema_migrations WHERE version>=18;
              INSERT INTO jobs(rowid,id,kind,idempotency_key,payload_json,state,attempts,available_at,
                  lease_expires_at,lease_token,created_at,updated_at,last_error,origin,progress_bytes)
              VALUES (987,'kept','vision_embedding','kept','{}','running',2,11,22,'token','created','updated','error','user',33);"

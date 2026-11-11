@@ -28,7 +28,9 @@ const HASH_CLAIM_BY_SOURCE_MIGRATION: &str =
 const ANALYSIS_PLUGINS_MIGRATION: &str = include_str!("../migrations/0016_analysis_plugins.sql");
 const VISION_EMBEDDINGS_MIGRATION: &str = include_str!("../migrations/0017_vision_embeddings.sql");
 const ANIMAL_DETECTIONS_MIGRATION: &str = include_str!("../migrations/0018_animal_detections.sql");
-const SCHEMA_VERSION: i64 = 18;
+const LOCATION_AVAILABILITY_INDEX_MIGRATION: &str =
+    include_str!("../migrations/0019_location_availability_index.sql");
+const SCHEMA_VERSION: i64 = 19;
 
 mod ai;
 pub use ai::{
@@ -182,9 +184,18 @@ impl Database {
     pub fn open(path: &std::path::Path) -> Result<Self, DbError> {
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
+        // In WAL mode NORMAL never corrupts the database; a power loss can only
+        // drop the last commits, which idempotent jobs and rescans redo. FULL
+        // would fsync every commit on the single writer (ADR 0032).
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
         // Shrink the WAL back to this size whenever SQLite restarts it.
         connection.pragma_update(None, "journal_size_limit", WAL_SIZE_LIMIT)?;
         Self::from_connection(connection)
+    }
+
+    /// Rows inserted, updated or deleted on this connection since it opened.
+    pub(crate) fn total_changes(&self) -> u64 {
+        self.connection.total_changes()
     }
 
     /// Checkpoint the whole WAL and truncate it, waiting briefly for readers.
@@ -244,6 +255,7 @@ impl Database {
             (16, ANALYSIS_PLUGINS_MIGRATION),
             (17, VISION_EMBEDDINGS_MIGRATION),
             (18, ANIMAL_DETECTIONS_MIGRATION),
+            (19, LOCATION_AVAILABILITY_INDEX_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -562,6 +574,45 @@ mod tests {
             .query_row("PRAGMA journal_size_limit", [], |row| row.get(0))
             .unwrap();
         assert_eq!(limit, super::WAL_SIZE_LIMIT);
+    }
+
+    #[test]
+    fn locations_are_indexed_by_asset_and_availability() {
+        let database = Database::open_in_memory_for_tests();
+        let indexes: Vec<String> = database
+            .connection
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'index' \
+                 AND tbl_name = 'file_locations' AND name LIKE 'file_locations_asset%' ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(indexes, ["file_locations_asset_availability"]);
+        let plan: String = database
+            .connection
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM file_locations \
+                 WHERE availability != 'missing'",
+                [],
+                |row| row.get(3),
+            )
+            .unwrap();
+        assert!(plan.contains("COVERING INDEX"), "{plan}");
+    }
+
+    #[test]
+    fn opened_databases_sync_at_wal_checkpoints_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = Database::open(&directory.path().join("library.sqlite")).unwrap();
+        let synchronous: i64 = database
+            .connection
+            .query_row("PRAGMA synchronous", [], |row| row.get(0))
+            .unwrap();
+        // 1 is NORMAL.
+        assert_eq!(synchronous, 1);
     }
 
     #[test]
