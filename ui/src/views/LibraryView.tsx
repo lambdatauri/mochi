@@ -130,7 +130,7 @@ export function LibraryView({
   const [facetsPending, setFacetsPending] = useState(false);
   const [facetsReady, setFacetsReady] = useState(0);
   const previousFacetsReady = useRef(facetsReady);
-  const { assets, total, hasMore, loadMore, loading, error } = useLibrary(dashboard, filter);
+  const { assets, total, hasMore, loadMore, onVisibleRange, loading, error } = useLibrary(dashboard, filter);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selection, setSelection] = useState<SelectionState>(emptySelection);
   const selectedIds = selection.selected;
@@ -276,7 +276,8 @@ export function LibraryView({
         <button type="button" className="link-button" onClick={onOpenFolders}>Manage folders</button>
       </p>}
       {error && <p className="notice" role="alert">{error}</p>}
-      <AssetGrid assets={assets} total={total} hasMore={hasMore} loadMore={loadMore} activeId={activeId}
+      <AssetGrid assets={assets} total={total} hasMore={hasMore} loadMore={loadMore}
+        onVisibleRange={onVisibleRange} activeId={activeId}
         onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle} resetKey={filter} tileSize={tileSize}
         contextMenu={(asset) => assetMenuItems({
           asset, selectedIds, analyzing, onOpen: setActiveId, analyze, onSelectionAnalyzed: clearSelection,

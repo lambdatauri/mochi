@@ -23,6 +23,8 @@ export type AssetGridProps = {
   total?: number | null;
   hasMore: boolean;
   loadMore: () => void;
+  /** Told the first and last loaded-tile index on screen whenever they change. */
+  onVisibleRange?: ((first: number, last: number) => void) | undefined;
   activeId?: string | null;
   onOpen: (id: string) => void;
   selectedIds?: ReadonlySet<string>;
@@ -81,7 +83,7 @@ function Tile({ asset, active, selected, showSelection, onOpen, onToggleSelect, 
   );
 }
 
-export function AssetGrid({ assets, total, hasMore, loadMore, activeId, onOpen, selectedIds,
+export function AssetGrid({ assets, total, hasMore, loadMore, onVisibleRange, activeId, onOpen, selectedIds,
   onToggleSelect, empty, resetKey, tileSize = TILE_SIZE.fallback, contextMenu }: AssetGridProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -139,6 +141,10 @@ export function AssetGrid({ assets, total, hasMore, loadMore, activeId, onOpen, 
   useEffect(() => {
     if (hasMore && lastIndex >= rows.length - 3) loadMore();
   }, [hasMore, lastIndex, rows.length, loadMore]);
+  const firstIndex = items[0]?.index ?? 0;
+  useEffect(() => {
+    if (lastIndex >= 0) onVisibleRange?.(firstIndex * columns, (lastIndex + 1) * columns - 1);
+  }, [firstIndex, lastIndex, columns, onVisibleRange]);
 
   return (
     <div className="grid-scroller" ref={scroller} style={{ "--tile": `${tileSize}px` } as CSSProperties}>
