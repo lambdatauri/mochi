@@ -1168,7 +1168,10 @@ mod tests {
             writer.generation().current(),
         )
         .unwrap();
-        writer.call_blocking(|_| ()).unwrap();
+        writer
+            .call_blocking(|db| db.add_source(&key("/p"), "/p").map(|_| ()))
+            .unwrap()
+            .unwrap();
         index.inner.state().snapshot = Some(Arc::new(old));
         let counts = index.facets(&LibraryFilter::default()).unwrap();
         assert!(counts.stale);
@@ -1182,7 +1185,10 @@ mod tests {
     fn concurrent_stale_requests_start_one_rebuild() {
         let (_dir, writer, writer_thread, index, ready) = index_for(Duration::from_millis(200));
         index.facets(&LibraryFilter::default()).unwrap();
-        writer.call_blocking(|_| ()).unwrap();
+        writer
+            .call_blocking(|db| db.add_source(&key("/p"), "/p").map(|_| ()))
+            .unwrap()
+            .unwrap();
         index.inner.state().last_started = Some(Instant::now());
         let barrier = Arc::new(Barrier::new(9));
         let handles: Vec<_> = (0..8)

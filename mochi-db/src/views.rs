@@ -171,8 +171,11 @@ pub(crate) fn library_counts(connection: &Connection) -> Result<LibraryCounts, D
 
 fn queue(connection: &Connection, kind: JobKind) -> Result<QueueDepth, DbError> {
     let (queued, running, failed): (i64, i64, i64) = connection.query_row(
-        "SELECT COALESCE(SUM(state = 'queued'), 0), COALESCE(SUM(state = 'running'), 0), \
-         COALESCE(SUM(state = 'failed'), 0) FROM jobs WHERE kind = ?1",
+        // One seek per state on `jobs_ready_by_kind`, skipping completed jobs,
+        // which outnumber the rest once a library is indexed.
+        "SELECT (SELECT COUNT(*) FROM jobs WHERE kind = ?1 AND state = 'queued'), \
+         (SELECT COUNT(*) FROM jobs WHERE kind = ?1 AND state = 'running'), \
+         (SELECT COUNT(*) FROM jobs WHERE kind = ?1 AND state = 'failed')",
         [kind.as_str()],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
