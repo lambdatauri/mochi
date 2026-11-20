@@ -1609,6 +1609,53 @@ dto! {
 }
 
 dto! {
+    /// Whether LightCraft is installed (ADR 0033).
+    pub struct LightcraftDto {
+        pub installed: bool,
+    }
+}
+
+dto! {
+    /// A group added to LightCraft. Images left out are counted.
+    pub struct OpenedInLightcraftDto {
+        /// Photos LightCraft added in place.
+        #[ts(type = "number")]
+        pub added: u64,
+        /// Photos LightCraft already had, now in the group's album too.
+        #[ts(type = "number")]
+        pub already_there: u64,
+        /// Files LightCraft could not add.
+        #[ts(type = "number")]
+        pub failed: u64,
+        /// Images whose folders are offline.
+        #[ts(type = "number")]
+        pub offline: u64,
+        /// Images with no file left on disk.
+        #[ts(type = "number")]
+        pub missing: u64,
+        /// Images whose paths cannot be given to LightCraft.
+        #[ts(type = "number")]
+        pub unrepresentable: u64,
+        /// Mochi started LightCraft for this request.
+        pub lightcraft_started: bool,
+        /// The user stopped the handoff; what was added stays.
+        pub cancelled: bool,
+    }
+}
+
+dto! {
+    /// How far a LightCraft handoff has got (`lightcraft-progress`).
+    pub struct LightcraftProgressDto {
+        pub group_id: String,
+        /// Files LightCraft has handled.
+        #[ts(type = "number")]
+        pub done: u64,
+        #[ts(type = "number")]
+        pub total: u64,
+    }
+}
+
+dto! {
     /// A group sent to Lightroom Classic. Images left out are counted.
     pub struct OpenedInLightroomDto {
         /// Images handed to Lightroom Classic.

@@ -62,6 +62,8 @@ Users whose keywords exist only in the Lightroom catalog must enable **Automatic
 
 Groups can also be opened in Lightroom Classic by reference through Mochi's own opt-in plug-in, which uses Adobe's Lua SDK (ADR 0030). Mochi writes a handoff file and starts Lightroom. The plug-in adds the originals where they are, reuses photographs already in the catalog, and gathers them in a collection named after the group. While the plug-in is installed, Mochi also keeps a list of its groups beside the handoff files, so a group can be chosen from inside Lightroom with **Open a Mochi Group…**. It only adds; nothing is synchronized back. Mochi still never reads or writes the catalog file.
 
+Groups can likewise be opened in LightCraft, an open-source editor with its own catalog (ADR 0033). Mochi starts LightCraft on its own library (`Pictures/Mochi LightCraft Library`, without demo photos) with its local control channel on a loopback port and asks it to add the originals in place (`library.import`, `mode: "add"`) into an album named after the group inside a `Mochi` album folder; photographs LightCraft already has join the album. Mochi never reads or writes LightCraft's catalog files and never copies originals.
+
 ## 2. Application architecture
 
 ### 2.1 Workspace layout
@@ -193,6 +195,7 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `get_system_capabilities`
 - `get_storage`, `plan_storage_move`, `start_storage_move`, `cancel_storage_move`, `export_database`
 - `get_lightroom_plugin`, `install_lightroom_plugin`, `remove_lightroom_plugin`, `open_group_in_lightroom` (ADR 0030)
+- `get_lightcraft`, `open_group_in_lightcraft`, `cancel_lightcraft_handoff` (ADR 0033)
 - `set_description`
 - `revert_description`
 - `edit_asset_tags`
@@ -716,7 +719,7 @@ Groups screen (ADR 0008):
 
 - User-created collections of logical assets, created from a Library selection with a name and manual tags.
 - Each group shows its manual tags and **inherited tags**: the deduplicated union of its members' effective tags, excluding hidden tags and tags already set manually, with member counts. Group tags stay on the group; they never enter image tags, search documents, or XMP.
-- Rename, edit tags, remove members, delete, **Analyze group**, **Show in Library**, and, where Lightroom Classic runs (natively, or under Wine once set up on Linux), **Open in Lightroom Classic** (ADR 0030). A toast counts members left out because their folders are offline or their files are gone.
+- Rename, edit tags, remove members, delete, **Analyze group**, **Show in Library**, and, where Lightroom Classic runs (natively, or under Wine once set up on Linux), **Open in Lightroom Classic** (ADR 0030), and, where LightCraft is installed, **Open in LightCraft** (ADR 0033). A toast counts members left out because their folders are offline or their files are gone.
 
 Duplicates screen (ADR 0020):
 

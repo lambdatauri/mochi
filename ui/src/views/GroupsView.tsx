@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, errorMessage, imageUrl } from "../api";
+import { api, errorMessage, imageUrl, onLightcraftProgress } from "../api";
 import type { AssetTileDto } from "../bindings/AssetTileDto";
 import type { CursorDto } from "../bindings/CursorDto";
 import type { GroupCursorDto } from "../bindings/GroupCursorDto";
@@ -14,6 +14,7 @@ import { useToast } from "../components/Toast";
 import { assetMenuItems, useAnalyze } from "../useAnalyze";
 import { plural } from "../format";
 import { AssetPanel } from "./AssetPanel";
+import { openedInLightcraftMessage } from "./lightcraft";
 import { openedInLightroomMessage } from "./LightroomSection";
 
 export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivity }: {
@@ -41,12 +42,18 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
   const [pending, setPending] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [lightroom, setLightroom] = useState<LightroomPluginStatusDto | null>(null);
+  const [lightcraft, setLightcraft] = useState(false);
   const [sending, setSending] = useState(false);
+  const [sendingToLightcraft, setSendingToLightcraft] = useState(false);
+  const [lightcraftProgress, setLightcraftProgress] = useState<{ done: number; total: number } | null>(null);
+  const [stoppingLightcraft, setStoppingLightcraft] = useState(false);
 
   useEffect(() => {
     let current = true;
     api.lightroomPlugin().then((plugin) => { if (current) setLightroom(plugin.status); },
       () => { if (current) setLightroom(null); });
+    api.lightcraft().then((found) => { if (current) setLightcraft(found.installed); },
+      () => { if (current) setLightcraft(false); });
     return () => { current = false; };
   }, []);
 
@@ -145,6 +152,25 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
     catch (reason) { setError(errorMessage(reason)); }
     finally { setSending(false); }
   };
+  const openInLightcraft = async () => {
+    if (!groupId) return;
+    setSending(true); setSendingToLightcraft(true); setLightcraftProgress(null); setStoppingLightcraft(false);
+    setError(null);
+    const unlisten = await onLightcraftProgress((progress) => {
+      if (progress.groupId === groupId) setLightcraftProgress({ done: progress.done, total: progress.total });
+    }).catch(() => null);
+    try { showToast({ message: openedInLightcraftMessage(await api.openGroupInLightcraft(groupId)) }); }
+    catch (reason) { setError(errorMessage(reason)); }
+    finally {
+      unlisten?.();
+      setSending(false); setSendingToLightcraft(false); setLightcraftProgress(null); setStoppingLightcraft(false);
+    }
+  };
+  const stopLightcraft = async () => {
+    setStoppingLightcraft(true);
+    try { await api.cancelLightcraftHandoff(); }
+    catch (reason) { setError(errorMessage(reason)); setStoppingLightcraft(false); }
+  };
   const deleteGroup = async () => {
     if (!groupId) return;
     setPending(true); setError(null);
@@ -193,6 +219,16 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
               disabled={sending || group.memberCount === 0} onClick={() => void openInLightroom()}
               title="Add these images to Lightroom Classic where they are, as a collection">
               Open in Lightroom Classic</button>}
+            {lightcraft && <button type="button"
+              disabled={sending || group.memberCount === 0} onClick={() => void openInLightcraft()}
+              title="Add these images to LightCraft where they are, as an album">
+              {!sendingToLightcraft ? "Open in LightCraft" : lightcraftProgress && lightcraftProgress.total > 0
+                ? `Sending to LightCraft… ${lightcraftProgress.done} of ${lightcraftProgress.total}`
+                : "Sending to LightCraft…"}</button>}
+            {sendingToLightcraft && <button type="button" disabled={stoppingLightcraft}
+              onClick={() => void stopLightcraft()}
+              title="Stop after LightCraft finishes the photos it is adding now; what was added stays">
+              {stoppingLightcraft ? "Stopping…" : "Stop sending"}</button>}
             <button type="button" onClick={() => setConfirmDelete(true)}>Delete group</button></div>
         </header>
         <section className="group-tag-section"><h2>Manual tags</h2>
