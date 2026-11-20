@@ -100,11 +100,7 @@ fn desktop_launch(program: &str, args: &[&OsStr]) -> io::Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if std::env::var_os("APPIMAGE").is_some() {
-        for name in APPIMAGE_ENVIRONMENT {
-            command.env_remove(name);
-        }
-    }
+    without_appimage_environment(&mut command);
     let status = command.status()?;
     if status.success() {
         Ok(())
@@ -112,6 +108,16 @@ fn desktop_launch(program: &str, args: &[&OsStr]) -> io::Result<()> {
         Err(io::Error::other(format!(
             "{program} could not start Lightroom"
         )))
+    }
+}
+
+/// Inside Mochi's AppImage, keep a program Mochi starts from inheriting the
+/// bundled libraries.
+pub(crate) fn without_appimage_environment(command: &mut Command) {
+    if std::env::var_os("APPIMAGE").is_some() {
+        for name in APPIMAGE_ENVIRONMENT {
+            command.env_remove(name);
+        }
     }
 }
 

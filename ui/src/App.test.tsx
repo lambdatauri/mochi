@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -640,6 +640,49 @@ it("opens a group in Lightroom Classic and says what was left out", async () => 
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("open_group_in_lightroom", { id: "g1" }));
   expect(await screen.findByText(
     "Sent 2 images to Lightroom Classic. Left out: 1 image in disconnected folders.")).toBeInTheDocument();
+});
+
+it("opens a group in LightCraft when it is installed, with progress and stop", async () => {
+  let installed = false;
+  let finish: (value: unknown) => void = () => undefined;
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1 }));
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    if (command === "list_groups") return Promise.resolve({ groups: [{ id: "g1", name: "Trip",
+      memberCount: 3, coverAssetId: null, manualTags: [] }], next: null });
+    if (command === "get_group") return Promise.resolve({ id: "g1", name: "Trip",
+      memberCount: 3, manualTags: [], inheritedTags: [], createdAt: "", updatedAt: "" });
+    if (command === "list_group_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_lightcraft") return Promise.resolve({ installed });
+    if (command === "open_group_in_lightcraft") return new Promise((resolve) => { finish = resolve; });
+    if (command === "cancel_lightcraft_handoff") return Promise.resolve(null);
+    return Promise.reject(new Error(command));
+  });
+  const { unmount } = render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(screen.getByRole("button", { name: "Groups" }));
+  await userEvent.click(await screen.findByRole("button", { name: /Trip/ }));
+  expect(await screen.findByRole("heading", { name: "Trip" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Open in LightCraft" })).not.toBeInTheDocument();
+  unmount();
+
+  installed = true;
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(screen.getByRole("button", { name: "Groups" }));
+  await userEvent.click(await screen.findByRole("button", { name: /Trip/ }));
+  await userEvent.click(await screen.findByRole("button", { name: "Open in LightCraft" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("open_group_in_lightcraft", { id: "g1" }));
+  act(() => listeners.get("lightcraft-progress")?.({ payload: { groupId: "g1", done: 2, total: 3 } }));
+  expect(await screen.findByRole("button", { name: "Sending to LightCraft… 2 of 3" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Stop sending" }));
+  expect(invoke).toHaveBeenCalledWith("cancel_lightcraft_handoff", undefined);
+  expect(screen.getByRole("button", { name: "Stopping…" })).toBeDisabled();
+  act(() => finish({ added: 2, alreadyThere: 0, failed: 0, offline: 1, missing: 0, unrepresentable: 0,
+    lightcraftStarted: true, cancelled: true }));
+  expect(await screen.findByText(
+    "Stopped. LightCraft album updated: added 2 images. Left out: 1 image in disconnected folders."))
+    .toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open in LightCraft" })).toBeEnabled();
 });
 
 it("adds a selection to an existing group and opens the group filter", async () => {

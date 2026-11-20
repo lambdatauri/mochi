@@ -80,6 +80,9 @@ const COMMANDS: &[&str] = &[
     "use_found_lightroom_wine",
     "choose_lightroom_wine_prefix",
     "forget_lightroom_wine",
+    "get_lightcraft",
+    "open_group_in_lightcraft",
+    "cancel_lightcraft_handoff",
 ];
 
 fn main() {

@@ -85,6 +85,9 @@
     "allow-open-group-in-lightroom",
     "allow-use-found-lightroom-wine",
     "allow-choose-lightroom-wine-prefix",
-    "allow-forget-lightroom-wine"
+    "allow-forget-lightroom-wine",
+    "allow-get-lightcraft",
+    "allow-open-group-in-lightcraft",
+    "allow-cancel-lightcraft-handoff"
   ]
 }

@@ -997,6 +997,9 @@ pub fn run() {
             crate::lightroom::install_lightroom_plugin,
             crate::lightroom::remove_lightroom_plugin,
             crate::lightroom::open_group_in_lightroom,
+            crate::lightcraft::get_lightcraft,
+            crate::lightcraft::open_group_in_lightcraft,
+            crate::lightcraft::cancel_lightcraft_handoff,
             crate::lightroom::use_found_lightroom_wine,
             crate::lightroom::choose_lightroom_wine_prefix,
             crate::lightroom::forget_lightroom_wine

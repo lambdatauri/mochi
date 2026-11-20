@@ -23,7 +23,10 @@ import type { HashingSettingsDto } from "./bindings/HashingSettingsDto";
 import type { AssetTileDto } from "./bindings/AssetTileDto";
 import type { DuplicatePageDto } from "./bindings/DuplicatePageDto";
 import type { LegacyFoldersDto } from "./bindings/LegacyFoldersDto";
+import type { LightcraftDto } from "./bindings/LightcraftDto";
+import type { LightcraftProgressDto } from "./bindings/LightcraftProgressDto";
 import type { LightroomPluginDto } from "./bindings/LightroomPluginDto";
+import type { OpenedInLightcraftDto } from "./bindings/OpenedInLightcraftDto";
 import type { OpenedInLightroomDto } from "./bindings/OpenedInLightroomDto";
 import type { SequenceDetailDto } from "./bindings/SequenceDetailDto";
 import type { SequenceSummaryDto } from "./bindings/SequenceSummaryDto";
@@ -86,6 +89,10 @@ export const api = {
   removeFromGroup: (id: string, assetIds: string[]) => invoke<null>("remove_from_group", { id, assetIds }),
   setGroupTags: (id: string, tags: string[]) => invoke<null>("set_group_tags", { id, tags }),
   openGroupInLightroom: (id: string) => invoke<OpenedInLightroomDto>("open_group_in_lightroom", { id }),
+  lightcraft: () => invoke<LightcraftDto>("get_lightcraft"),
+  openGroupInLightcraft: (id: string) =>
+    invoke<OpenedInLightcraftDto>("open_group_in_lightcraft", { id }),
+  cancelLightcraftHandoff: () => invoke<null>("cancel_lightcraft_handoff"),
   duplicates: (after: CursorDto | null) =>
     invoke<DuplicatePageDto>("list_duplicates", { after, limit: PAGE_SIZE }),
   sequences: () => invoke<SequenceSummaryDto[]>("list_sequences"),
@@ -163,6 +170,11 @@ export const onLibraryChanged = (
   callback: (dashboard: DashboardDto) => void,
 ): Promise<UnlistenFn> =>
   listen<DashboardDto>("library-changed", (event) => callback(event.payload));
+
+export const onLightcraftProgress = (
+  callback: (progress: LightcraftProgressDto) => void,
+): Promise<UnlistenFn> =>
+  listen<LightcraftProgressDto>("lightcraft-progress", (event) => callback(event.payload));
 
 /** Fresh filter counts are ready; re-request them for the current filter. */
 export const onFacetsReady = (callback: () => void): Promise<UnlistenFn> =>
