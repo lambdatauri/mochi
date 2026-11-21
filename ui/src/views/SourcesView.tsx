@@ -271,12 +271,18 @@ export function SourcesView({ dashboard, onShowOrphans }: {
                     Re-attach
                   </button>
                 )}
-                {source.online ? (
+                {source.online ? (<>
+                  <button type="button" onClick={() => void api.quickRescan(source.id).then(reload)}
+                    aria-label={`Quick rescan ${source.displayPath}`}
+                    title="Find new, changed, and removed files without reading unchanged ones again">
+                    Quick rescan
+                  </button>
                   <button type="button" onClick={() => void api.rescan(source.id).then(reload)}
-                    aria-label={`Rescan ${source.displayPath}`}>
+                    aria-label={`Rescan ${source.displayPath}`}
+                    title="Rescan, rereading every file whose file ID cannot be confirmed">
                     Rescan
                   </button>
-                ) : (
+                </>) : (
                   <button type="button" onClick={() => void relocate(source, api.locateSource(source.id))}
                     aria-label={`Locate ${source.displayPath}`}>
                     Locate folder…

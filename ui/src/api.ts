@@ -23,6 +23,8 @@ import type { HashingSettingsDto } from "./bindings/HashingSettingsDto";
 import type { AssetTileDto } from "./bindings/AssetTileDto";
 import type { DuplicatePageDto } from "./bindings/DuplicatePageDto";
 import type { LegacyFoldersDto } from "./bindings/LegacyFoldersDto";
+import type { LibraryImportedDto } from "./bindings/LibraryImportedDto";
+import type { LibraryImportStagedDto } from "./bindings/LibraryImportStagedDto";
 import type { LightcraftDto } from "./bindings/LightcraftDto";
 import type { LightcraftProgressDto } from "./bindings/LightcraftProgressDto";
 import type { LightroomPluginDto } from "./bindings/LightroomPluginDto";
@@ -60,6 +62,8 @@ export const api = {
   sources: () => invoke<SourceDto[]>("list_sources"),
   addSource: () => invoke<AddedSourceDto | null>("add_source"),
   rescan: (id: string) => invoke<null>("rescan_source", { id }),
+  /** Rescan reusing hashes by path, size, and modification time. */
+  quickRescan: (id: string) => invoke<null>("quick_rescan_source", { id }),
   reattachSource: (id: string) => invoke<RelocateOutcomeDto>("reattach_source", { id }),
   locateSource: (id: string) => invoke<RelocateOutcomeDto>("locate_source", { id }),
   confirmLocateSource: (id: string) => invoke<RelocateOutcomeDto>("confirm_locate_source", { id }),
@@ -150,6 +154,12 @@ export const api = {
     invoke<null>("start_storage_move", { id, removeOld }),
   cancelStorageMove: () => invoke<null>("cancel_storage_move"),
   exportDatabase: () => invoke<ExportedDatabaseDto | null>("export_database"),
+  /** Choose an exported library; it replaces this one when Mochi restarts. */
+  importLibrary: () => invoke<LibraryImportStagedDto | null>("import_library"),
+  cancelLibraryImport: () => invoke<null>("cancel_library_import"),
+  restartForLibraryImport: () => invoke<null>("restart_for_library_import"),
+  /** What an import applied at this start did; `null` after the first call. */
+  takeLibraryImport: () => invoke<LibraryImportedDto | null>("take_library_import"),
   lightroomPlugin: () => invoke<LightroomPluginDto>("get_lightroom_plugin"),
   installLightroomPlugin: () => invoke<LightroomPluginDto>("install_lightroom_plugin"),
   removeLightroomPlugin: () => invoke<LightroomPluginDto>("remove_lightroom_plugin"),

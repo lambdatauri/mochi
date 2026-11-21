@@ -224,6 +224,40 @@ it("exports the library database and says where it went", async () => {
   expect(await screen.findByText("Library exported to D:\\Backups\\mochi-library.sqlite (3.0 MB).")).toBeInTheDocument();
 });
 
+it("stages an exported library and restarts to import it, or cancels", async () => {
+  respond({
+    get_settings: () => settings, get_storage: () => storage,
+    get_system_capabilities: () => Promise.reject(new Error("skip")),
+    list_model_profiles: () => [],
+    import_library: () => ({ images: 1200, folders: 3 }),
+    cancel_library_import: () => null,
+    restart_for_library_import: () => null,
+  });
+  renderSettings();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Import library…" }));
+  let dialog = await screen.findByRole("dialog", { name: "Import a library" });
+  await user.click(within(dialog).getByRole("button", { name: "Choose export…" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("import_library", undefined));
+  dialog = await screen.findByRole("dialog", { name: "Import a library" });
+  expect(within(dialog).getByText(/1,200 images in 3 folders/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(invoke).toHaveBeenCalledWith("cancel_library_import", undefined);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Import library…" }));
+  await user.click(await screen.findByRole("button", { name: "Choose export…" }));
+  await user.click(await screen.findByRole("button", { name: "Restart and import" }));
+  expect(invoke).toHaveBeenCalledWith("restart_for_library_import", undefined);
+});
+
+it("offers a quick rescan that does not reread unchanged files", async () => {
+  respond({ get_settings: () => settings, list_sources: () => [source], quick_rescan_source: () => null });
+  renderFolders();
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Quick rescan D:\\Photos" }));
+  expect(invoke).toHaveBeenCalledWith("quick_rescan_source", { id: "s1" });
+});
+
 it("shows a disconnected folder and re-attaches it where its disk returned", async () => {
   let online = false;
   respond({

@@ -648,6 +648,43 @@ mod tests {
     }
 
     #[test]
+    fn previews_missing_from_the_cache_are_forgotten_and_regenerated() {
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let kept = register(&mut db, source, "a.cr3", 1, 0);
+        let lost = register(&mut db, source, "b.cr3", 2, 0);
+        for (asset, name) in [(kept, "a"), (lost, "b")] {
+            db.record_preview(
+                asset,
+                PreviewOrigin::Embedded,
+                &stored(&format!("previews/v1/ab/{name}.webp")),
+                &stored(&format!("previews/v1/ab/{name}.thumb.webp")),
+                &RawMetadata::default(),
+            )
+            .unwrap();
+        }
+        while let Some((_, claim)) = preview_job(&mut db) {
+            db.complete_job(&claim, 0).unwrap();
+        }
+
+        let forgotten = db
+            .forget_missing_previews(&|path| path.starts_with("previews/v1/ab/a"))
+            .unwrap();
+        assert_eq!(forgotten, 1);
+        assert!(matches!(
+            db.preview(kept).unwrap(),
+            Some(PreviewRecord::Ready { .. })
+        ));
+        assert!(db.preview(lost).unwrap().is_none());
+        // Registering the file again, as a rescan does, queues only the lost one.
+        register(&mut db, source, "a.cr3", 1, 0);
+        register(&mut db, source, "b.cr3", 2, 0);
+        let (asset, _) = preview_job(&mut db).unwrap();
+        assert_eq!(asset, lost);
+        assert!(preview_job(&mut db).is_none());
+    }
+
+    #[test]
     fn permanent_failures_are_recorded_and_not_requeued() {
         let mut db = Database::open_in_memory_for_tests();
         let source = db.add_source(&key("/photos"), "/photos").unwrap();

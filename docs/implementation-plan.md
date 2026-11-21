@@ -171,7 +171,7 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `get_asset`
 - `add_source`
 - `remove_source`, `get_source_removal_impact`
-- `rescan_source`
+- `rescan_source`, `quick_rescan_source` (ADR 0036)
 - `set_source_indexing_paused` (per-folder scan and hash pause, ADR 0012)
 - `pause_processing`
 - `resume_processing`
@@ -195,7 +195,7 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `get_library_facets`
 - `list_groups`, `get_group`, `create_group`, `rename_group`, `delete_group`, `add_to_group`, `remove_from_group`, `set_group_tags`
 - `get_system_capabilities`
-- `get_storage`, `plan_storage_move`, `start_storage_move`, `cancel_storage_move`, `export_database`
+- `get_storage`, `plan_storage_move`, `start_storage_move`, `cancel_storage_move`, `export_database`, `import_library`, `cancel_library_import`, `restart_for_library_import`, `take_library_import` (ADR 0036)
 - `get_lightroom_plugin`, `install_lightroom_plugin`, `remove_lightroom_plugin`, `open_group_in_lightroom` (ADR 0030), `open_assets_in_lightroom` (ADR 0035)
 - `get_lightcraft`, `open_group_in_lightcraft`, `cancel_lightcraft_handoff` (ADR 0033), `open_assets_in_lightcraft` (ADR 0035)
 - `set_description`
@@ -303,7 +303,7 @@ discover location
 For each newly discovered location:
 
 1. Read size, modification time, and platform file identity.
-2. Reuse a verified hash when the same trustworthy local physical identity, size, and modification time are already recorded. Include a volume identity that survives remounting (Windows volume serial, Linux filesystem UUID) and an available creation/change token in the fingerprint; [file IDs can be recycled](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information). On a local disk whose file IDs are unreliable (FAT, exFAT, NTFS through ntfs-3g), reuse instead the hash recorded for the retained location at the same source and relative path while its size and modification time still match (ADR 0031). Network and FUSE sources, and every other uncertain case, hash the full file.
+2. Reuse a verified hash when the same trustworthy local physical identity, size, and modification time are already recorded. Include a volume identity that survives remounting (Windows volume serial, Linux filesystem UUID) and an available creation/change token in the fingerprint; [file IDs can be recycled](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information). On a local disk whose file IDs are unreliable (FAT, exFAT, NTFS through ntfs-3g), reuse instead the hash recorded for the retained location at the same source and relative path while its size and modification time still match (ADR 0031). Network and FUSE sources, and every other uncertain case, hash the full file. A **Quick rescan**, chosen per folder and used after Re-attach and Locate, reuses the hash recorded at the same relative path while size and modification time match on any disk, including where file IDs changed, such as after importing a library on another computer (ADR 0036).
 3. Otherwise open the original read-only and stream every byte through BLAKE3.
 4. Capture size and modification time before and after hashing.
 5. If either changes during hashing, discard the result and retry later.
@@ -748,9 +748,9 @@ Settings screen:
 - Processing hardware: detected CPU, memory, and GPU, each backend's availability or disabled reason, measured or reference rate, quality note, and a recommendation computed in Rust. Changing the backend never re-queues work.
 - Storage: the cache, AI models, and data folders with **Change** and **Use default** for the first two, a review of each move (size, free space, warnings, and whether to remove the old copies), and move progress with cancel (§5.2).
 - Lightroom Classic: the Mochi plug-in's state, with **Install plug-in**, **Update plug-in**, and **Remove** (ADR 0030). On Linux, where Lightroom can only run under Wine, the section first offers a Lightroom shortcut found in the application menus or asks for the Wine folder, and **Stop using…** forgets it.
-- Library data: **Export library** (§7.2).
+- Library data: **Export library** (§7.2) and **Import library**, which replaces this library with an export after a backup, at the next start, re-encoding paths from another system and making previews again (ADR 0036).
 
-Folders screen: each source with **Rescan** and **Remove**; removal asks what happens to its index (§7.2). An offline source shows why ("Disk not connected" with the disk label, or "Folder not found") and offers **Locate folder…** instead of **Rescan**, plus **Re-attach** when its disk was found under another drive letter (ADR 0015). The Library shows a notice while any folder is offline. A notice links to orphaned images kept from removed folders.
+Folders screen: each source with **Quick rescan**, **Rescan**, and **Remove**; removal asks what happens to its index (§7.2). An offline source shows why ("Disk not connected" with the disk label, or "Folder not found") and offers **Locate folder…** instead of **Rescan**, plus **Re-attach** when its disk was found under another drive letter (ADR 0015). The Library shows a notice while any folder is offline. A notice links to orphaned images kept from removed folders.
 
 Lightroom/XMP settings per source:
 

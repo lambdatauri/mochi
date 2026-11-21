@@ -5,6 +5,7 @@ import {
 } from "./format";
 import type { DashboardDto } from "./bindings/DashboardDto";
 import { ToastProvider } from "./components/Toast";
+import { LibraryImportNotice } from "./LibraryImportNotice";
 import { LegacyFoldersPrompt } from "./components/LegacyFoldersPrompt";
 import { ResizeHandle } from "./components/ResizeHandle";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
@@ -117,6 +118,7 @@ export function App() {
 
   return (
     <ToastProvider>
+    <LibraryImportNotice onOpenFolders={() => setSection("sources")} />
     <div className={collapsed ? "shell nav-collapsed" : "shell"}
       style={{ "--nav-width": `${collapsed ? NAV_RAIL_WIDTH : nav.width}px` } as CSSProperties}>
       <nav className="sidebar" aria-label="Sections">

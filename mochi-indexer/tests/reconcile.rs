@@ -64,6 +64,7 @@ impl Library {
             codec: &NativePathCodec,
             cancel,
             now: 0,
+            quick: false,
         })
     }
 
@@ -367,6 +368,7 @@ fn reconcile_path_only(library: &mut Library) -> mochi_indexer::ReconcileCounts 
             codec: &NativePathCodec,
             cancel: &AtomicBool::new(false),
             now: 0,
+            quick: false,
         })
         .unwrap(),
     );
@@ -404,6 +406,77 @@ fn local_disks_without_file_ids_reuse_hashes_by_path_size_and_time() {
             .unwrap()
             .reuse_by_path
     );
+}
+
+/// A trusted disk read on another computer: every file reports file IDs
+/// Mochi has never seen, as after importing a library (ADR 0036).
+struct NewMachineIdentity;
+
+impl mochi_core::FileIdentityProvider for NewMachineIdentity {
+    type Error = std::io::Error;
+
+    fn fingerprint(
+        &self,
+        path: &std::path::Path,
+    ) -> std::io::Result<mochi_core::FileLocatorFingerprint> {
+        let mut fingerprint = NativeFileIdentityProvider::untrusted().fingerprint(path)?;
+        fingerprint.identity = Some(mochi_core::FileIdentity::from_bytes(
+            uuid::Uuid::new_v4().as_bytes().to_vec(),
+        ));
+        Ok(fingerprint)
+    }
+}
+
+fn reconcile_new_machine(library: &mut Library, quick: bool) -> mochi_indexer::ReconcileCounts {
+    let (counts, _) = completed(
+        reconcile_source(SourceScan {
+            source_id: library.source,
+            root: &library.root,
+            repository: &mut library.database,
+            identity: &NewMachineIdentity,
+            classifier: &NativeEntryClassifier,
+            codec: &NativePathCodec,
+            cancel: &AtomicBool::new(false),
+            now: 0,
+            quick,
+        })
+        .unwrap(),
+    );
+    counts
+}
+
+#[test]
+fn quick_rescans_reuse_hashes_by_path_where_file_ids_changed() {
+    let mut library = Library::new();
+    let path = library.write("2024/a.cr3", b"first");
+    library.write("2024/b.nef", b"other");
+    library.reconcile();
+    library.run_hash_jobs();
+
+    // Unknown file IDs: a normal scan hashes everything again.
+    let counts = reconcile_new_machine(&mut library, false);
+    assert_eq!((counts.reused_hashes, counts.queued_hashes), (0, 2));
+    while let Some(claim) = library
+        .database
+        .claim_job_of_kind(JobKind::FullFileHashing, 0, 60)
+        .unwrap()
+    {
+        library.database.complete_job(&claim, 0).unwrap();
+    }
+
+    // A quick rescan trusts path, size, and modification time.
+    let counts = reconcile_new_machine(&mut library, true);
+    assert_eq!((counts.reused_hashes, counts.queued_hashes), (2, 0));
+
+    // A file whose modification time changed is still hashed.
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    drop(file);
+    let counts = reconcile_new_machine(&mut library, true);
+    assert_eq!((counts.reused_hashes, counts.queued_hashes), (1, 1));
+    library.run_hash_jobs();
+    assert_eq!(library.database.counts().unwrap().unique_images, 2);
 }
 
 #[test]

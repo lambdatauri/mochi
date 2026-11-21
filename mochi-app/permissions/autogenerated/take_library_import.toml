@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-take-library-import"
+description = "Enables the take_library_import command without any pre-configured scope."
+commands.allow = ["take_library_import"]
+
+[[permission]]
+identifier = "deny-take-library-import"
+description = "Denies the take_library_import command without any pre-configured scope."
+commands.deny = ["take_library_import"]
