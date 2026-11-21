@@ -16,6 +16,9 @@ fn main() {
             libraw.display()
         );
     };
+    // A Windows checkout may turn line endings into CRLF, which hides the
+    // blank line that ends the source list.
+    let makefile_text = makefile_text.replace("\r\n", "\n");
     let sources = library_sources(&makefile_text, &libraw);
     assert!(
         sources.len() > 50,
