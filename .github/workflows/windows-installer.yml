@@ -1,5 +1,7 @@
 # Build the Windows NSIS installer (unsigned, per-user) on the shared
-# self-hosted Windows runner and upload it as an artifact. Manual only.
+# self-hosted Windows runner and attach it to a draft prerelease, which does
+# not count against the Actions artifact storage quota. Also uploaded as an
+# artifact when quota allows. Manual only.
 # The steps match scripts/build-windows-installer.sh, with the frontend built
 # on Windows too.
 name: Windows installer
@@ -8,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   installer:
@@ -91,7 +93,37 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLowerInvariant()
           "$hash  $($installer.Name)" | Out-File -Encoding ascii "$($installer.FullName).sha256"
 
+      # A draft release creates no tag until it is published.
+      - name: Attach to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          $installer = Get-ChildItem 'target\windows\x86_64-pc-windows-msvc\release\bundle\nsis\*.exe' |
+            Sort-Object LastWriteTime | Select-Object -Last 1
+          $short = $env:GITHUB_SHA.Substring(0, 7)
+          $body = @{
+            tag_name = "windows-build-$env:GITHUB_RUN_NUMBER"
+            target_commitish = $env:GITHUB_SHA
+            name = "Windows build $env:GITHUB_RUN_NUMBER ($short)"
+            body = "Unsigned per-user NSIS installer built from $env:GITHUB_SHA by run $env:GITHUB_RUN_ID."
+            draft = $true
+            prerelease = $true
+          } | ConvertTo-Json
+          $release = Invoke-RestMethod -Method Post -Headers $headers -Body $body `
+            -Uri "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases"
+          $upload = $release.upload_url -replace '\{.*\}$', ''
+          foreach ($file in @($installer.FullName, "$($installer.FullName).sha256")) {
+            $name = [uri]::EscapeDataString((Split-Path $file -Leaf))
+            Invoke-RestMethod -Method Post -Headers $headers -ContentType 'application/octet-stream' `
+              -InFile $file -Uri "$($upload)?name=$name" | Out-Null
+          }
+          Write-Output "Draft release: $($release.html_url)"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        # The account's artifact storage quota can be full; the release has the files.
+        continue-on-error: true
         with:
           name: mochi-windows-installer
           path: |
