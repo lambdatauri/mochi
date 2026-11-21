@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mochi_core::{EntryClass, EntryClassifier, is_raw_candidate};
+use mochi_core::{EntryClass, EntryClassifier, is_image_candidate};
 use thiserror::Error;
 
 /// A RAW candidate beneath a source root.
@@ -117,7 +117,7 @@ where
             match class {
                 EntryClass::Directory => directories.push(relative_path),
                 EntryClass::Link => report.skipped_links += 1,
-                EntryClass::CloudPlaceholder | EntryClass::File if !is_raw_candidate(&name) => {}
+                EntryClass::CloudPlaceholder | EntryClass::File if !is_image_candidate(&name) => {}
                 EntryClass::CloudPlaceholder => {
                     report.skipped_placeholders += 1;
                     let file = discovered(root, relative_path, byte_length);

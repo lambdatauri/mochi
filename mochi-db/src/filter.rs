@@ -1,3 +1,4 @@
+use mochi_core::MediaKind;
 use mochi_core::preview::PREVIEW_GENERATOR_VERSION;
 use rusqlite::{Connection, params_from_iter, types::Value};
 use uuid::Uuid;
@@ -143,6 +144,10 @@ impl FocalBucket {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LibraryFilter {
+    /// The library section: RAW or processed images, or every image when
+    /// `None` (groups). The Processed section is ordered by capture time,
+    /// newest first; everything else by discovery (ADR 0034).
+    pub kind: Option<MediaKind>,
     pub include_orphaned: bool,
     pub query: Option<String>,
     pub years: Vec<i32>,
@@ -192,6 +197,10 @@ pub(crate) fn where_clause(filter: &LibraryFilter, parameters: &mut Vec<Value>) 
     } else {
         retained.to_owned()
     }];
+    if let Some(kind) = filter.kind {
+        parameters.push(kind.as_str().to_owned().into());
+        parts.push(format!("a.media_kind = ?{}", parameters.len()));
+    }
     if let Some(query) = filter.query.as_ref().filter(|q| !q.trim().is_empty()) {
         parameters.push(crate::search::literal_query(query).into());
         // Uncorrelated, so FTS runs the MATCH once instead of once per asset.
@@ -294,22 +303,31 @@ pub(crate) fn filtered_asset_page(
     values.push(PREVIEW_GENERATOR_VERSION.to_owned().into());
     let generator = values.len();
     let mut sql = format!(
-        "SELECT a.id, a.discovered_at, a.byte_length, (SELECT COUNT(*) FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing'), EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = a.id AND l.availability = 'online'), COALESCE((SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing' ORDER BY l.availability = 'online' DESC, l.rowid LIMIT 1), (SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id ORDER BY l.rowid LIMIT 1), a.orphan_display_path, ''), (SELECT p.status FROM previews p WHERE p.asset_id = a.id AND p.generator_version = ?{generator}), a.orphaned_at IS NOT NULL FROM content_assets a WHERE {predicate}"
+        "SELECT a.id, a.discovered_at, a.byte_length, (SELECT COUNT(*) FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing'), EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = a.id AND l.availability = 'online'), COALESCE((SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing' ORDER BY l.availability = 'online' DESC, l.rowid LIMIT 1), (SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id ORDER BY l.rowid LIMIT 1), a.orphan_display_path, ''), (SELECT p.status FROM previews p WHERE p.asset_id = a.id AND p.generator_version = ?{generator}), a.orphaned_at IS NOT NULL, a.taken_at FROM content_assets a WHERE {predicate}"
     );
+    let by_capture = filter.kind == Some(MediaKind::Processed);
     if let Some(cursor) = after {
-        values.push(cursor.discovered_at.clone().into());
-        let timestamp = values.len();
+        if by_capture {
+            values.push(cursor.taken_at.into());
+        } else {
+            values.push(cursor.discovered_at.clone().into());
+        }
+        let position = values.len();
         values.push(cursor.asset_id.to_string().into());
         let id = values.len();
-        sql.push_str(&format!(
-            " AND (a.discovered_at, a.id) > (?{timestamp}, ?{id})"
-        ));
+        sql.push_str(&if by_capture {
+            format!(" AND (a.taken_at, a.id) < (?{position}, ?{id})")
+        } else {
+            format!(" AND (a.discovered_at, a.id) > (?{position}, ?{id})")
+        });
     }
     values.push((i64::from(limit) + 1).into());
-    sql.push_str(&format!(
-        " ORDER BY a.discovered_at, a.id LIMIT ?{}",
-        values.len()
-    ));
+    let order = if by_capture {
+        "a.taken_at DESC, a.id DESC"
+    } else {
+        "a.discovered_at, a.id"
+    };
+    sql.push_str(&format!(" ORDER BY {order} LIMIT ?{}", values.len()));
     let rows: Vec<browse::BrowseRow> = connection
         .prepare(&sql)?
         .query_map(params_from_iter(values.iter()), |r| {
@@ -322,6 +340,7 @@ pub(crate) fn filtered_asset_page(
                 r.get(5)?,
                 r.get(6)?,
                 r.get(7)?,
+                r.get(8)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
@@ -403,5 +422,92 @@ mod tests {
                 5
             );
         }
+    }
+
+    #[test]
+    fn processed_section_pages_by_capture_time_newest_first() {
+        use crate::test_support::{fingerprint, register_with, time};
+        use mochi_core::ContentHash;
+        use mochi_core::preview::{EncodedImage, PreviewOrigin, RawMetadata};
+
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let mut add = |path: &str, digest: u8, modified: u64| {
+            register_with(
+                &mut db,
+                source,
+                path,
+                ContentHash::blake3([digest; 32], 12),
+                &fingerprint(None, 12, time(modified)),
+                0,
+            )
+        };
+        let raw = add("a.nef", 1, 500);
+        let old = add("old.tif", 2, 100);
+        let middle = add("exports/middle.TIFF", 3, 200);
+        let tie_a = add("tie-a.tif", 4, 300);
+        let tie_b = add("tie-b.tif", 5, 300);
+        // A capture time read later replaces the modification time.
+        let captured = add("captured.tif", 6, 50);
+        let stored = |name: &str| crate::StoredPreviewImage {
+            path: mochi_core::CacheRelativePath::parse(name).unwrap(),
+            image: EncodedImage {
+                width: 10,
+                height: 10,
+                byte_length: 1,
+                sha256: "00".repeat(32),
+            },
+        };
+        db.record_preview(
+            captured,
+            PreviewOrigin::Decoded,
+            &stored("previews/p.webp"),
+            &stored("previews/t.webp"),
+            &RawMetadata {
+                captured_at: Some(1_000),
+                ..RawMetadata::default()
+            },
+        )
+        .unwrap();
+
+        let mut ties = [tie_a, tie_b];
+        ties.sort_by_key(|id| std::cmp::Reverse(id.to_string()));
+        let expected = [vec![captured], ties.to_vec(), vec![middle, old]].concat();
+        let filter = LibraryFilter {
+            kind: Some(MediaKind::Processed),
+            ..Default::default()
+        };
+        for limit in [1, 2, 3, 10] {
+            let mut after = None;
+            let mut ids = Vec::new();
+            loop {
+                let page =
+                    filtered_asset_page(&db.connection, &filter, after.as_ref(), limit).unwrap();
+                if after.is_none() {
+                    assert_eq!(page.total, Some(5));
+                }
+                ids.extend(page.assets.iter().map(|asset| asset.asset_id));
+                after = page.next;
+                if after.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(ids, expected, "limit {limit}");
+        }
+
+        let raw_only = LibraryFilter {
+            kind: Some(MediaKind::Raw),
+            ..Default::default()
+        };
+        let page = filtered_asset_page(&db.connection, &raw_only, None, 10).unwrap();
+        assert_eq!(
+            page.assets.iter().map(|a| a.asset_id).collect::<Vec<_>>(),
+            vec![raw]
+        );
+        let everything =
+            filtered_asset_page(&db.connection, &LibraryFilter::default(), None, 10).unwrap();
+        assert_eq!(everything.total, Some(6));
+        let counts = db.counts().unwrap();
+        assert_eq!((counts.unique_images, counts.processed_images), (6, 5));
     }
 }

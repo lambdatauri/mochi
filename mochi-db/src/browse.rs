@@ -15,10 +15,13 @@ use crate::DbError;
 /// Largest page returned by one browse call; larger requests are clamped.
 pub const MAX_BROWSE_PAGE: u32 = 200;
 
-/// Position after the last asset of a page.
+/// Position after the last asset of a page. Discovery-ordered pages use
+/// `discovered_at`; the Processed section, ordered by capture time, uses
+/// `taken_at` (ADR 0034). Both are always filled.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AssetCursor {
     pub discovered_at: String,
+    pub taken_at: i64,
     pub asset_id: Uuid,
 }
 
@@ -43,6 +46,9 @@ pub struct LibraryAsset {
     pub display_path: String,
     pub preview: PreviewState,
     pub orphaned: bool,
+    /// Capture time, or the original's modification time until the capture
+    /// time is known; seconds since the Unix epoch.
+    pub taken_at: i64,
 }
 
 /// Whether the current generator has produced this asset's preview.
@@ -57,6 +63,7 @@ impl LibraryAsset {
     pub fn cursor(&self) -> AssetCursor {
         AssetCursor {
             discovered_at: self.discovered_at.clone(),
+            taken_at: self.taken_at,
             asset_id: self.asset_id,
         }
     }
@@ -85,7 +92,7 @@ macro_rules! browse_sql {
               ORDER BY l.availability = 'online' DESC, l.rowid LIMIT 1), \
               (SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id ORDER BY l.rowid LIMIT 1), a.orphan_display_path, ''), \
              (SELECT p.status FROM previews p \
-              WHERE p.asset_id = a.id AND p.generator_version = :generator), a.orphaned_at IS NOT NULL \
+              WHERE p.asset_id = a.id AND p.generator_version = :generator), a.orphaned_at IS NOT NULL, a.taken_at \
              FROM content_assets a \
              WHERE EXISTS (SELECT 1 FROM file_locations l \
               WHERE l.asset_id = a.id AND l.availability != 'missing')",
@@ -105,7 +112,17 @@ const NEXT_PAGE: &str = browse_sql!(
     ":fetch"
 );
 
-pub(crate) type BrowseRow = (String, String, i64, i64, bool, String, Option<String>, bool);
+pub(crate) type BrowseRow = (
+    String,
+    String,
+    i64,
+    i64,
+    bool,
+    String,
+    Option<String>,
+    bool,
+    i64,
+);
 
 fn browse_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BrowseRow> {
     Ok((
@@ -117,6 +134,7 @@ fn browse_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BrowseRow> {
         row.get(5)?,
         row.get(6)?,
         row.get(7)?,
+        row.get(8)?,
     ))
 }
 
@@ -186,7 +204,7 @@ const ASSET_BY_ID: &str = "SELECT a.id, a.discovered_at, a.byte_length, \
       ORDER BY l.availability = 'online' DESC, l.rowid LIMIT 1), \
       (SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id ORDER BY l.rowid LIMIT 1), a.orphan_display_path, ''), \
      (SELECT p.status FROM previews p \
-      WHERE p.asset_id = a.id AND p.generator_version = :generator), a.orphaned_at IS NOT NULL \
+      WHERE p.asset_id = a.id AND p.generator_version = :generator), a.orphaned_at IS NOT NULL, a.taken_at \
      FROM content_assets a WHERE a.id = :asset_id";
 
 /// Library tiles for `ids`, in the given order. Unknown ids are skipped;
@@ -211,6 +229,7 @@ pub(crate) fn library_assets(
                         row.get(5)?,
                         row.get(6)?,
                         row.get(7)?,
+                        row.get(8)?,
                     ))
                 },
             )
@@ -223,7 +242,8 @@ pub(crate) fn library_assets(
 }
 
 pub(crate) fn library_asset(row: BrowseRow) -> Result<LibraryAsset, DbError> {
-    let (id, discovered_at, byte_length, copies, online, display_path, preview, orphaned) = row;
+    let (id, discovered_at, byte_length, copies, online, display_path, preview, orphaned, taken_at) =
+        row;
     Ok(LibraryAsset {
         asset_id: Uuid::parse_str(&id)?,
         discovered_at,
@@ -238,6 +258,7 @@ pub(crate) fn library_asset(row: BrowseRow) -> Result<LibraryAsset, DbError> {
         },
         display_path,
         orphaned,
+        taken_at,
         preview: match preview.as_deref() {
             None => PreviewState::Pending,
             Some("ready") => PreviewState::Ready,

@@ -4,7 +4,7 @@
 
 Mochi will be a local-first desktop application for indexing, previewing, searching, and AI-categorizing RAW photography libraries without modifying original image files.
 
-The MVP indexes proprietary RAW and DNG files only. JPEG, HEIC, and TIFF indexing is deferred until after the MVP.
+The MVP indexes proprietary RAW and DNG files in the Library, and TIFF exports (`.tif`, `.tiff`) as processed images in a separate Processed section ordered by capture time (ADR 0034). JPEG and HEIC indexing is deferred until after the MVP.
 
 The implementation stack is:
 
@@ -243,6 +243,7 @@ Principal tables:
   - Logical image ID, BLAKE3 digest, byte length, discovery time, RAW metadata, and aggregate availability.
   - Unique constraint on `(hash_algorithm, content_hash, byte_length)`.
 - `file_locations`
+  - Media kind (`raw` or `processed`, from the first registering location's extension) and `taken_at`, the capture time or else the original's modification time, which orders the Processed section (ADR 0034).
   - Logical asset, source, relative/canonical path, file identity, size, timestamps, last-seen generation, availability, and sidecar path.
 - `location_hash_cache`
   - Platform file identity, size, modification time, content hash, and verification time.
@@ -439,6 +440,8 @@ For each unique content asset:
 8. Generate a grid thumbnail at a 320-pixel long edge from the same decoded image and store it alongside the preview.
 
 Preview cache keys contain the content hash and preview-generator version. If one duplicate location is offline or corrupt, retry from another location with the same hash.
+
+Processed images (TIFF, ADR 0034) skip LibRaw: the same worker decodes the full image with a pure-Rust TIFF decoder under the same limits, reads EXIF for capture metadata and orientation, and continues from step 5. The request names the kind, decided by the copy's extension, and the preview origin is `decoded`.
 
 Preview workers take slots from the background budget shared with hashing (§3.2) and count toward the per-volume read limits. They are also capped at one per 512 MB of available memory (ADR 0028). Enforce per-file time and memory limits, and restart a worker after a native crash without terminating the UI.
 
@@ -675,7 +678,7 @@ Within each asset, hashing and XMP import precede preview and inference so dupli
 
 ### 7.3 UI
 
-Navigation is a sidebar with Library, Groups, Sequences, Duplicates (only while duplicate copies exist), Folders, and Activity; **Settings** is pinned at the bottom. The UI offers System, Light, and Dark themes; the choice is stored in `settings` and every color comes from theme tokens with WCAG AA contrast in both themes (ADR 0008). The sidebar, filter pane, and detail pane are resizable, the sidebar collapses to an icon rail, and the Library has a thumbnail size control; these per-machine layout preferences live in WebView storage (ADR 0014).
+Navigation is a sidebar with Library, Processed (TIFF exports, newest capture first, ADR 0034), Groups, Sequences, Duplicates (only while duplicate copies exist), Folders, and Activity; **Settings** is pinned at the bottom. The UI offers System, Light, and Dark themes; the choice is stored in `settings` and every color comes from theme tokens with WCAG AA contrast in both themes (ADR 0008). The sidebar, filter pane, and detail pane are resizable, the sidebar collapses to an icon rail, and the Library has a thumbnail size control; these per-machine layout preferences live in WebView storage (ADR 0014).
 
 Dashboard:
 
@@ -870,7 +873,7 @@ Keep application updates separate from model/runtime updates.
 - Visually similar duplicate detection.
 - RAW editing or XMP develop-setting changes.
 - Cloud inference.
-- JPEG, HEIC, and TIFF indexing.
+- JPEG and HEIC indexing. (TIFF is indexed as processed images, ADR 0034.)
 - Mochi-generated alternative model profiles.
 - Processing after Mochi exits.
 - Intel macOS, Windows ARM64, and Linux ARM64.

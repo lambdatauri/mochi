@@ -8,7 +8,8 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
-use image::{Rgb, RgbImage};
+use image::{ExtendedColorType, ImageEncoder, Rgb, RgbImage, codecs::tiff::TiffEncoder};
+use mochi_core::MediaKind;
 use mochi_core::preview::{
     PREVIEW_MAX_EDGE, PreviewErrorKind, PreviewOrigin, PreviewRequest, PreviewResponse,
     PreviewResult, THUMBNAIL_MAX_EDGE, TranscodeRequest, WorkerRequest,
@@ -20,6 +21,7 @@ fn request(id: u64, source: &Path, outputs: &Path) -> PreviewRequest {
     PreviewRequest {
         id,
         source: path_key(source),
+        kind: MediaKind::Raw,
         preview_output: path_key(&outputs.join(format!("{id}-preview.webp"))),
         thumbnail_output: path_key(&outputs.join(format!("{id}-thumbnail.webp"))),
     }
@@ -218,4 +220,188 @@ fn a_broken_cached_jpeg_fails_without_leaving_outputs() {
     assert_eq!(failure_kind(&response.result), PreviewErrorKind::Corrupt);
     assert!(!directory.path().join("5.webp").exists());
     assert!(!directory.path().join("5.thumb.webp").exists());
+}
+
+fn processed_request(id: u64, source: &Path, outputs: &Path) -> PreviewRequest {
+    PreviewRequest {
+        kind: MediaKind::Processed,
+        ..request(id, source, outputs)
+    }
+}
+
+#[test]
+fn tiff_sample_layouts_produce_previews_and_thumbnails() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("export.tiff");
+    for (id, color) in [
+        (1, ExtendedColorType::Rgb8),
+        (2, ExtendedColorType::Rgb16),
+        (3, ExtendedColorType::L8),
+        (4, ExtendedColorType::Rgba8),
+        (5, ExtendedColorType::Rgb32F),
+    ] {
+        let pixels = vec![0; usize::from(color.bits_per_pixel() / 8) * 6];
+        TiffEncoder::new(fs::File::create(&source).unwrap())
+            .write_image(&pixels, 3, 2, color)
+            .unwrap();
+
+        let response = handle(&processed_request(id, &source, directory.path()));
+        let PreviewResult::Generated(generated) = response.result else {
+            panic!("{color:?}: {:?}", response.result);
+        };
+        assert_eq!(generated.origin, PreviewOrigin::Decoded);
+        assert_eq!(
+            generated.generator_version,
+            mochi_core::preview::PREVIEW_GENERATOR_VERSION
+        );
+        assert_eq!((generated.preview.width, generated.preview.height), (3, 2));
+        assert_eq!(
+            (generated.thumbnail.width, generated.thumbnail.height),
+            (3, 2)
+        );
+        assert_eq!(
+            (generated.metadata.raw_width, generated.metadata.raw_height),
+            (3, 2)
+        );
+        assert_eq!(generated.metadata.captured_at, None);
+        for output in ["preview", "thumbnail"] {
+            let bytes = fs::read(directory.path().join(format!("{id}-{output}.webp"))).unwrap();
+            assert_eq!(&bytes[8..12], b"WEBP");
+        }
+    }
+}
+
+#[test]
+fn invalid_tiffs_fail_without_leaving_outputs() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("private-source.tif");
+    let jpeg = render::encode_jpeg(&RgbImage::new(3, 2), 85).unwrap();
+    for bytes in [b"not a TIFF".as_slice(), b"II\x2a\0\x08\0\0\0", &jpeg] {
+        fs::write(&source, bytes).unwrap();
+        let response = handle(&processed_request(1, &source, directory.path()));
+        assert!(matches!(
+            failure_kind(&response.result),
+            PreviewErrorKind::Corrupt | PreviewErrorKind::Unsupported
+        ));
+        let PreviewResult::Failed(failure) = response.result else {
+            unreachable!();
+        };
+        assert!(!failure.message.contains("private-source.tif"));
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+    fs::remove_file(&source).unwrap();
+    let response = handle(&processed_request(1, &source, directory.path()));
+    assert_eq!(failure_kind(&response.result), PreviewErrorKind::Io);
+    let response = handle(&processed_request(1, directory.path(), directory.path()));
+    assert_eq!(failure_kind(&response.result), PreviewErrorKind::Io);
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+fn oriented_tiff() -> Vec<u8> {
+    fn ifd(bytes: &mut Vec<u8>, entries: &[(u16, u16, u32, u32)]) {
+        bytes.extend(u16::try_from(entries.len()).unwrap().to_le_bytes());
+        for &(tag, field_type, count, value) in entries {
+            bytes.extend(tag.to_le_bytes());
+            bytes.extend(field_type.to_le_bytes());
+            bytes.extend(count.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(0_u32.to_le_bytes()); // No next IFD.
+    }
+
+    const BITS_OFFSET: u32 = 8 + 2 + 11 * 12 + 4;
+    const PIXELS_OFFSET: u32 = BITS_OFFSET + 6;
+    const EXIF_OFFSET: u32 = PIXELS_OFFSET + 6;
+    const DATE_OFFSET: u32 = EXIF_OFFSET + 2 + 12 + 4;
+    let mut bytes = b"II\x2a\0\x08\0\0\0".to_vec();
+    ifd(
+        &mut bytes,
+        &[
+            (256, 4, 1, 2),             // ImageWidth
+            (257, 4, 1, 1),             // ImageLength
+            (258, 3, 3, BITS_OFFSET),   // BitsPerSample
+            (259, 3, 1, 1),             // Compression = none
+            (262, 3, 1, 2),             // PhotometricInterpretation = RGB
+            (273, 4, 1, PIXELS_OFFSET), // StripOffsets
+            (274, 3, 1, 6),             // Orientation = 90° clockwise
+            (277, 3, 1, 3),             // SamplesPerPixel
+            (278, 4, 1, 1),             // RowsPerStrip
+            (279, 4, 1, 6),             // StripByteCounts
+            (34665, 4, 1, EXIF_OFFSET), // ExifIFDPointer
+        ],
+    );
+    bytes.extend([8, 0, 8, 0, 8, 0]); // BitsPerSample
+    bytes.extend([255, 0, 0, 0, 0, 255]); // Two RGB pixels.
+    ifd(&mut bytes, &[(36867, 2, 20, DATE_OFFSET)]); // DateTimeOriginal
+    bytes.extend(b"2024:01:02 03:04:05\0");
+    bytes
+}
+
+#[test]
+fn tiff_orientation_and_capture_time_are_read_from_the_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("oriented.tif");
+    let bytes = oriented_tiff();
+    fs::write(&source, &bytes).unwrap();
+    let response = handle(&processed_request(1, &source, directory.path()));
+    let PreviewResult::Generated(generated) = response.result else {
+        panic!("{:?}", response.result);
+    };
+    assert_eq!((generated.preview.width, generated.preview.height), (1, 2));
+    assert_eq!(
+        (generated.thumbnail.width, generated.thumbnail.height),
+        (1, 2)
+    );
+    assert_eq!(
+        (generated.metadata.raw_width, generated.metadata.raw_height),
+        (2, 1)
+    );
+    assert_eq!(generated.metadata.captured_at, Some(1_704_164_645));
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+}
+
+#[test]
+fn tiff_thumbnail_write_failure_removes_the_new_preview() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("export.tif");
+    fs::write(&source, oriented_tiff()).unwrap();
+    let preview = directory.path().join("1-preview.webp");
+    let thumbnail = directory.path().join("1-thumbnail.webp");
+    fs::write(&thumbnail, b"existing output").unwrap();
+
+    let response = handle(&processed_request(1, &source, directory.path()));
+    assert_eq!(failure_kind(&response.result), PreviewErrorKind::Io);
+    assert!(!preview.exists());
+    assert_eq!(fs::read(thumbnail).unwrap(), b"existing output");
+}
+
+#[test]
+fn tiff_dimensions_are_limited_and_outputs_are_resized() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("wide.tif");
+    let encode = |width| {
+        TiffEncoder::new(fs::File::create(&source).unwrap())
+            .write_image(&vec![0; width as usize], width, 1, ExtendedColorType::L8)
+            .unwrap();
+    };
+
+    encode(2_000);
+    let response = handle(&processed_request(1, &source, directory.path()));
+    let PreviewResult::Generated(generated) = response.result else {
+        panic!("{:?}", response.result);
+    };
+    assert_eq!(
+        (generated.preview.width, generated.preview.height),
+        (PREVIEW_MAX_EDGE, 1)
+    );
+    assert_eq!(
+        (generated.thumbnail.width, generated.thumbnail.height),
+        (THUMBNAIL_MAX_EDGE, 1)
+    );
+
+    encode(20_001);
+    let response = handle(&processed_request(2, &source, directory.path()));
+    assert_eq!(failure_kind(&response.result), PreviewErrorKind::TooLarge);
+    assert!(!directory.path().join("2-preview.webp").exists());
+    assert!(!directory.path().join("2-thumbnail.webp").exists());
 }

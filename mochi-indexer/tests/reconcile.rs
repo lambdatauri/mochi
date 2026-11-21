@@ -125,6 +125,8 @@ fn walk_selects_raw_candidates_files_first_in_name_order_without_following_links
     library.write("a.cr3.xmp", b"x");
     library.write("2026/trip/c.dng", b"c");
     library.write("2025/d.arw", b"d");
+    library.write("2026/trip/c-edit.TIF", b"t");
+    library.write("2026/trip/c-edit.jpg", b"j");
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(library.root.join("a.cr3"), library.root.join("link.cr3"))
@@ -148,12 +150,18 @@ fn walk_selects_raw_candidates_files_first_in_name_order_without_following_links
     )
     .unwrap();
 
-    let expected: Vec<PathBuf> = ["a.cr3", "b.NEF", "2025/d.arw", "2026/trip/c.dng"]
-        .iter()
-        .map(|path| path.split('/').collect())
-        .collect();
+    let expected: Vec<PathBuf> = [
+        "a.cr3",
+        "b.NEF",
+        "2025/d.arw",
+        "2026/trip/c-edit.TIF",
+        "2026/trip/c.dng",
+    ]
+    .iter()
+    .map(|path| path.split('/').collect())
+    .collect();
     assert_eq!(seen, expected);
-    assert_eq!(report.candidates, 4);
+    assert_eq!(report.candidates, 5);
     assert!(report.is_complete());
     #[cfg(unix)]
     assert_eq!(report.skipped_links, 2);
@@ -189,6 +197,7 @@ fn scans_hash_once_collapse_duplicates_and_reuse_verified_hashes() {
             file_copies: 3,
             duplicate_copies: 1,
             offline_images: 0,
+            processed_images: 0,
         }
     );
 
@@ -248,6 +257,7 @@ fn deleted_files_become_missing_and_disconnected_roots_become_offline() {
             file_copies: 1,
             duplicate_copies: 0,
             offline_images: 1,
+            processed_images: 0,
         }
     );
 

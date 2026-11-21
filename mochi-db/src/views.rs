@@ -148,17 +148,21 @@ fn count(value: i64, what: &'static str) -> Result<u64, DbError> {
 }
 
 pub(crate) fn library_counts(connection: &Connection) -> Result<LibraryCounts, DbError> {
-    let (unique_images, file_copies, offline_images): (i64, i64, i64) = connection.query_row(
-        "SELECT \
-         (SELECT COUNT(DISTINCT asset_id) FROM file_locations \
-          WHERE availability != 'missing'), \
-         (SELECT COUNT(*) FROM file_locations WHERE availability != 'missing'), \
-         (SELECT COUNT(*) FROM (SELECT asset_id FROM file_locations \
-          WHERE availability != 'missing' GROUP BY asset_id \
-          HAVING SUM(availability = 'online') = 0))",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
+    let (unique_images, file_copies, offline_images, processed_images): (i64, i64, i64, i64) =
+        connection.query_row(
+            "SELECT \
+             (SELECT COUNT(DISTINCT asset_id) FROM file_locations \
+              WHERE availability != 'missing'), \
+             (SELECT COUNT(*) FROM file_locations WHERE availability != 'missing'), \
+             (SELECT COUNT(*) FROM (SELECT asset_id FROM file_locations \
+              WHERE availability != 'missing' GROUP BY asset_id \
+              HAVING SUM(availability = 'online') = 0)), \
+             (SELECT COUNT(*) FROM content_assets a WHERE a.media_kind = 'processed' \
+              AND EXISTS (SELECT 1 FROM file_locations l \
+               WHERE l.asset_id = a.id AND l.availability != 'missing'))",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
     let unique_images = count(unique_images, "file_locations")?;
     let file_copies = count(file_copies, "file_locations")?;
     Ok(LibraryCounts {
@@ -166,6 +170,7 @@ pub(crate) fn library_counts(connection: &Connection) -> Result<LibraryCounts, D
         file_copies,
         duplicate_copies: file_copies.saturating_sub(unique_images),
         offline_images: count(offline_images, "file_locations")?,
+        processed_images: count(processed_images, "content_assets")?,
     })
 }
 

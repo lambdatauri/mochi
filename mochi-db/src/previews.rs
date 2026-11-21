@@ -301,6 +301,13 @@ impl Database {
                 metadata.raw_height
             ],
         )?;
+        if let Some(captured_at) = metadata.captured_at {
+            // The Processed section orders by capture time once it is known.
+            transaction.execute(
+                "UPDATE content_assets SET taken_at = ?2 WHERE id = ?1",
+                params![asset, captured_at],
+            )?;
+        }
         crate::vision::queue_for_new_preview(&transaction, &asset)?;
         transaction.commit()?;
         Ok(())
@@ -505,6 +512,7 @@ const fn origin_name(origin: PreviewOrigin) -> &'static str {
     match origin {
         PreviewOrigin::Embedded => "embedded",
         PreviewOrigin::HalfSizeDemosaic => "half_size_demosaic",
+        PreviewOrigin::Decoded => "decoded",
     }
 }
 
@@ -512,6 +520,7 @@ fn origin_from_name(name: &str) -> Option<PreviewOrigin> {
     match name {
         "embedded" => Some(PreviewOrigin::Embedded),
         "half_size_demosaic" => Some(PreviewOrigin::HalfSizeDemosaic),
+        "decoded" => Some(PreviewOrigin::Decoded),
         _ => None,
     }
 }

@@ -434,6 +434,70 @@ async fn the_real_worker_reports_non_raw_files_as_unsupported() {
     assert_eq!(preview_jobs, 1);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_real_worker_previews_tiff_exports_in_the_processed_section() {
+    let Some(worker) = real_worker() else {
+        eprintln!("mochi-preview-worker is not built; run the workspace tests");
+        return;
+    };
+    let library = Library::new();
+    let original = library.root().join("IMG_0001-edit.TIF");
+    image::RgbImage::from_fn(64, 48, |x, y| image::Rgb([x as u8 * 4, y as u8 * 5, 90]))
+        .save_with_format(&original, image::ImageFormat::Tiff)
+        .unwrap();
+    let before = fs::read(&original).unwrap();
+    let generator = Arc::new(ProcessPreviewGenerator::new(
+        WorkerCommand::new(worker),
+        Duration::from_secs(30),
+        2,
+    ));
+    library.index(generator).await;
+    let asset = library.only_asset().await;
+    let record = library
+        .writer
+        .call(move |db| db.preview(asset))
+        .await
+        .unwrap()
+        .unwrap();
+    match &record {
+        Some(PreviewRecord::Ready {
+            origin, preview, ..
+        }) => {
+            assert_eq!(*origin, PreviewOrigin::Decoded);
+            assert_eq!((preview.image.width, preview.image.height), (64, 48));
+            assert!(library.cache.verify(&preview.path, &preview.image));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        fs::read(&original).unwrap(),
+        before,
+        "the original is unchanged"
+    );
+
+    let pool = ReadPool::open(
+        &library.directory.path().join("library.sqlite"),
+        ReadPoolOptions::default(),
+    )
+    .unwrap();
+    let reader = pool.get().unwrap();
+    let section = |kind| {
+        let filter = mochi_db::LibraryFilter {
+            kind: Some(kind),
+            ..Default::default()
+        };
+        reader
+            .filtered_assets(&filter, None, 10)
+            .unwrap()
+            .assets
+            .iter()
+            .map(|tile| tile.asset_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(section(mochi_core::MediaKind::Processed), vec![asset]);
+    assert!(section(mochi_core::MediaKind::Raw).is_empty());
+}
+
 #[cfg(unix)]
 mod faulty_workers {
     use std::time::{Duration, Instant};
@@ -453,6 +517,7 @@ mod faulty_workers {
         PreviewRequest {
             id,
             source: key.clone(),
+            kind: mochi_core::MediaKind::Raw,
             preview_output: key.clone(),
             thumbnail_output: key,
         }

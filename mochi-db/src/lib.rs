@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use mochi_core::{FileIdentity, HashAlgorithm, HashedLocation, PathKey};
+use mochi_core::{FileIdentity, HashAlgorithm, HashedLocation, MediaKind, PathKey};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use thiserror::Error;
 use uuid::Uuid;
@@ -30,7 +30,8 @@ const VISION_EMBEDDINGS_MIGRATION: &str = include_str!("../migrations/0017_visio
 const ANIMAL_DETECTIONS_MIGRATION: &str = include_str!("../migrations/0018_animal_detections.sql");
 const LOCATION_AVAILABILITY_INDEX_MIGRATION: &str =
     include_str!("../migrations/0019_location_availability_index.sql");
-const SCHEMA_VERSION: i64 = 19;
+const PROCESSED_IMAGES_MIGRATION: &str = include_str!("../migrations/0020_processed_images.sql");
+const SCHEMA_VERSION: i64 = 20;
 
 mod ai;
 pub use ai::{
@@ -178,6 +179,9 @@ pub struct LibraryCounts {
     pub duplicate_copies: u64,
     /// Unique images whose every retained location is offline.
     pub offline_images: u64,
+    /// Unique images in the Processed section (ADR 0034); included in
+    /// `unique_images`.
+    pub processed_images: u64,
 }
 
 impl Database {
@@ -256,6 +260,7 @@ impl Database {
             (17, VISION_EMBEDDINGS_MIGRATION),
             (18, ANIMAL_DETECTIONS_MIGRATION),
             (19, LOCATION_AVAILABILITY_INDEX_MIGRATION),
+            (20, PROCESSED_IMAGES_MIGRATION),
         ] {
             if target_version <= version {
                 continue;
@@ -320,14 +325,16 @@ impl Database {
             return Err(DbError::UnknownSource);
         }
         transaction.execute(
-            "INSERT INTO content_assets(id, hash_algorithm, content_hash, byte_length) \
-             VALUES (?1, ?2, ?3, ?4) \
+            "INSERT INTO content_assets(id, hash_algorithm, content_hash, byte_length, \
+             media_kind, taken_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
              ON CONFLICT(hash_algorithm, content_hash, byte_length) DO NOTHING",
             params![
                 Uuid::new_v4().to_string(),
                 algorithm,
                 hash.digest.as_slice(),
-                byte_length
+                byte_length,
+                MediaKind::of_display_path(location.display_path).as_str(),
+                modified_ns.div_euclid(1_000_000_000),
             ],
         )?;
         let stored_asset_id: String = transaction.query_row(
@@ -635,8 +642,66 @@ mod tests {
                 file_copies: 2,
                 duplicate_copies: 1,
                 offline_images: 0,
+                processed_images: 0,
             }
         );
+    }
+
+    #[test]
+    fn processed_images_migration_backfills_and_keeps_previews() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("library.sqlite");
+        let mut database = Database::open(&path).unwrap();
+        let source = database.add_source(&key("/photos"), "/photos").unwrap();
+        let captured = register_with(
+            &mut database,
+            source,
+            "a.nef",
+            ContentHash::blake3([1; 32], 12),
+            &fingerprint(None, 12, time(5_000)),
+            0,
+        );
+        let modified = register_with(
+            &mut database,
+            source,
+            "b.nef",
+            ContentHash::blake3([2; 32], 12),
+            &fingerprint(None, 12, time(7_000)),
+            0,
+        );
+        database
+            .connection
+            .execute_batch(&format!(
+                "INSERT INTO asset_raw_metadata(asset_id, captured_at, raw_width, raw_height) \
+                 VALUES ('{captured}', 1234, 1, 1); \
+                 INSERT INTO previews(asset_id, generator_version, status, error_kind) \
+                 VALUES ('{captured}', 'v', 'failed', 'corrupt'); \
+                 DROP INDEX content_assets_kind_discovered; DROP INDEX content_assets_kind_taken; \
+                 ALTER TABLE content_assets DROP COLUMN taken_at; \
+                 ALTER TABLE content_assets DROP COLUMN media_kind; \
+                 DELETE FROM schema_migrations WHERE version >= 20;"
+            ))
+            .unwrap();
+        drop(database);
+
+        let upgraded = Database::open(&path).unwrap();
+        let row = |id: uuid::Uuid| -> (String, i64) {
+            upgraded
+                .connection
+                .query_row(
+                    "SELECT media_kind, taken_at FROM content_assets WHERE id = ?1",
+                    [id.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(row(captured), ("raw".to_owned(), 1234));
+        assert_eq!(row(modified), ("raw".to_owned(), 7_000));
+        let previews: i64 = upgraded
+            .connection
+            .query_row("SELECT COUNT(*) FROM previews", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(previews, 1);
     }
 
     #[test]
@@ -648,7 +713,10 @@ mod tests {
             .connection
             .execute_batch(
                 // Recreate a version-5 database: undo every later migration.
-                "DROP TABLE asset_animals; DROP TABLE asset_embeddings; DROP TABLE plugin_results; \
+                "DROP INDEX content_assets_kind_discovered; DROP INDEX content_assets_kind_taken; \
+                 ALTER TABLE content_assets DROP COLUMN taken_at; \
+                 ALTER TABLE content_assets DROP COLUMN media_kind; \
+                 DROP TABLE asset_animals; DROP TABLE asset_embeddings; DROP TABLE plugin_results; \
                  ALTER TABLE library_sources DROP COLUMN volume_label; \
                  ALTER TABLE library_sources DROP COLUMN volume_relative_key; \
                  DROP INDEX jobs_source_progress; \

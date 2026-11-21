@@ -194,6 +194,9 @@ export function LibraryView({
 
   const chips = useMemo(() => filterChips(filter, facets, groupName), [filter, facets, groupName]);
   const clearSelection = () => setSelection(emptySelection());
+  const processed = filter.kind === "processed";
+  const imageCount = dashboard === null ? null : processed ? dashboard.processedImages
+    : filter.kind === "raw" ? dashboard.uniqueImages - dashboard.processedImages : dashboard.uniqueImages;
   const openAdd = async () => {
     setDialog("add"); setFormError(null);
     try {
@@ -230,8 +233,10 @@ export function LibraryView({
       <ResizeHandle label="Resize filters" side="end" {...filterPane.handleProps} />
     </div>
     <div className="library-main">
-      <header className="page-header"><h1>Library</h1>{dashboard && <span className="muted">
-        {plural(dashboard.uniqueImages, "image")} · {plural(dashboard.duplicateCopies, "duplicate")}</span>}</header>
+      <header className="page-header"><h1>{processed ? "Processed" : "Library"}</h1>
+        {dashboard && imageCount !== null && <span className="muted">
+          {plural(imageCount, "image")}{processed ? " · newest capture first"
+            : ` · ${plural(dashboard.duplicateCopies, "duplicate")}`}</span>}</header>
       <div className="search-bar"><input type="search" aria-label="Search library"
         placeholder="Search descriptions, tags, categories, names, folders" value={searchText}
         onChange={(event) => setSearchText(event.target.value)} />
@@ -256,7 +261,7 @@ export function LibraryView({
           else if (chip.field === "includeOrphaned") setFilter((current) => ({ ...current, includeOrphaned: false }));
           else setFilter((current) => toggleFilterValue(current, chip.field as FilterField, chip.value));
         }}>{chip.label} ×</button>)}<button type="button" onClick={() => {
-          setFilter(emptyFilter()); setSearchText("");
+          setFilter(emptyFilter(filter.kind)); setSearchText("");
         }}>Clear all</button>
         <button type="button" className="chip-action" disabled={analyzing}
           onClick={() => void analyze({ kind: "filter", filter })}>Analyze matching images</button></div>}
@@ -286,6 +291,13 @@ export function LibraryView({
           : error ? "Images could not be loaded." : "No images match your filters."}</p>
           : <div className="empty">
             <h2>Your library is empty</h2>
+          : processed ? <div className="empty">
+            <h2>No processed images yet</h2>
+            <p>TIFF files (.tif, .tiff) in your folders appear here, newest capture first.</p>
+            <div className="empty-actions">
+              <button type="button" onClick={onOpenFolders}>Manage folders</button>
+            </div>
+          </div>
             <p>Add a photo folder and Mochi will index its images here.</p>
             <div className="empty-actions">
               <button type="button" onClick={onOpenFolders}>Add folder</button>
