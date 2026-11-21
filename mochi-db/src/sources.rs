@@ -412,6 +412,21 @@ impl Database {
     /// queued scan begins share one job; a request made after it began gets a
     /// new job, because the running walk may already have passed new files.
     pub fn enqueue_source_scan(&mut self, source_id: Uuid, now: i64) -> Result<Uuid, DbError> {
+        self.enqueue_scan(source_id, now, false)
+    }
+
+    /// Schedule a quick rescan, which reuses hashes by path, size, and
+    /// modification time on any disk (ADR 0036). Coalesces with other quick
+    /// requests for the same generation, not with full ones.
+    pub fn enqueue_quick_source_scan(
+        &mut self,
+        source_id: Uuid,
+        now: i64,
+    ) -> Result<Uuid, DbError> {
+        self.enqueue_scan(source_id, now, true)
+    }
+
+    fn enqueue_scan(&mut self, source_id: Uuid, now: i64, quick: bool) -> Result<Uuid, DbError> {
         let generation: Option<i64> = self
             .connection
             .query_row(
@@ -421,25 +436,46 @@ impl Database {
             )
             .optional()?;
         let generation = generation.ok_or(DbError::UnknownSource)?;
-        let key = format!(
-            "{}:{source_id}:{generation}",
-            JobKind::SourceReconciliation.as_str()
-        );
-        let payload = serde_json::json!({ "source_id": source_id.to_string() }).to_string();
+        let (key, payload) = if quick {
+            (
+                format!(
+                    "{}:{source_id}:{generation}:quick",
+                    JobKind::SourceReconciliation.as_str()
+                ),
+                serde_json::json!({ "source_id": source_id.to_string(), "quick": true }),
+            )
+        } else {
+            (
+                format!(
+                    "{}:{source_id}:{generation}",
+                    JobKind::SourceReconciliation.as_str()
+                ),
+                serde_json::json!({ "source_id": source_id.to_string() }),
+            )
+        };
+        let payload = payload.to_string();
         self.enqueue_job(JobKind::SourceReconciliation, &key, &payload, now)
     }
 }
 
 /// Decode the payload of a claimed `source_reconciliation` job.
 pub fn scan_source_from_payload(payload_json: &str) -> Result<Uuid, DbError> {
+    scan_request_from_payload(payload_json).map(|(source_id, _)| source_id)
+}
+
+/// The source of a claimed `source_reconciliation` job and whether it is a
+/// quick rescan.
+pub fn scan_request_from_payload(payload_json: &str) -> Result<(Uuid, bool), DbError> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Payload {
         source_id: String,
+        #[serde(default)]
+        quick: bool,
     }
 
     let payload: Payload = serde_json::from_str(payload_json)?;
-    Ok(Uuid::parse_str(&payload.source_id)?)
+    Ok((Uuid::parse_str(&payload.source_id)?, payload.quick))
 }
 
 fn source_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<SourceRecord, DbError>> {
@@ -554,6 +590,17 @@ mod tests {
         assert_eq!(
             scan_source_from_payload(&claim.payload_json).unwrap(),
             source
+        );
+        let quick = db.enqueue_quick_source_scan(source, 1).unwrap();
+        assert_ne!(quick, first);
+        assert_eq!(db.enqueue_quick_source_scan(source, 2).unwrap(), quick);
+        let claim = db
+            .claim_job_of_kind(JobKind::SourceReconciliation, 10, 60)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            crate::scan_request_from_payload(&claim.payload_json).unwrap(),
+            (source, true)
         );
         db.begin_source_scan(source).unwrap();
         assert_ne!(db.enqueue_source_scan(source, 6).unwrap(), first);

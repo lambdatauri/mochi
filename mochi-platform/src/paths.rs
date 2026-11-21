@@ -85,6 +85,63 @@ fn decode_native(tag: u8, body: &[u8]) -> Result<PathBuf, PathKeyError> {
     Ok(PathBuf::from(OsString::from_wide(&units)))
 }
 
+/// Re-encode a path key written on another platform for this one, as when
+/// a library is imported from another computer (ADR 0036). Unix keys are
+/// UTF-8 text with `/` separators there; Windows keys are UTF-16 with `\`.
+/// Without `lossy`, a path this platform cannot name exactly returns `None`;
+/// with it, unnameable characters become U+FFFD. A key already in this
+/// platform's encoding is returned unchanged.
+#[must_use]
+pub fn key_for_this_platform(key: &PathKey, lossy: bool) -> Option<PathKey> {
+    const UNIX: u8 = 1;
+    const WINDOWS: u8 = 2;
+    let (&tag, body) = key.as_bytes().split_first()?;
+    let native = if cfg!(windows) { WINDOWS } else { UNIX };
+    if tag == native {
+        return Some(key.clone());
+    }
+    let text = match tag {
+        UNIX => match std::str::from_utf8(body) {
+            Ok(text) => text.to_owned(),
+            Err(_) if lossy => String::from_utf8_lossy(body).into_owned(),
+            Err(_) => return None,
+        },
+        WINDOWS => {
+            if body.len() % 2 != 0 {
+                return None;
+            }
+            let units: Vec<u16> = body
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            match String::from_utf16(&units) {
+                Ok(text) => text,
+                Err(_) if lossy => String::from_utf16_lossy(&units),
+                Err(_) => return None,
+            }
+        }
+        _ => return None,
+    };
+    let mut converted = vec![native];
+    if native == WINDOWS {
+        // `\` cannot appear in a Windows name, so a Unix name holding it
+        // has no exact Windows spelling.
+        if text.contains('\\') && !lossy {
+            return None;
+        }
+        for unit in text
+            .replace('\\', "\u{fffd}")
+            .replace('/', "\\")
+            .encode_utf16()
+        {
+            converted.extend_from_slice(&unit.to_le_bytes());
+        }
+    } else {
+        converted.extend_from_slice(text.replace('\\', "/").as_bytes());
+    }
+    Some(PathKey::from_bytes(converted))
+}
+
 /// [`PathCodec`] over [`path_key`] and [`path_from_key`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativePathCodec;
@@ -625,5 +682,60 @@ mod tests {
         );
         assert!(renamed.cache.is_dir() && !legacy.cache.exists() && !legacy.data.exists());
         assert!(renamed.newer().is_none());
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use mochi_core::PathKey;
+
+    use super::{key_for_this_platform, path_from_key, path_key};
+
+    fn windows(text: &str) -> PathKey {
+        let mut bytes = vec![2];
+        for unit in text.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        PathKey::from_bytes(bytes)
+    }
+
+    #[test]
+    fn keys_from_this_platform_are_unchanged() {
+        let key = path_key(std::path::Path::new("photos/2024/a.cr3"));
+        assert_eq!(key_for_this_platform(&key, false), Some(key));
+        assert_eq!(
+            key_for_this_platform(&PathKey::from_bytes(vec![7, 1]), true),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn windows_keys_become_unix_paths() {
+        let converted = key_for_this_platform(&windows(r"2024\Trip\ä.cr3"), false).unwrap();
+        assert_eq!(
+            path_from_key(&converted).unwrap(),
+            std::path::PathBuf::from("2024/Trip/ä.cr3")
+        );
+        // An unpaired surrogate has no UTF-8 spelling.
+        let mut odd = vec![2u8];
+        odd.extend_from_slice(&0xd800u16.to_le_bytes());
+        let odd = PathKey::from_bytes(odd);
+        assert_eq!(key_for_this_platform(&odd, false), None);
+        assert!(key_for_this_platform(&odd, true).is_some());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unix_keys_become_windows_paths() {
+        let unix = |bytes: &[u8]| PathKey::from_bytes([&[1u8][..], bytes].concat());
+        let converted = key_for_this_platform(&unix("2024/Trip/ä.cr3".as_bytes()), false).unwrap();
+        assert_eq!(
+            path_from_key(&converted).unwrap(),
+            std::path::PathBuf::from(r"2024\Trip\ä.cr3")
+        );
+        assert_eq!(key_for_this_platform(&unix(b"\xff.cr3"), false), None);
+        assert_eq!(key_for_this_platform(&unix(br"a\b.cr3"), false), None);
+        assert!(key_for_this_platform(&unix(b"\xff.cr3"), true).is_some());
     }
 }

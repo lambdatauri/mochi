@@ -52,6 +52,10 @@ pub use groups::{
 mod duplicates;
 pub use duplicates::{DuplicateImage, DuplicateLocation, DuplicatePage, DuplicateSummary};
 mod export;
+mod import;
+pub use import::{
+    ImportAdoption, KeyConverter, LibraryFileError, LibraryFileSummary, inspect_library_file,
+};
 mod filter;
 pub use filter::{ApertureBucket, FocalBucket, IsoBucket, LibraryFilter};
 mod facet_index;
@@ -98,7 +102,8 @@ mod writer;
 pub use search::{SearchDocument, SearchHit};
 pub use sources::{
     RemovedSource, SampledLocation, SourceAddition, SourceRecord, SourceRelocation,
-    SourceRemovalImpact, SourceRemovalMode, SourceVolume, scan_source_from_payload,
+    SourceRemovalImpact, SourceRemovalMode, SourceVolume, scan_request_from_payload,
+    scan_source_from_payload,
 };
 pub use views::{
     AssetDetail, Dashboard, IndexingProgress, LocationAvailability, LocationView, QueueDepth,

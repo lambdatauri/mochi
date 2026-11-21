@@ -12,6 +12,8 @@ TIFF exports are now indexed as processed images in their own **Processed** sect
 
 A tile's right-click menu can now open the image, or the selection, in Lightroom Classic or LightCraft, into an **Opened from Mochi** collection or album (ADR 0035). Not yet tried against a live editor.
 
+**Import library** in Settings replaces the library with an export, re-encoding its paths when it comes from another system, and **Quick rescan** in Folders reuses hashes by path, size, and modification time on any disk (ADR 0036). Not yet tried by moving the owner's library to another computer.
+
 Folders on disconnected disks are now detected at startup and every 5 seconds. They are shown as offline, their hashing waits, and they can be re-attached after a drive-letter change or located by hand (ADR 0015).
 
 Mochi is not complete. Remaining work includes app-level inference and user-scoped analysis, editing and search commands and UI, XMP import integration and safe opt-in write-back, cache limits, native platform containment, packaged end-to-end tests, and certified support rows. The detailed inventory and verification results below describe the earlier 2026-09-24 snapshot; read this update for later changes.

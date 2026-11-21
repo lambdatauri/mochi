@@ -65,6 +65,8 @@ pub struct AppState {
     pub(crate) storage: StorageFolders,
     pub(crate) storage_control: Arc<crate::storage::StorageControl>,
     pub(crate) legacy_folders: crate::legacy_folders::LegacyStatus,
+    /// What a library import applied at this start did (ADR 0036).
+    pub(crate) library_import: crate::library_import::ImportStatus,
     /// Bounds hashing; Settings changes it while jobs run.
     pub(crate) work_limiter: Arc<WorkLimiter>,
     pub(crate) hash_throughput: Arc<HashThroughput>,
@@ -309,6 +311,19 @@ async fn rescan_source(state: State<'_, AppState>, id: String) -> CommandResult<
     state
         .sources
         .rescan(id)
+        .await
+        .map(|_| ())
+        .map_err(|_| "could not schedule the scan".to_owned())
+}
+
+/// Rescan a folder, reusing each recorded hash whose file still has the
+/// same relative path, size, and modification time (ADR 0036).
+#[tauri::command]
+async fn quick_rescan_source(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    let id = parse_id(&id)?;
+    state
+        .sources
+        .quick_rescan(id)
         .await
         .map(|_| ())
         .map_err(|_| "could not schedule the scan".to_owned())
@@ -595,11 +610,28 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "Mochi starting");
     std::fs::create_dir_all(paths.data_dir())?;
     let database_path = paths.data_dir().join("library.sqlite");
-    let mut database = Database::open(&database_path)?;
+    let library_import = crate::library_import::ImportStatus::default();
+    let swapped = crate::library_import::swap_in_pending(paths.data_dir(), &library_import);
+    let mut database = match (Database::open(&database_path), &swapped) {
+        (Ok(database), _) => database,
+        // The imported library does not open here: put the previous one back.
+        (Err(error), Some(swapped)) => {
+            tracing::error!(%error, "the imported library could not be opened; restoring");
+            crate::library_import::restore(paths.data_dir(), swapped.backup());
+            library_import.set_failed();
+            Database::open(&database_path)?
+        }
+        (Err(error), None) => return Err(error.into()),
+    };
     legacy.finish(&mut database);
     let legacy_folders = legacy.status;
     let storage = storage_folders(&database, &paths);
     std::fs::create_dir_all(&storage.cache.path)?;
+    if let Some(swapped) = swapped
+        && !library_import.has_failed()
+    {
+        swapped.finish(&mut database, &storage.cache.path, &library_import);
+    }
     let hash_streams = database
         .settings()
         .map_or(None, |settings| settings.hash_streams);
@@ -795,6 +827,7 @@ fn start(app: &AppHandle) -> Result<AppState, Box<dyn std::error::Error>> {
         work_limiter,
         hash_throughput,
         legacy_folders,
+        library_import,
         sources,
         availability,
         pending_locations: Arc::default(),
@@ -929,12 +962,17 @@ pub fn run() {
             locate_source,
             confirm_locate_source,
             rescan_source,
+            quick_rescan_source,
             set_source_indexing_paused,
             get_source_removal_impact,
             remove_source,
             get_asset,
             get_system_accent,
             crate::legacy_folders::get_legacy_folders,
+            crate::library_import::import_library,
+            crate::library_import::cancel_library_import,
+            crate::library_import::restart_for_library_import,
+            crate::library_import::take_library_import,
             crate::legacy_folders::rename_legacy_folders,
             commands::list_assets,
             commands::get_library_facets,

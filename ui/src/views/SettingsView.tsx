@@ -6,6 +6,7 @@ import type { AiSetupResultDto } from "../bindings/AiSetupResultDto";
 import type { AnalysisPluginDto } from "../bindings/AnalysisPluginDto";
 import type { BackendOptionDto } from "../bindings/BackendOptionDto";
 import type { HashingSettingsDto } from "../bindings/HashingSettingsDto";
+import type { LibraryImportStagedDto } from "../bindings/LibraryImportStagedDto";
 import type { ModelProfileDto } from "../bindings/ModelProfileDto";
 import type { RequiredFileDto } from "../bindings/RequiredFileDto";
 import type { StorageDto } from "../bindings/StorageDto";
@@ -564,6 +565,7 @@ function StorageSection() {
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState<"confirm" | "choosing" | LibraryImportStagedDto | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -600,6 +602,23 @@ function StorageSection() {
     }
   };
 
+  const chooseImport = async () => {
+    setImporting("choosing");
+    setError(null);
+    try {
+      const staged = await api.importLibrary();
+      setImporting(staged ?? "confirm");
+    } catch (reason) {
+      setError(errorMessage(reason));
+      setImporting(null);
+    }
+  };
+  const cancelImport = async () => {
+    const staged = importing !== null && typeof importing === "object";
+    setImporting(null);
+    if (staged) await api.cancelLibraryImport().catch((reason: unknown) => setError(errorMessage(reason)));
+  };
+
   const busy = checking || moving?.running === true;
   return <>
     <section className="settings-section" aria-labelledby="storage-title">
@@ -629,8 +648,43 @@ function StorageSection() {
       <div className="settings-actions">
         <button type="button" disabled={exporting} onClick={() => void exportLibrary()}>
           {exporting ? "Exporting…" : "Export library…"}</button>
+        <button type="button" disabled={importing !== null || busy} onClick={() => setImporting("confirm")}>
+          Import library…</button>
       </div>
     </section>
+    {importing !== null && <Dialog title="Import a library"
+      onClose={() => { if (importing !== "choosing") void cancelImport(); }}>
+      {typeof importing === "object" ? <>
+        <p>
+          The export holds {plural(importing.images, "image")} in {plural(importing.folders, "folder")}.
+          Restart Mochi to replace this library with it. The current library is backed up first,
+          in the data folder's backups.
+        </p>
+        <div className="dialog-actions">
+          <button type="button" onClick={() => void cancelImport()}>Cancel</button>
+          <button type="button" className="primary"
+            onClick={() => void api.restartForLibraryImport().catch((reason: unknown) => {
+              setError(errorMessage(reason)); setImporting(null);
+            })}>Restart and import</button>
+        </div>
+      </> : <>
+        <p>
+          Replace this library with one exported from Mochi, for example on another computer. Its
+          images, edits, tags, groups, and AI results come along; this library is backed up first.
+        </p>
+        <p className="muted">
+          Previews are made again on this computer. Folders from another computer show as
+          offline: use <strong>Locate folder…</strong> in Folders for each one, and unchanged files
+          are found by path, size, and date without being read again.
+        </p>
+        <div className="dialog-actions">
+          <button type="button" onClick={() => setImporting(null)} disabled={importing === "choosing"}>Cancel</button>
+          <button type="button" className="primary" disabled={importing === "choosing"}
+            onClick={() => void chooseImport()}>
+            {importing === "choosing" ? "Checking…" : "Choose export…"}</button>
+        </div>
+      </>}
+    </Dialog>}
     {plan !== null && <MoveDialog plan={plan} onClose={() => setPlan(null)}
       onStarted={() => setPlan(null)} />}
   </>;

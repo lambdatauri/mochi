@@ -12,8 +12,8 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use mochi_core::{
-    ContentHasher, EntryClassifier, FileIdentityProvider, HashRequest, HashedLocation,
-    LocationRepository, PathCodec, ScanSummary,
+    ContentHasher, EntryClassifier, FileIdentityProvider, FileLocatorFingerprint, HashRequest,
+    HashedLocation, LocationRepository, PathCodec, ScanSummary,
 };
 use thiserror::Error;
 use uuid::Uuid;
@@ -74,6 +74,10 @@ where
     pub cancel: &'a AtomicBool,
     /// Queue time for hashing jobs, in the job queue's clock.
     pub now: i64,
+    /// Quick rescan: on any disk, reuse the hash already recorded at the
+    /// same relative path while size and modification time match, instead
+    /// of only where file IDs are untrusted (ADR 0036).
+    pub quick: bool,
 }
 
 pub fn reconcile_source<R, I, C, P>(
@@ -94,6 +98,7 @@ where
         codec,
         cancel,
         now,
+        quick,
     } = scan;
     if !root.is_dir() {
         repository
@@ -128,14 +133,26 @@ where
             }
         };
         if let Some(fingerprint) = &fingerprint {
-            let reusable = if fingerprint.identity.is_some() {
-                repository.reusable_hash(fingerprint)
-            } else if fingerprint.reuse_by_path {
-                repository.reusable_hash_at_path(source_id, &relative_path, fingerprint)
+            let mut reusable = if fingerprint.identity.is_some() {
+                repository
+                    .reusable_hash(fingerprint)
+                    .map_err(repository_error)?
             } else {
-                Ok(None)
+                None
+            };
+            if reusable.is_none()
+                && (quick || (fingerprint.identity.is_none() && fingerprint.reuse_by_path))
+            {
+                // A quick rescan trusts path, size, and modification time
+                // even where file IDs would otherwise decide.
+                let by_path = FileLocatorFingerprint {
+                    reuse_by_path: fingerprint.reuse_by_path || quick,
+                    ..fingerprint.clone()
+                };
+                reusable = repository
+                    .reusable_hash_at_path(source_id, &relative_path, &by_path)
+                    .map_err(repository_error)?;
             }
-            .map_err(repository_error)?;
             if let Some(hash) = reusable {
                 repository
                     .register_hashed_location(&HashedLocation {

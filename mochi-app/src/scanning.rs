@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use mochi_db::{DatabaseWriter, DbError, SourceVolume, WriterError, scan_source_from_payload};
+use mochi_db::{DatabaseWriter, DbError, SourceVolume, WriterError, scan_request_from_payload};
 use mochi_indexer::{ReconcileError, ReconcileOutcome, SourceScan, reconcile_source};
 use mochi_jobs::{Clock, JobContext, JobHandler, JobOutcome, JobWaker};
 use mochi_platform::{
@@ -53,7 +53,8 @@ impl ScanJobHandler {
 
 impl JobHandler for ScanJobHandler {
     fn run(&self, context: &JobContext) -> JobOutcome {
-        let Ok(source_id) = scan_source_from_payload(&context.claim().payload_json) else {
+        let Ok((source_id, quick)) = scan_request_from_payload(&context.claim().payload_json)
+        else {
             return JobOutcome::Failed("invalid source scan job".to_owned());
         };
         // Paused after the claim; the claim query skips it from now on.
@@ -86,6 +87,7 @@ impl JobHandler for ScanJobHandler {
             codec: &NativePathCodec,
             cancel: context.cancel_flag(),
             now: self.clock.now(),
+            quick,
         });
         match outcome {
             Ok(outcome) => {
@@ -97,6 +99,7 @@ impl JobHandler for ScanJobHandler {
                         queued = counts.queued_hashes,
                         missing = summary.missing_locations,
                         orphaned = summary.orphaned_assets,
+                        quick,
                         "source scan completed"
                     ),
                     // Nothing was marked missing; the next complete scan reconciles.

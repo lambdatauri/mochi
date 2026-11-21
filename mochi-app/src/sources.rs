@@ -253,8 +253,23 @@ impl SourceService {
                 .await??;
         }
         tracing::info!(%source_id, matched = found.matched, sampled = found.sampled, "source relocated");
-        self.rescan(source_id).await?;
+        // Locations are kept relative to the root, so unchanged files are
+        // found by path, size, and time even where file IDs differ now.
+        self.quick_rescan(source_id).await?;
         Ok(found)
+    }
+
+    /// Schedule a quick reconciliation of `source_id`, which reuses a
+    /// recorded hash whenever path, size, and modification time match
+    /// (ADR 0036).
+    pub async fn quick_rescan(&self, source_id: Uuid) -> Result<Uuid, WriterError> {
+        let now = self.clock.now();
+        let job = self
+            .writer
+            .call(move |db| db.enqueue_quick_source_scan(source_id, now))
+            .await??;
+        self.waker.wake();
+        Ok(job)
     }
 
     /// Schedule a reconciliation of `source_id`.

@@ -1709,6 +1709,49 @@ dto! {
 }
 
 dto! {
+    /// An exported library checked and staged to replace this one when Mochi
+    /// restarts (ADR 0036).
+    pub struct LibraryImportStagedDto {
+        #[ts(type = "number")]
+        pub images: u64,
+        #[ts(type = "number")]
+        pub folders: u64,
+    }
+}
+
+dto! {
+    /// What the library import applied at this start did (ADR 0036).
+    pub struct LibraryImportedDto {
+        /// The import was not applied; the previous library is in use.
+        pub failed: bool,
+        #[ts(type = "number")]
+        pub folders: u64,
+        /// The library came from another kind of system; its folders must
+        /// be located again.
+        pub other_system: bool,
+        /// Files whose paths this system cannot name; they turn up missing.
+        #[ts(type = "number")]
+        pub unconvertible_paths: u64,
+        /// Images whose previews are not on this computer; a rescan of their
+        /// folders makes them again.
+        #[ts(type = "number")]
+        pub missing_previews: u64,
+    }
+}
+
+impl LibraryImportedDto {
+    pub(crate) const fn failed() -> Self {
+        Self {
+            failed: true,
+            folders: 0,
+            other_system: false,
+            unconvertible_paths: 0,
+            missing_previews: 0,
+        }
+    }
+}
+
+dto! {
     pub struct ExportedDatabaseDto {
         pub path: String,
         #[ts(type = "number")]
