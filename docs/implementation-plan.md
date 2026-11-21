@@ -64,6 +64,8 @@ Groups can also be opened in Lightroom Classic by reference through Mochi's own 
 
 Groups can likewise be opened in LightCraft, an open-source editor with its own catalog (ADR 0033). Mochi starts LightCraft on its own library (`Pictures/Mochi LightCraft Library`, without demo photos) with its local control channel on a loopback port and asks it to add the originals in place (`library.import`, `mode: "add"`) into an album named after the group inside a `Mochi` album folder; photographs LightCraft already has join the album. Mochi never reads or writes LightCraft's catalog files and never copies originals.
 
+Images chosen in a library grid can be opened in either editor the same way from a tile's right-click menu, into a collection or album named **Opened from Mochi** inside the same `Mochi` set or folder (ADR 0035).
+
 ## 2. Application architecture
 
 ### 2.1 Workspace layout
@@ -194,8 +196,8 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `list_groups`, `get_group`, `create_group`, `rename_group`, `delete_group`, `add_to_group`, `remove_from_group`, `set_group_tags`
 - `get_system_capabilities`
 - `get_storage`, `plan_storage_move`, `start_storage_move`, `cancel_storage_move`, `export_database`
-- `get_lightroom_plugin`, `install_lightroom_plugin`, `remove_lightroom_plugin`, `open_group_in_lightroom` (ADR 0030)
-- `get_lightcraft`, `open_group_in_lightcraft`, `cancel_lightcraft_handoff` (ADR 0033)
+- `get_lightroom_plugin`, `install_lightroom_plugin`, `remove_lightroom_plugin`, `open_group_in_lightroom` (ADR 0030), `open_assets_in_lightroom` (ADR 0035)
+- `get_lightcraft`, `open_group_in_lightcraft`, `cancel_lightcraft_handoff` (ADR 0033), `open_assets_in_lightcraft` (ADR 0035)
 - `set_description`
 - `revert_description`
 - `edit_asset_tags`
@@ -241,9 +243,9 @@ Principal tables:
   - Source path, canonical path, platform volume identity, availability, XMP write-back setting, AI analysis mode (`manual` or `automatic`), scan generation, and timestamps.
 - `content_assets`
   - Logical image ID, BLAKE3 digest, byte length, discovery time, RAW metadata, and aggregate availability.
+  - Media kind (`raw` or `processed`, from the first registering location's extension) and `taken_at`, the capture time or else the original's modification time, which orders the Processed section (ADR 0034).
   - Unique constraint on `(hash_algorithm, content_hash, byte_length)`.
 - `file_locations`
-  - Media kind (`raw` or `processed`, from the first registering location's extension) and `taken_at`, the capture time or else the original's modification time, which orders the Processed section (ADR 0034).
   - Logical asset, source, relative/canonical path, file identity, size, timestamps, last-seen generation, availability, and sidecar path.
 - `location_hash_cache`
   - Platform file identity, size, modification time, content hash, and verification time.
@@ -439,9 +441,9 @@ For each unique content asset:
 7. Write to a temporary file, calculate SHA-256, and atomically move it into the cache.
 8. Generate a grid thumbnail at a 320-pixel long edge from the same decoded image and store it alongside the preview.
 
-Preview cache keys contain the content hash and preview-generator version. If one duplicate location is offline or corrupt, retry from another location with the same hash.
-
 Processed images (TIFF, ADR 0034) skip LibRaw: the same worker decodes the full image with a pure-Rust TIFF decoder under the same limits, reads EXIF for capture metadata and orientation, and continues from step 5. The request names the kind, decided by the copy's extension, and the preview origin is `decoded`.
+
+Preview cache keys contain the content hash and preview-generator version. If one duplicate location is offline or corrupt, retry from another location with the same hash.
 
 Preview workers take slots from the background budget shared with hashing (§3.2) and count toward the per-volume read limits. They are also capped at one per 512 MB of available memory (ADR 0028). Enforce per-file time and memory limits, and restart a worker after a native crash without terminating the UI.
 
@@ -698,7 +700,7 @@ Library:
 - Dynamic facets built from the indexed data, grouped as Date (capture year and month, camera clock), Camera (model, lens), Exposure (ISO, aperture, focal-length buckets), Tags, and Categories. Values are OR-ed within a facet and AND-ed across facets; each count reflects all active filters, including the facet's own selection, and values with no matches are hidden unless selected. Active filters show as removable chips (ADR 0008). Counts are served from a disposable in-memory projection rebuilt from SQLite, and the panel dims while counts for a new selection are pending (ADR 0013).
 - A checkbox on each tile for multi-selection, with **Create group** and **Add to group** in the selection bar.
 - Multi-selection with an **Analyze** action and a folder tree with **Analyze folder**.
-- A right-click menu on each tile, also opened with the menu key, offers **Open details** and **Analyze image**. On a tile inside a multi-photo selection it offers **Analyze N selected images** instead.
+- A right-click menu on each tile, also opened with the menu key, offers **Open details** and **Analyze image**. On a tile inside a multi-photo selection it offers **Analyze N selected images** instead. Where the group buttons would be offered, it also offers **Open in Lightroom Classic** and **Open in LightCraft** (**Open N images in …** for a selection), which hand the images to the editor by reference into its **Opened from Mochi** collection or album (ADR 0035).
 - **Select all matching** extends a selection to the current search and filters without loading every ID into the UI.
 - Bulk action bar: **Add tags**, **Remove tags** (lists tags in the selection with counts), **Set categories**, **Analyze missing**, **Re-analyze**, **Clear description overrides**, and **Undo last bulk edit**. Every bulk action shows affected images and, when write-back applies, affected sidecars before confirmation.
 - Filters for edited by me, unanalyzed, older-model analysis, has hidden tags, and tag origin.

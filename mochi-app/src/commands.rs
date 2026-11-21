@@ -107,7 +107,7 @@ pub(crate) fn asset_cursor(cursor: Option<CursorDto>) -> CommandResult<Option<As
         .transpose()
 }
 
-fn asset_ids(ids: &[String]) -> CommandResult<Vec<Uuid>> {
+pub(crate) fn asset_ids(ids: &[String]) -> CommandResult<Vec<Uuid>> {
     if ids.len() > MAX_GROUP_ASSETS {
         return Err("Too many images for one request.".to_owned());
     }

@@ -92,6 +92,11 @@ export const api = {
   lightcraft: () => invoke<LightcraftDto>("get_lightcraft"),
   openGroupInLightcraft: (id: string) =>
     invoke<OpenedInLightcraftDto>("open_group_in_lightcraft", { id }),
+  /** Images chosen in the library; progress events carry `request`. */
+  openAssetsInLightcraft: (ids: string[], request: string) =>
+    invoke<OpenedInLightcraftDto>("open_assets_in_lightcraft", { ids, request }),
+  openAssetsInLightroom: (ids: string[]) =>
+    invoke<OpenedInLightroomDto>("open_assets_in_lightroom", { ids }),
   cancelLightcraftHandoff: () => invoke<null>("cancel_lightcraft_handoff"),
   duplicates: (after: CursorDto | null) =>
     invoke<DuplicatePageDto>("list_duplicates", { after, limit: PAGE_SIZE }),

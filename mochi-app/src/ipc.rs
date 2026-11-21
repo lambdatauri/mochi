@@ -1676,6 +1676,8 @@ dto! {
 dto! {
     /// How far a LightCraft handoff has got (`lightcraft-progress`).
     pub struct LightcraftProgressDto {
+        /// The group sent, or the request id the interface gave for images
+        /// chosen in the library.
         pub group_id: String,
         /// Files LightCraft has handled.
         #[ts(type = "number")]

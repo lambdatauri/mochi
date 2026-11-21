@@ -10,6 +10,8 @@ Since the snapshot below, migration 0008 and Rust services for immutable analyse
 
 TIFF exports are now indexed as processed images in their own **Processed** section, ordered by capture time, newest first (ADR 0034, migration 0020). The preview worker decodes them without LibRaw. No owner TIFF corpus has been run yet.
 
+A tile's right-click menu can now open the image, or the selection, in Lightroom Classic or LightCraft, into an **Opened from Mochi** collection or album (ADR 0035). Not yet tried against a live editor.
+
 Folders on disconnected disks are now detected at startup and every 5 seconds. They are shown as offline, their hashing waits, and they can be re-attached after a drive-letter change or located by hand (ADR 0015).
 
 Mochi is not complete. Remaining work includes app-level inference and user-scoped analysis, editing and search commands and UI, XMP import integration and safe opt-in write-back, cache limits, native platform containment, packaged end-to-end tests, and certified support rows. The detailed inventory and verification results below describe the earlier 2026-09-24 snapshot; read this update for later changes.

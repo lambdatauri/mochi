@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex};
 
 use mochi_core::PathCodec;
 use mochi_core::handoff::{
-    GROUP_INDEX_FILE, GroupIndex, HandoffPhoto, IndexedGroup, LightroomHandoff,
+    CHOSEN_IMAGES_COLLECTION, GROUP_INDEX_FILE, GroupIndex, HandoffPhoto, IndexedGroup,
+    LightroomHandoff,
 };
 use mochi_db::{GroupHandoff, GroupIndexEntry, HandoffLocation, LightroomWine, ReadPool};
 use mochi_platform::{
@@ -29,6 +30,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
+use crate::commands::asset_ids;
 use crate::ipc::{
     LightroomPluginDto, LightroomPluginStatusDto, LightroomWineDto, LightroomWineFoundDto,
     OpenedInLightroomDto,
@@ -659,36 +661,67 @@ pub async fn open_group_in_lightroom(
     id: String,
 ) -> CommandResult<OpenedInLightroomDto> {
     let group_id = parse_id(&id)?;
-    let handoff_folder = handoff_dir(&state.storage.data_dir);
-    let (host, _) = current_host(&state).await?;
-    let installed = {
-        let (host, handoff_folder) = (host.clone(), handoff_folder.clone());
-        blocking(move || plugin_status(&*host, &handoff_folder)).await?
-    };
-    match installed {
-        PluginStatus::Installed => {}
-        PluginStatus::Outdated => {
-            return Err(
-                "Update the Lightroom Classic plug-in in Settings, then restart Lightroom Classic."
-                    .to_owned(),
-            );
-        }
-        PluginStatus::Unsupported => {
-            return Err("Lightroom Classic does not run on this system.".to_owned());
-        }
-        PluginStatus::NotDetected | PluginStatus::NotInstalled => {
-            return Err("Install the Lightroom Classic plug-in in Settings first.".to_owned());
-        }
-    }
+    let host = ready_host(&state).await?;
     let group = read(&state, move |reader| reader.group_handoff(group_id))
         .await
         .map_err(|_| "This group no longer exists.".to_owned())?;
+    send(&state, host, group_id, group, "this group's").await
+}
+
+/// Send images chosen in the library to Lightroom Classic, into the
+/// `Opened from Mochi` collection, and start it.
+#[tauri::command]
+pub async fn open_assets_in_lightroom(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> CommandResult<OpenedInLightroomDto> {
+    let ids = asset_ids(&ids)?;
+    let host = ready_host(&state).await?;
+    let images = read(&state, move |reader| {
+        reader.assets_handoff(&ids, CHOSEN_IMAGES_COLLECTION)
+    })
+    .await?;
+    // A request id of its own keeps each request in its own file, so one
+    // sent while another is pending does not replace it.
+    send(&state, host, Uuid::new_v4(), images, "these").await
+}
+
+/// The Lightroom Classic in use, once its plug-in is installed and current.
+async fn ready_host(state: &State<'_, AppState>) -> CommandResult<Arc<dyn LightroomClassicHost>> {
+    let handoff_folder = handoff_dir(&state.storage.data_dir);
+    let (host, _) = current_host(state).await?;
+    let installed = {
+        let host = host.clone();
+        blocking(move || plugin_status(&*host, &handoff_folder)).await?
+    };
+    match installed {
+        PluginStatus::Installed => Ok(host),
+        PluginStatus::Outdated => Err(
+            "Update the Lightroom Classic plug-in in Settings, then restart Lightroom Classic."
+                .to_owned(),
+        ),
+        PluginStatus::Unsupported => {
+            Err("Lightroom Classic does not run on this system.".to_owned())
+        }
+        PluginStatus::NotDetected | PluginStatus::NotInstalled => {
+            Err("Install the Lightroom Classic plug-in in Settings first.".to_owned())
+        }
+    }
+}
+
+async fn send(
+    state: &State<'_, AppState>,
+    host: Arc<dyn LightroomClassicHost>,
+    group_id: Uuid,
+    group: GroupHandoff,
+    whose: &str,
+) -> CommandResult<OpenedInLightroomDto> {
+    let handoff_folder = handoff_dir(&state.storage.data_dir);
     let (handoff, outcome) = build_handoff(&*host, group_id, group);
     if handoff.photos.is_empty() {
-        return Err(
-            "None of this group's images are available. Connect their folders and try again."
-                .to_owned(),
-        );
+        return Err(format!(
+            "None of {whose} images are available. Connect their folders and try again."
+        ));
     }
     let launched = blocking(move || -> io::Result<bool> {
         write_handoff(&handoff_folder, &handoff)?;
@@ -703,7 +736,7 @@ pub async fn open_group_in_lightroom(
     .await?
     .map_err(|error| {
         tracing::warn!(kind = ?error.kind(), "Lightroom handoff could not be written");
-        "The group could not be sent to Lightroom Classic.".to_owned()
+        "The images could not be sent to Lightroom Classic.".to_owned()
     })?;
     Ok(OpenedInLightroomDto {
         sent: outcome.sent,

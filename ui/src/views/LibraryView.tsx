@@ -12,6 +12,7 @@ import { ResizeHandle } from "../components/ResizeHandle";
 import { TagInput } from "../components/TagInput";
 import { useToast } from "../components/Toast";
 import { assetMenuItems, useAnalyze } from "../useAnalyze";
+import { useOpenInEditor } from "../useOpenInEditor";
 import { emptyFilter, filterChips, isFilterEmpty, toggleFilterValue, type FilterField } from "../filters";
 import { formatCount, plural } from "../format";
 import { FILTER_PANE, TILE_SIZE, usePaneWidth } from "../layout";
@@ -120,6 +121,7 @@ export function LibraryView({
 }) {
   const { showToast } = useToast();
   const { analyze, pending: analyzing } = useAnalyze(onOpenActivity);
+  const openIn = useOpenInEditor();
   const [filter, setFilter] = useState(initialFilter);
   const [searchText, setSearchText] = useState(initialFilter.query ?? "");
   const [facets, setFacets] = useState<LibraryFacetsDto | null>(null);
@@ -192,11 +194,11 @@ export function LibraryView({
       { shift: modifiers.shiftKey }));
   }, [assets]);
 
-  const chips = useMemo(() => filterChips(filter, facets, groupName), [filter, facets, groupName]);
-  const clearSelection = () => setSelection(emptySelection());
   const processed = filter.kind === "processed";
   const imageCount = dashboard === null ? null : processed ? dashboard.processedImages
     : filter.kind === "raw" ? dashboard.uniqueImages - dashboard.processedImages : dashboard.uniqueImages;
+  const chips = useMemo(() => filterChips(filter, facets, groupName), [filter, facets, groupName]);
+  const clearSelection = () => setSelection(emptySelection());
   const openAdd = async () => {
     setDialog("add"); setFormError(null);
     try {
@@ -285,12 +287,10 @@ export function LibraryView({
         onVisibleRange={onVisibleRange} activeId={activeId}
         onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle} resetKey={filter} tileSize={tileSize}
         contextMenu={(asset) => assetMenuItems({
-          asset, selectedIds, analyzing, onOpen: setActiveId, analyze, onSelectionAnalyzed: clearSelection,
+          asset, selectedIds, analyzing, onOpen: setActiveId, analyze, onSelectionAnalyzed: clearSelection, openIn,
         })}
         empty={loading || error || !isFilterEmpty(filter) ? <p className="muted">{loading ? "Loading…"
           : error ? "Images could not be loaded." : "No images match your filters."}</p>
-          : <div className="empty">
-            <h2>Your library is empty</h2>
           : processed ? <div className="empty">
             <h2>No processed images yet</h2>
             <p>TIFF files (.tif, .tiff) in your folders appear here, newest capture first.</p>
@@ -298,6 +298,8 @@ export function LibraryView({
               <button type="button" onClick={onOpenFolders}>Manage folders</button>
             </div>
           </div>
+          : <div className="empty">
+            <h2>Your library is empty</h2>
             <p>Add a photo folder and Mochi will index its images here.</p>
             <div className="empty-actions">
               <button type="button" onClick={onOpenFolders}>Add folder</button>
