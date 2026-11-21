@@ -9,14 +9,16 @@ use uuid::Uuid;
 use crate::browse::{LibraryAsset, library_assets};
 use crate::{DbError, PooledReader};
 
-/// Capture metadata of every browsable image that has a capture time.
+/// Capture metadata of every browsable RAW image that has a capture time.
+/// Processed images are exports of a capture, not frames of a burst, so they
+/// are left out (ADR 0034).
 fn sequence_frames(connection: &Connection) -> Result<Vec<SequenceFrame>, DbError> {
     let mut statement = connection.prepare_cached(
         "SELECT m.asset_id, \
          NULLIF(TRIM(COALESCE(m.camera_make, '') || ' ' || COALESCE(m.camera_model, '')), ''), \
          m.lens, m.focal_length_mm, m.captured_at, m.shutter_seconds \
-         FROM asset_raw_metadata m \
-         WHERE m.captured_at IS NOT NULL AND EXISTS (SELECT 1 FROM file_locations l \
+         FROM asset_raw_metadata m JOIN content_assets a ON a.id = m.asset_id \
+         WHERE m.captured_at IS NOT NULL AND a.media_kind = 'raw' AND EXISTS (SELECT 1 FROM file_locations l \
           WHERE l.asset_id = m.asset_id AND l.availability != 'missing')",
     )?;
     let rows = statement.query_map([], |row| {
@@ -78,8 +80,10 @@ mod tests {
         let source = db.add_source(&key("/photos"), "/photos").unwrap();
         let timed = register(&mut db, source, "a.arw", 1, 0);
         let untimed = register(&mut db, source, "b.arw", 2, 0);
+        let export = register(&mut db, source, "a-edit.tif", 3, 0);
         capture(&db, timed, Some(1_000));
         capture(&db, untimed, None);
+        capture(&db, export, Some(1_000));
         let frames = sequence_frames(&db.connection).unwrap();
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].asset_id, timed);

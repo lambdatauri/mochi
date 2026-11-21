@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::PathKey;
+use crate::{MediaKind, PathKey};
 
 /// Bump whenever preview bytes for the same RAW could change, so cached
 /// previews are regenerated under a new key.
@@ -60,8 +60,12 @@ impl PreviewFormat {
 #[serde(deny_unknown_fields)]
 pub struct PreviewRequest {
     pub id: u64,
-    /// The original RAW, opened read-only.
+    /// The original, opened read-only.
     pub source: PathKey,
+    /// How to decode the original: LibRaw for RAW files, a direct decoder
+    /// for processed images (ADR 0034). Absent means RAW.
+    #[serde(default)]
+    pub kind: MediaKind,
     /// Temporary files the worker creates; they must not exist yet. The
     /// supervisor verifies them and moves them into the cache.
     pub preview_output: PathKey,
@@ -138,6 +142,8 @@ pub enum PreviewOrigin {
     Embedded,
     /// Half-resolution demosaic with camera white balance.
     HalfSizeDemosaic,
+    /// The full image of a processed file, decoded directly (ADR 0034).
+    Decoded,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -231,13 +237,14 @@ mod tests {
         PreviewRequest, PreviewResponse, PreviewResult, RawMetadata, TranscodeRequest,
         WorkerRequest,
     };
-    use crate::PathKey;
+    use crate::{MediaKind, PathKey};
 
     #[test]
     fn protocol_messages_round_trip_as_single_json_lines() {
         let request = PreviewRequest {
             id: 7,
-            source: PathKey::from_bytes(b"/photos/a.cr3".to_vec()),
+            source: PathKey::from_bytes(b"/photos/a.tif".to_vec()),
+            kind: MediaKind::Processed,
             preview_output: PathKey::from_bytes(b"/cache/tmp/p".to_vec()),
             thumbnail_output: PathKey::from_bytes(b"/cache/tmp/t".to_vec()),
         };
@@ -271,6 +278,11 @@ mod tests {
             response
         );
         assert!(serde_json::from_str::<PreviewRequest>(r#"{"id":1,"extra":true}"#).is_err());
+        // Requests from before ADR 0034 carry no kind and mean RAW.
+        let mut value = serde_json::to_value(&request).unwrap();
+        value.as_object_mut().unwrap().remove("kind");
+        let legacy: PreviewRequest = serde_json::from_value(value).unwrap();
+        assert_eq!(legacy.kind, MediaKind::Raw);
     }
 
     #[test]
@@ -279,6 +291,7 @@ mod tests {
         let generate = WorkerRequest::Generate(PreviewRequest {
             id: 1,
             source: key("/a.cr3"),
+            kind: MediaKind::Raw,
             preview_output: key("/p"),
             thumbnail_output: key("/t"),
         });

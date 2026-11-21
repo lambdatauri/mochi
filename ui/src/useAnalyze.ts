@@ -64,13 +64,15 @@ export function analysisMessage(request: AnalysisRequestDto): string {
  * selection acts on the whole selection, as file managers do; otherwise it
  * acts on that photo alone.
  */
-export function assetMenuItems({ asset, selectedIds, analyzing, onOpen, analyze, onSelectionAnalyzed }: {
+export function assetMenuItems({ asset, selectedIds, analyzing, onOpen, analyze, onSelectionAnalyzed, openIn }: {
   asset: AssetTileDto;
   selectedIds: ReadonlySet<string>;
   analyzing: boolean;
   onOpen: (id: string) => void;
   analyze: (scope: AnalysisScopeDto) => Promise<boolean>;
   onSelectionAnalyzed: () => void;
+  /** Items that hand the images to an external editor. */
+  openIn?: (ids: string[]) => ContextMenuItem[];
 }): ContextMenuItem[] {
   const open = { label: "Open details", onSelect: () => onOpen(asset.id) };
   if (selectedIds.has(asset.id) && selectedIds.size > 1) {
@@ -80,11 +82,11 @@ export function assetMenuItems({ asset, selectedIds, analyzing, onOpen, analyze,
       disabled: analyzing,
       onSelect: () => void analyze({ kind: "assets", assetIds: ids })
         .then((queued) => { if (queued) onSelectionAnalyzed(); }),
-    }];
+    }, ...(openIn?.(ids) ?? [])];
   }
   return [open, {
     label: "Analyze image",
     disabled: analyzing,
     onSelect: () => void analyze({ kind: "assets", assetIds: [asset.id] }),
-  }];
+  }, ...(openIn?.([asset.id]) ?? [])];
 }

@@ -2,7 +2,7 @@
 
 **Find and organize your RAW photos with local AI.**
 
-Mochi is a desktop photography library manager built with Rust, Tauri, and React. It indexes RAW and DNG files, generates previews, and uses local image analysis to make your library searchable without changing your original photos.
+Mochi is a desktop photography library manager built with Rust, Tauri, and React. It indexes RAW and DNG files, plus TIFF exports in a separate Processed section, generates previews, and uses local image analysis to make your library searchable without changing your original photos.
 
 ## Features
 
@@ -20,7 +20,7 @@ Mochi is under active development. The current application version is **0.5.0**,
 
 Packaging and end-to-end smoke tests are required before a platform or inference backend is certified. CUDA feasibility results apply to the tested configuration; CPU remains a quality-unverified fallback. The original inference quality gate used JPEG previews, so the newer WebP pipeline needs a quality recheck before release certification.
 
-The MVP focuses on proprietary RAW and DNG files. JPEG, HEIC, and TIFF indexing, semantic search, face recognition, RAW editing, and cloud inference are outside its scope. Lightroom metadata interoperability is designed around XMP only; a group can also be opened in Lightroom Classic as a collection, by reference, through Mochi's opt-in plug-in (ADR 0030). XMP import code exists, while complete application integration and safe opt-in sidecar write-back remain development work.
+The MVP focuses on proprietary RAW and DNG files, with TIFF exports tracked as processed images (ADR 0034). JPEG and HEIC indexing, semantic search, face recognition, RAW editing, and cloud inference are outside its scope. Lightroom metadata interoperability is designed around XMP only; a group can also be opened in Lightroom Classic as a collection, by reference, through Mochi's opt-in plug-in (ADR 0030). XMP import code exists, while complete application integration and safe opt-in sidecar write-back remain development work.
 
 ## Privacy and original files
 

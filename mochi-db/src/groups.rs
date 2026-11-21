@@ -301,12 +301,22 @@ pub(crate) fn group_handoff(connection: &Connection, id: Uuid) -> Result<GroupHa
          WHERE m.group_id = ?1 \
          ORDER BY m.added_at, m.asset_id, s.display_path, l.relative_display_path",
     )?;
-    type Row = (String, Option<bool>, Option<Vec<u8>>, Option<Vec<u8>>);
-    let rows: Vec<Row> = statement
-        .query_map([id.to_string()], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })?
+    let rows: Vec<HandoffRow> = statement
+        .query_map([id.to_string()], handoff_row)?
         .collect::<Result<_, _>>()?;
+    handoff_from_rows(name, &rows)
+}
+
+/// An image, whether its copy is readable (`None` without a retained copy),
+/// and that copy's folder and relative path.
+type HandoffRow = (String, Option<bool>, Option<Vec<u8>>, Option<Vec<u8>>);
+
+fn handoff_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<HandoffRow> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+}
+
+/// Rows grouped by image, in order, with each image's readable copies.
+fn handoff_from_rows(name: String, rows: &[HandoffRow]) -> Result<GroupHandoff, DbError> {
     let mut handoff = GroupHandoff {
         name,
         available: Vec::new(),
@@ -346,6 +356,36 @@ pub(crate) fn group_handoff(connection: &Connection, id: Uuid) -> Result<GroupHa
         index = end;
     }
     Ok(handoff)
+}
+
+/// Images chosen in the library, in the order given and without repeats,
+/// handed off under `name` like a group. Copies are ordered as in
+/// `group_handoff`. Unknown images are skipped.
+pub(crate) fn assets_handoff(
+    connection: &Connection,
+    ids: &[Uuid],
+    name: &str,
+) -> Result<GroupHandoff, DbError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT a.id, l.availability = 'online' AND s.availability = 'online', \
+         s.path_key, l.relative_path_key \
+         FROM content_assets a \
+         LEFT JOIN file_locations l ON l.asset_id = a.id AND l.availability != 'missing' \
+         LEFT JOIN library_sources s ON s.id = l.source_id \
+         WHERE a.id = ?1 \
+         ORDER BY s.display_path, l.relative_display_path",
+    )?;
+    let mut seen = std::collections::HashSet::new();
+    let mut rows: Vec<HandoffRow> = Vec::new();
+    for id in ids {
+        if !seen.insert(*id) {
+            continue;
+        }
+        for row in statement.query_map([id.to_string()], handoff_row)? {
+            rows.push(row?);
+        }
+    }
+    handoff_from_rows(name.to_owned(), &rows)
 }
 
 /// Every group with a member that has a known copy, by name, with all of
@@ -407,6 +447,9 @@ impl PooledReader {
     }
     pub fn group_handoff(&self, id: Uuid) -> Result<GroupHandoff, DbError> {
         group_handoff(self, id)
+    }
+    pub fn assets_handoff(&self, ids: &[Uuid], name: &str) -> Result<GroupHandoff, DbError> {
+        assets_handoff(self, ids, name)
     }
     pub fn list_groups(
         &self,
@@ -551,6 +594,44 @@ mod tests {
                 .available
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn chosen_images_hand_off_in_the_order_given_without_repeats() {
+        let mut db = Database::open_in_memory_for_tests();
+        let backup = db.add_source(&key("/backup"), "/backup").unwrap();
+        let photos = db.add_source(&key("/photos"), "/photos").unwrap();
+        let away = db.add_source(&key("/away"), "/away").unwrap();
+        let first = register(&mut db, photos, "z.tif", 1, 0);
+        register(&mut db, backup, "z.tif", 1, 0);
+        let second = register(&mut db, photos, "a.cr3", 2, 0);
+        let offline = register(&mut db, away, "o.cr3", 3, 0);
+        let orphan = register(&mut db, photos, "gone.cr3", 4, 0);
+        db.connection
+            .execute(
+                "UPDATE file_locations SET availability = 'missing' \
+                 WHERE relative_display_path = 'gone.cr3'",
+                [],
+            )
+            .unwrap();
+        db.mark_source_unreachable(away).unwrap();
+
+        let handoff = assets_handoff(
+            &db.connection,
+            &[first, offline, second, first, orphan, Uuid::new_v4()],
+            "Opened from Mochi",
+        )
+        .unwrap();
+        assert_eq!(handoff.name, "Opened from Mochi");
+        assert_eq!((handoff.offline, handoff.missing), (1, 1));
+        let order: Vec<Uuid> = handoff.available.iter().map(|a| a.asset_id).collect();
+        assert_eq!(order, [first, second]);
+        let roots: Vec<&[u8]> = handoff.available[0]
+            .locations
+            .iter()
+            .map(|l| l.source_root.as_bytes())
+            .collect();
+        assert_eq!(roots, [b"/backup".as_slice(), b"/photos".as_slice()]);
     }
 
     #[test]

@@ -234,7 +234,7 @@ export function SourcesView({ dashboard, onShowOrphans }: {
         <div className="empty">
           <h2>Add your photo folders</h2>
           <p>
-            Mochi indexes RAW and DNG files in the folders you choose. It reads your originals but
+            Mochi indexes RAW and DNG files, and TIFF exports, in the folders you choose. It reads your originals but
             never changes them, and everything stays on this computer.
           </p>
           <p className="muted">

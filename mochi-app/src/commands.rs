@@ -75,6 +75,7 @@ impl TryFrom<LibraryFilterDto> for LibraryFilter {
             return Err(INVALID_FILTER.to_owned());
         }
         Ok(Self {
+            kind: filter.kind.map(Into::into),
             include_orphaned: filter.include_orphaned,
             query,
             years: bounded(filter.years)?,
@@ -99,13 +100,14 @@ pub(crate) fn asset_cursor(cursor: Option<CursorDto>) -> CommandResult<Option<As
         .map(|cursor| {
             Ok(AssetCursor {
                 discovered_at: cursor.discovered_at,
+                taken_at: cursor.taken_at,
                 asset_id: parse_id(&cursor.asset_id)?,
             })
         })
         .transpose()
 }
 
-fn asset_ids(ids: &[String]) -> CommandResult<Vec<Uuid>> {
+pub(crate) fn asset_ids(ids: &[String]) -> CommandResult<Vec<Uuid>> {
     if ids.len() > MAX_GROUP_ASSETS {
         return Err("Too many images for one request.".to_owned());
     }

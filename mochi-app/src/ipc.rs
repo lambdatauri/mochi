@@ -80,6 +80,9 @@ dto! {
     pub struct DashboardDto {
         #[ts(type = "number")]
         pub unique_images: u64,
+        /// Unique images in the Processed section; part of `unique_images`.
+        #[ts(type = "number")]
+        pub processed_images: u64,
         #[ts(type = "number")]
         pub file_copies: u64,
         #[ts(type = "number")]
@@ -236,7 +239,29 @@ dto! {
 dto! {
     pub struct CursorDto {
         pub discovered_at: String,
+        /// Capture-time position, used by the Processed section (ADR 0034).
+        #[ts(type = "number")]
+        pub taken_at: i64,
         pub asset_id: String,
+    }
+}
+
+dto! {
+    /// A library section: RAW and DNG files, or processed images such as
+    /// TIFF exports (ADR 0034).
+    #[derive(Copy, Eq)]
+    pub enum MediaKindDto {
+        Raw,
+        Processed,
+    }
+}
+
+impl From<MediaKindDto> for mochi_core::MediaKind {
+    fn from(kind: MediaKindDto) -> Self {
+        match kind {
+            MediaKindDto::Raw => Self::Raw,
+            MediaKindDto::Processed => Self::Processed,
+        }
     }
 }
 
@@ -510,6 +535,7 @@ impl DashboardDto {
         let hashing_speed = HashingSpeedDto::total(&hashing_folders);
         Self {
             unique_images: dashboard.counts.unique_images,
+            processed_images: dashboard.counts.processed_images,
             file_copies: dashboard.counts.file_copies,
             duplicate_copies: dashboard.counts.duplicate_copies,
             offline_images: dashboard.counts.offline_images,
@@ -594,6 +620,7 @@ impl From<AssetCursor> for CursorDto {
     fn from(cursor: AssetCursor) -> Self {
         Self {
             discovered_at: cursor.discovered_at,
+            taken_at: cursor.taken_at,
             asset_id: cursor.asset_id.to_string(),
         }
     }
@@ -613,6 +640,7 @@ const fn origin_name(origin: PreviewOrigin) -> &'static str {
     match origin {
         PreviewOrigin::Embedded => "embedded",
         PreviewOrigin::HalfSizeDemosaic => "halfSizeDemosaic",
+        PreviewOrigin::Decoded => "decoded",
     }
 }
 
@@ -722,6 +750,8 @@ dto! {
     #[serde(default)]
     #[derive(Default)]
     pub struct LibraryFilterDto {
+        /// The library section; every section when absent (groups).
+        pub kind: Option<MediaKindDto>,
         pub include_orphaned: bool,
         pub query: Option<String>,
         pub years: Vec<i32>,
@@ -1646,6 +1676,8 @@ dto! {
 dto! {
     /// How far a LightCraft handoff has got (`lightcraft-progress`).
     pub struct LightcraftProgressDto {
+        /// The group sent, or the request id the interface gave for images
+        /// chosen in the library.
         pub group_id: String,
         /// Files LightCraft has handled.
         #[ts(type = "number")]

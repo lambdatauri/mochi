@@ -564,6 +564,7 @@ mod tests {
                 file_copies: 2,
                 duplicate_copies: 0,
                 offline_images: 0,
+                processed_images: 0,
             }
         );
 
@@ -614,6 +615,7 @@ mod tests {
                 file_copies: 3,
                 duplicate_copies: 1,
                 offline_images: 1,
+                processed_images: 0,
             }
         );
 

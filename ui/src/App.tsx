@@ -20,10 +20,11 @@ import { SequencesView } from "./views/SequencesView";
 import { SettingsView } from "./views/SettingsView";
 import { SourcesView } from "./views/SourcesView";
 
-type Section = "library" | "groups" | "sequences" | "duplicates" | "sources" | "activity" | "settings";
+type Section = "library" | "processed" | "groups" | "sequences" | "duplicates" | "sources" | "activity" | "settings";
 
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "library", label: "Library" },
+  { id: "processed", label: "Processed" },
   { id: "groups", label: "Groups" },
   { id: "sequences", label: "Sequences" },
   { id: "duplicates", label: "Duplicates" },
@@ -34,6 +35,7 @@ const SECTIONS: { id: Section; label: string }[] = [
 function NavIcon({ section }: { section: Section }) {
   const paths: Record<Section, React.ReactNode> = {
     library: <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8" cy="8" r="1" /><path d="m3 17 5-5 4 4 3-3 6 6" /></>,
+    processed: <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="m3 17 5-5 4 4 3-3 6 6" /><path d="M15 3.5v5 M12.5 6h5" /></>,
     groups: <><rect x="3" y="4" width="8" height="7" rx="1" /><rect x="13" y="4" width="8" height="7" rx="1" /><rect x="3" y="13" width="8" height="7" rx="1" /><rect x="13" y="13" width="8" height="7" rx="1" /></>,
     sequences: <><rect x="2" y="7" width="5" height="10" rx="1" /><rect x="9.5" y="7" width="5" height="10" rx="1" /><rect x="17" y="7" width="5" height="10" rx="1" /><path d="M2 20h20" /></>,
     duplicates: <><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
@@ -88,6 +90,8 @@ export function App() {
   // view replaces the filter, such as Show in Library.
   const [library, setLibrary] = useState<{ filter: LibraryFilterDto; groupName?: string; opened: number }>(
     () => ({ filter: emptyFilter(), opened: 0 }));
+  // The Processed section (ADR 0034) keeps its own filter, scoped to TIFF exports.
+  const [processed, setProcessed] = useState<LibraryFilterDto>(() => emptyFilter("processed"));
   // A first launch with nothing indexed opens on folder onboarding. This runs
   // once, so the Library stays reachable afterwards and shows its empty state.
   const [landed, setLanded] = useState(false);
@@ -148,10 +152,16 @@ export function App() {
           onOpenGroup={(id) => { setGroupId(id); setSection("groups"); }}
           onOpenActivity={() => setSection("activity")}
           onOpenFolders={() => setSection("sources")} />}
+        {section === "processed" && <LibraryView dashboard={dashboard} initialFilter={processed}
+          onFilterChange={(filter) => setProcessed((current) => current === filter ? current : filter)}
+          onOpenGroup={(id) => { setGroupId(id); setSection("groups"); }}
+          onOpenActivity={() => setSection("activity")}
+          onOpenFolders={() => setSection("sources")} />}
         {section === "groups" && <GroupsView groupId={groupId} onOpenGroup={setGroupId}
           onOpenActivity={() => setSection("activity")}
           onShowInLibrary={(id, name) => {
-            setLibrary((current) => ({ filter: { ...emptyFilter(), groupId: id }, groupName: name,
+            // A group can hold RAW and processed images alike.
+            setLibrary((current) => ({ filter: { ...emptyFilter(null), groupId: id }, groupName: name,
               opened: current.opened + 1 }));
             setSection("library");
           }} />}
@@ -160,7 +170,7 @@ export function App() {
         {section === "duplicates" && <DuplicatesView
           version={`${dashboard?.fileCopies ?? 0}/${dashboard?.duplicateCopies ?? 0}`} />}
         {section === "sources" && <SourcesView dashboard={dashboard} onShowOrphans={() => {
-          setLibrary((current) => ({ filter: { ...emptyFilter(), includeOrphaned: true },
+          setLibrary((current) => ({ filter: { ...emptyFilter(null), includeOrphaned: true },
             opened: current.opened + 1 }));
           setSection("library");
         }} />}

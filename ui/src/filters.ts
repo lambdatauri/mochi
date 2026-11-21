@@ -1,9 +1,11 @@
 import type { LibraryFacetsDto } from "./bindings/LibraryFacetsDto";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
+import type { MediaKindDto } from "./bindings/MediaKindDto";
 
-export type FilterField = Exclude<keyof LibraryFilterDto, "query" | "groupId" | "includeOrphaned">;
-export const emptyFilter = (): LibraryFilterDto => ({
-  includeOrphaned: false, query: null, years: [], months: [], cameraModels: [], lenses: [], iso: [],
+export type FilterField = Exclude<keyof LibraryFilterDto, "kind" | "query" | "groupId" | "includeOrphaned">;
+/** No filter within a library section; `null` spans every section (ADR 0034). */
+export const emptyFilter = (kind: MediaKindDto | null = "raw"): LibraryFilterDto => ({
+  kind, includeOrphaned: false, query: null, years: [], months: [], cameraModels: [], lenses: [], iso: [],
   apertures: [], focalLengths: [], keywordIds: [], categories: [], groupId: null,
 });
 export const filterFields: FilterField[] = ["years", "months", "cameraModels", "lenses", "iso",

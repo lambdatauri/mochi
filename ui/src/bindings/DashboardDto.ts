@@ -5,7 +5,11 @@ import type { HashingSpeedDto } from "./HashingSpeedDto";
 import type { IndexingProgressDto } from "./IndexingProgressDto";
 import type { QueueDto } from "./QueueDto";
 
-export type DashboardDto = { uniqueImages: number, fileCopies: number, duplicateCopies: number, offlineImages: number, orphanedImages: number, sources: number, 
+export type DashboardDto = { uniqueImages: number, 
+/**
+ * Unique images in the Processed section; part of `unique_images`.
+ */
+processedImages: number, fileCopies: number, duplicateCopies: number, offlineImages: number, orphanedImages: number, sources: number, 
 /**
  * Folders that cannot be reached, such as on an unplugged disk.
  */

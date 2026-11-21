@@ -12,6 +12,7 @@ import { Dialog } from "../components/Dialog";
 import { TagInput } from "../components/TagInput";
 import { useToast } from "../components/Toast";
 import { assetMenuItems, useAnalyze } from "../useAnalyze";
+import { useOpenInEditor } from "../useOpenInEditor";
 import { plural } from "../format";
 import { AssetPanel } from "./AssetPanel";
 import { openedInLightcraftMessage } from "./lightcraft";
@@ -23,6 +24,7 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
 }) {
   const { showToast } = useToast();
   const { analyze, pending: analyzing } = useAnalyze(onOpenActivity);
+  const openIn = useOpenInEditor();
   const [groups, setGroups] = useState<GroupSummaryDto[]>([]);
   const [nextGroup, setNextGroup] = useState<GroupCursorDto | null>(null);
   const [group, setGroup] = useState<GroupDetailDto | null>(null);
@@ -250,6 +252,7 @@ export function GroupsView({ groupId, onOpenGroup, onShowInLibrary, onOpenActivi
           contextMenu={(asset) => assetMenuItems({
             asset, selectedIds, analyzing, onOpen: setActiveId, analyze,
             onSelectionAnalyzed: () => setSelectedIds(new Set()),
+            openIn,
           })}
           empty={<p className="muted">No images in this group.</p>} />
       </>}

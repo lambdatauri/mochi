@@ -223,6 +223,11 @@ impl PreviewJobHandler {
         let request = PreviewRequest {
             id: self.next_request.fetch_add(1, Ordering::Relaxed),
             source: path_key(source),
+            // Each copy is decoded as its own extension says (ADR 0034).
+            kind: source
+                .file_name()
+                .and_then(mochi_core::MediaKind::of_file_name)
+                .unwrap_or_default(),
             preview_output: path_key(&outputs.preview),
             thumbnail_output: path_key(&outputs.thumbnail),
         };

@@ -140,6 +140,7 @@ fn counts(unique: u64, copies: u64, offline: u64) -> LibraryCounts {
         file_copies: copies,
         duplicate_copies: copies - unique,
         offline_images: offline,
+        processed_images: 0,
     }
 }
 

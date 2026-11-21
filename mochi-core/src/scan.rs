@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{ContentHash, FileLocatorFingerprint, PathKey};
@@ -16,22 +17,85 @@ pub const RAW_EXTENSIONS: &[&str] = &[
     "rw2", "rwl", "sr2", "srf", "srw", "x3f",
 ];
 
+/// Processed (developed or exported) image extensions, indexed in their own
+/// library section (ADR 0034). They are decoded directly, not through LibRaw.
+pub const PROCESSED_EXTENSIONS: &[&str] = &["tif", "tiff"];
+
+/// Which library section a file belongs to, decided by its extension. Many
+/// RAW formats are TIFF containers, so content sniffing cannot tell them apart.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    /// Proprietary RAW and DNG files, decoded by LibRaw.
+    #[default]
+    Raw,
+    /// Developed images such as TIFF exports.
+    Processed,
+}
+
+impl MediaKind {
+    /// The stored name, as used by the `content_assets.media_kind` column.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Raw => "raw",
+            Self::Processed => "processed",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "raw" => Some(Self::Raw),
+            "processed" => Some(Self::Processed),
+            _ => None,
+        }
+    }
+
+    /// The kind of an indexable file name, ignoring ASCII case. macOS
+    /// AppleDouble files (`._IMG_1.CR2`), which hold Finder metadata for the
+    /// file of the same name on non-Apple volumes, are never candidates.
+    #[must_use]
+    pub fn of_file_name(file_name: &OsStr) -> Option<Self> {
+        if file_name.as_encoded_bytes().starts_with(b"._") {
+            return None;
+        }
+        let extension = Path::new(file_name).extension().and_then(OsStr::to_str)?;
+        let listed = |list: &[&str]| {
+            list.iter()
+                .any(|known| known.eq_ignore_ascii_case(extension))
+        };
+        if listed(RAW_EXTENSIONS) {
+            Some(Self::Raw)
+        } else if listed(PROCESSED_EXTENSIONS) {
+            Some(Self::Processed)
+        } else {
+            None
+        }
+    }
+
+    /// The kind of a display path's file name; `Raw` when it has no known
+    /// extension, which keeps the pre-ADR 0034 behavior.
+    #[must_use]
+    pub fn of_display_path(display_path: &str) -> Self {
+        let name = display_path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(display_path);
+        Self::of_file_name(OsStr::new(name)).unwrap_or(Self::Raw)
+    }
+}
+
 /// Whether a file name has a RAW or DNG extension, ignoring ASCII case.
-/// macOS AppleDouble files (`._IMG_1.CR2`), which hold Finder metadata for
-/// the file of the same name on non-Apple volumes, are never candidates.
 #[must_use]
 pub fn is_raw_candidate(file_name: &OsStr) -> bool {
-    if file_name.as_encoded_bytes().starts_with(b"._") {
-        return false;
-    }
-    Path::new(file_name)
-        .extension()
-        .and_then(OsStr::to_str)
-        .is_some_and(|extension| {
-            RAW_EXTENSIONS
-                .iter()
-                .any(|raw| raw.eq_ignore_ascii_case(extension))
-        })
+    MediaKind::of_file_name(file_name) == Some(MediaKind::Raw)
+}
+
+/// Whether the scanner indexes a file name: a RAW, DNG, or processed image.
+#[must_use]
+pub fn is_image_candidate(file_name: &OsStr) -> bool {
+    MediaKind::of_file_name(file_name).is_some()
 }
 
 /// How the scanner must treat a directory entry, decided from metadata that
@@ -157,7 +221,7 @@ pub trait LocationRepository {
 mod tests {
     use std::ffi::OsStr;
 
-    use super::is_raw_candidate;
+    use super::{MediaKind, is_image_candidate, is_raw_candidate};
 
     #[test]
     fn raw_candidates_are_selected_by_extension_ignoring_case() {
@@ -183,6 +247,33 @@ mod tests {
             "._a.cr3",
         ] {
             assert!(!is_raw_candidate(OsStr::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn tiff_files_are_processed_candidates() {
+        for name in ["a.tif", "B.TIFF", "export.Tif"] {
+            let name = OsStr::new(name);
+            assert_eq!(MediaKind::of_file_name(name), Some(MediaKind::Processed));
+            assert!(is_image_candidate(name));
+            assert!(!is_raw_candidate(name));
+        }
+        for name in ["._a.tif", "a.jpg", "a.tif.xmp"] {
+            assert!(!is_image_candidate(OsStr::new(name)), "{name}");
+        }
+        assert!(is_image_candidate(OsStr::new("a.DNG")));
+        assert_eq!(
+            MediaKind::of_display_path("2026/trip/x.TIF"),
+            MediaKind::Processed
+        );
+        assert_eq!(
+            MediaKind::of_display_path(r"2026\x.tiff"),
+            MediaKind::Processed
+        );
+        assert_eq!(MediaKind::of_display_path("x.nef"), MediaKind::Raw);
+        assert_eq!(MediaKind::of_display_path("noextension"), MediaKind::Raw);
+        for kind in [MediaKind::Raw, MediaKind::Processed] {
+            assert_eq!(MediaKind::parse(kind.as_str()), Some(kind));
         }
     }
 }

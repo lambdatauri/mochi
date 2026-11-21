@@ -1,7 +1,7 @@
-//! Isolated LibRaw preview worker (implementation plan §5.1).
+//! Isolated preview worker (implementation plan §5.1).
 //!
 //! The executable reads newline-delimited [`mochi_core::preview::WorkerRequest`]s
-//! (generate from a RAW, or transcode a cached JPEG preview to WebP) on
+//! (generate from a RAW or TIFF, or transcode a cached JPEG preview to WebP) on
 //! standard input and answers each with one
 //! [`mochi_core::preview::PreviewResponse`] line on standard output. It holds
 //! no state between requests, so the supervisor can kill and restart it after
@@ -15,6 +15,7 @@
 use libz_sys as _;
 
 mod ffi;
+mod processed;
 pub mod render;
 mod worker;
 

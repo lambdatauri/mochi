@@ -83,11 +83,13 @@
     "allow-install-lightroom-plugin",
     "allow-remove-lightroom-plugin",
     "allow-open-group-in-lightroom",
+    "allow-open-assets-in-lightroom",
     "allow-use-found-lightroom-wine",
     "allow-choose-lightroom-wine-prefix",
     "allow-forget-lightroom-wine",
     "allow-get-lightcraft",
     "allow-open-group-in-lightcraft",
+    "allow-open-assets-in-lightcraft",
     "allow-cancel-lightcraft-handoff"
   ]
 }

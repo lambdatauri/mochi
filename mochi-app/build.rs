@@ -77,11 +77,13 @@ const COMMANDS: &[&str] = &[
     "install_lightroom_plugin",
     "remove_lightroom_plugin",
     "open_group_in_lightroom",
+    "open_assets_in_lightroom",
     "use_found_lightroom_wine",
     "choose_lightroom_wine_prefix",
     "forget_lightroom_wine",
     "get_lightcraft",
     "open_group_in_lightcraft",
+    "open_assets_in_lightcraft",
     "cancel_lightcraft_handoff",
 ];
 

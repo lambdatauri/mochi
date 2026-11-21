@@ -46,6 +46,10 @@ pub const HANDOFF_FORMAT_VERSION: u32 = 1;
 /// Extension of handoff files in the handoff folder.
 pub const HANDOFF_EXTENSION: &str = "mochihandoff";
 
+/// Collection (Lightroom Classic) or album (LightCraft) inside the `Mochi`
+/// set that images opened from the library, rather than from a group, join.
+pub const CHOSEN_IMAGES_COLLECTION: &str = "Opened from Mochi";
+
 /// File name of the group list in the handoff folder.
 pub const GROUP_INDEX_FILE: &str = "groups.mochigroups";
 

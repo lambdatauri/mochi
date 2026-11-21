@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use mochi_core::MediaKind;
 use rusqlite::Connection;
 
 use crate::facets::selected;
@@ -25,6 +26,7 @@ pub struct FacetSnapshot {
     rowids: Vec<i64>,
     retained: Vec<bool>,
     orphaned: Vec<bool>,
+    kind: Vec<MediaKind>,
     year: Vec<Option<u16>>,
     month: Vec<Option<u8>>,
     camera: Vec<Option<u32>>,
@@ -76,6 +78,7 @@ impl FacetSnapshot {
                 rowids: Vec::new(),
                 retained: Vec::new(),
                 orphaned: Vec::new(),
+                kind: Vec::new(),
                 year: Vec::new(),
                 month: Vec::new(),
                 camera: Vec::new(),
@@ -95,7 +98,7 @@ impl FacetSnapshot {
             let mut camera_ids = HashMap::new();
             let mut lens_ids = HashMap::new();
             {
-                let mut statement = connection.prepare("SELECT a.rowid, a.orphaned_at IS NOT NULL, EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing'), CAST(strftime('%Y', m.captured_at, 'unixepoch') AS INTEGER), CAST(strftime('%m', m.captured_at, 'unixepoch') AS INTEGER), m.camera_model, m.lens, m.iso, m.aperture, m.focal_length_mm FROM content_assets a LEFT JOIN asset_raw_metadata m ON m.asset_id = a.id ORDER BY a.rowid")?;
+                let mut statement = connection.prepare("SELECT a.rowid, a.orphaned_at IS NOT NULL, EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing'), CAST(strftime('%Y', m.captured_at, 'unixepoch') AS INTEGER), CAST(strftime('%m', m.captured_at, 'unixepoch') AS INTEGER), m.camera_model, m.lens, m.iso, m.aperture, m.focal_length_mm, a.media_kind FROM content_assets a LEFT JOIN asset_raw_metadata m ON m.asset_id = a.id ORDER BY a.rowid")?;
                 let mut rows = statement.query([])?;
                 while let Some(row) = rows.next()? {
                     snapshot.rowids.push(row.get(0)?);
@@ -120,6 +123,11 @@ impl FacetSnapshot {
                     snapshot.iso.push(row.get(7)?);
                     snapshot.aperture.push(row.get(8)?);
                     snapshot.focal.push(row.get(9)?);
+                    let kind: String = row.get(10)?;
+                    snapshot.kind.push(
+                        MediaKind::parse(&kind)
+                            .ok_or(DbError::InvalidStoredValue("content_assets.media_kind"))?,
+                    );
                 }
             }
             let mut keyword_ids = HashMap::new();
@@ -307,6 +315,7 @@ impl FacetSnapshot {
 
     fn eligible(&self, row: usize, filter: &LibraryFilter, resolved: &Resolved) -> bool {
         (self.retained[row] || (filter.include_orphaned && self.orphaned[row]))
+            && filter.kind.is_none_or(|kind| self.kind[row] == kind)
             && resolved.required.as_ref().is_none_or(|v| v[row])
     }
 
@@ -730,7 +739,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::FacetSnapshot;
+    use super::{FacetSnapshot, MediaKind};
     use crate::test_support::{key, register};
     use crate::{
         ApertureBucket, Database, FocalBucket, IsoBucket, LibraryFacets, LibraryFilter,
@@ -1290,7 +1299,7 @@ mod tests {
             let id = crate::test_support::register_with(
                 &mut db,
                 source,
-                &format!("{n}.raw"),
+                &format!("{n}.{}", if n % 7 == 0 { "tif" } else { "raw" }),
                 mochi_core::ContentHash::blake3(digest, 12),
                 &crate::test_support::fingerprint(None, 12, crate::test_support::time(1)),
                 0,
@@ -1334,6 +1343,8 @@ mod tests {
         for _ in 0..200 {
             let mut filter = LibraryFilter {
                 include_orphaned: next(&mut seed) % 2 == 0,
+                kind: [None, Some(MediaKind::Raw), Some(MediaKind::Processed)]
+                    [(next(&mut seed) % 3) as usize],
                 ..Default::default()
             };
             if next(&mut seed) % 10 < 3 {

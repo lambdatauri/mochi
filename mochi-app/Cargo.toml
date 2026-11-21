@@ -33,6 +33,8 @@ uuid.workspace = true
 tauri-build = { version = "2.6", features = [] }
 
 [dev-dependencies]
+# TIFF fixtures for the processed-image pipeline test (ADR 0034).
+image = { version = "0.25", default-features = false, features = ["tiff"] }
 sha2 = "0.10"
 tempfile = "3.27"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

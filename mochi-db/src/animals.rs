@@ -566,7 +566,11 @@ mod tests {
         let (mut db, first, _) = library();
         scene(&mut db, first, &cat());
         db.connection.execute_batch(
-            "DROP TABLE asset_animals;
+            "DROP INDEX content_assets_kind_discovered;
+             DROP INDEX content_assets_kind_taken;
+             ALTER TABLE content_assets DROP COLUMN taken_at;
+             ALTER TABLE content_assets DROP COLUMN media_kind;
+             DROP TABLE asset_animals;
              ALTER TABLE asset_embeddings DROP COLUMN animal_candidate;
              DELETE FROM schema_migrations WHERE version>=18;
              INSERT INTO jobs(rowid,id,kind,idempotency_key,payload_json,state,attempts,available_at,

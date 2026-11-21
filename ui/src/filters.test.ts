@@ -3,6 +3,10 @@ import { emptyFilter, filterChips, isFilterEmpty, toggleFilterValue } from "./fi
 it("starts empty and toggles one value without changing other facets", () => {
   const empty = emptyFilter();
   expect(isFilterEmpty(empty)).toBe(true);
+  expect(empty.kind).toBe("raw");
+  // The section is not a filter the user can clear.
+  expect(isFilterEmpty(emptyFilter("processed"))).toBe(true);
+  expect(emptyFilter(null).kind).toBeNull();
   const years = toggleFilterValue(empty, "years", 2026);
   const camera = toggleFilterValue(years, "cameraModels", "EOS 5D");
   expect(camera.years).toEqual([2026]);

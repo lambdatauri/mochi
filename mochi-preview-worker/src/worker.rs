@@ -2,10 +2,11 @@
 //! preview and thumbnail as WebP; or convert a cached JPEG preview to WebP.
 
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, BufReader, Seek, Write};
 use std::path::Path;
 
 use image::RgbImage;
+use mochi_core::MediaKind;
 use mochi_core::preview::{
     EMBEDDED_PREVIEW_MIN_EDGE, EncodedImage, GeneratedPreview, PREVIEW_GENERATOR_VERSION,
     PREVIEW_MAX_EDGE, PREVIEW_WEBP_QUALITY, PreviewErrorKind, PreviewFailure, PreviewOrigin,
@@ -15,8 +16,10 @@ use mochi_core::preview::{
 use mochi_platform::path_from_key;
 
 use crate::ffi::{BufferContents, DecodedBuffer, Metadata, RawError, RawErrorClass, RawFile};
+use crate::processed::tiff_metadata;
 use crate::render::{
-    RenderError, decode_jpeg, encode_webp, fit, long_edge, orient, pixels_to_rgb, write_new,
+    RenderError, decode_jpeg, decode_tiff, encode_webp, fit, long_edge, orient, pixels_to_rgb,
+    write_new,
 };
 
 /// Bound on LibRaw's raw data buffer.
@@ -80,7 +83,7 @@ pub fn handle_with(request: &PreviewRequest, options: WorkerOptions) -> PreviewR
     let (Ok(source), Ok(preview), Ok(thumbnail)) = paths else {
         return invalid(request.id, "a path cannot be represented on this platform");
     };
-    let result = match generate(&source, &preview, &thumbnail, options) {
+    let result = match generate(&source, &preview, &thumbnail, request.kind, options) {
         Ok(generated) => PreviewResult::Generated(Box::new(generated)),
         Err(failure) => PreviewResult::Failed(failure),
     };
@@ -139,6 +142,7 @@ fn generate(
     source: &Path,
     preview_path: &Path,
     thumbnail_path: &Path,
+    kind: MediaKind,
     options: WorkerOptions,
 ) -> Result<GeneratedPreview, PreviewFailure> {
     // LibRaw reports a missing file inconsistently, so check it first.
@@ -152,21 +156,31 @@ fn generate(
             )));
         }
     }
-    let mut raw = RawFile::open(source, MAX_RAW_MEMORY_MB).map_err(|error| {
-        // The file exists and is readable, so a read failure while
-        // identifying it means it is not a RAW LibRaw understands.
-        if error.class == RawErrorClass::Io {
-            PreviewFailure {
-                kind: PreviewErrorKind::Unsupported,
-                message: "not a readable RAW file".to_owned(),
-            }
-        } else {
-            raw_failure(error)
+    let (origin, image, metadata) = match kind {
+        MediaKind::Raw => decode_raw(source, options)?,
+        MediaKind::Processed => {
+            let mut file = fs::File::open(source).map_err(|error| {
+                io_failure(&format!("could not read the source ({:?})", error.kind()))
+            })?;
+            // EXIF parsing holds the file's bytes in memory; read it before
+            // decoding so those bytes are freed before the pixels are allocated.
+            let mut metadata = tiff_metadata(&mut file);
+            file.rewind().map_err(|error| {
+                io_failure(&format!("could not read the source ({:?})", error.kind()))
+            })?;
+            let (image, (width, height)) =
+                decode_tiff(BufReader::new(&mut file)).map_err(|error| match error {
+                    RenderError::TooLarge => PreviewFailure {
+                        kind: PreviewErrorKind::TooLarge,
+                        message: "the TIFF exceeds decoding limits".to_owned(),
+                    },
+                    other => render_failure(other),
+                })?;
+            metadata.raw_width = width;
+            metadata.raw_height = height;
+            (PreviewOrigin::Decoded, image, metadata)
         }
-    })?;
-    let metadata = raw.metadata().map_err(raw_failure)?;
-    let (origin, image) = select_image(&mut raw, options)?;
-    drop(raw);
+    };
 
     let preview_image = fit(&image, PREVIEW_MAX_EDGE);
     let thumbnail_image = fit(&image, THUMBNAIL_MAX_EDGE);
@@ -184,8 +198,29 @@ fn generate(
         origin,
         preview,
         thumbnail,
-        metadata: raw_metadata(metadata),
+        metadata,
     })
+}
+
+fn decode_raw(
+    source: &Path,
+    options: WorkerOptions,
+) -> Result<(PreviewOrigin, RgbImage, RawMetadata), PreviewFailure> {
+    let mut raw = RawFile::open(source, MAX_RAW_MEMORY_MB).map_err(|error| {
+        // The file exists and is readable, so a read failure while
+        // identifying it means it is not a RAW LibRaw understands.
+        if error.class == RawErrorClass::Io {
+            PreviewFailure {
+                kind: PreviewErrorKind::Unsupported,
+                message: "not a readable RAW file".to_owned(),
+            }
+        } else {
+            raw_failure(error)
+        }
+    })?;
+    let metadata = raw.metadata().map_err(raw_failure)?;
+    let (origin, image) = select_image(&mut raw, options)?;
+    Ok((origin, image, raw_metadata(metadata)))
 }
 
 /// The largest embedded preview when it is large enough, otherwise a
@@ -259,9 +294,11 @@ fn raw_failure(error: RawError) -> PreviewFailure {
 
 fn render_failure(error: RenderError) -> PreviewFailure {
     let kind = match error {
-        RenderError::InvalidImage => PreviewErrorKind::Corrupt,
+        RenderError::InvalidImage | RenderError::InvalidTiff => PreviewErrorKind::Corrupt,
         RenderError::TooLarge => PreviewErrorKind::TooLarge,
-        RenderError::UnsupportedLayout => PreviewErrorKind::Unsupported,
+        RenderError::UnsupportedLayout | RenderError::UnsupportedTiff => {
+            PreviewErrorKind::Unsupported
+        }
         RenderError::Encode => PreviewErrorKind::Internal,
         RenderError::Write(_) => PreviewErrorKind::Io,
     };

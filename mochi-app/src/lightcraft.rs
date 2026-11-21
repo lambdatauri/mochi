@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use mochi_core::PathCodec;
+use mochi_core::handoff::CHOSEN_IMAGES_COLLECTION;
 use mochi_db::{GroupHandoff, HandoffLocation};
 use mochi_platform::{
     NativePathCodec, display_path, find_lightcraft, lightcraft_library_dir, path_from_key,
@@ -26,6 +27,7 @@ use mochi_platform::{
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::commands::asset_ids;
 use crate::ipc::{LightcraftDto, LightcraftProgressDto, OpenedInLightcraftDto};
 use crate::shell::{AppState, CommandResult, parse_id, read};
 
@@ -433,7 +435,7 @@ fn open_error_message(error: &OpenError) -> String {
         OpenError::NoLibrary => "LightCraft could not open Mochi's library. If LightCraft was already open on it, quit LightCraft and try again so Mochi can start it.".to_owned(),
         OpenError::OtherLibrary => "LightCraft is open on another library. Quit LightCraft and try again so Mochi can open its own LightCraft library.".to_owned(),
         OpenError::Control(ControlError::Refused(reason)) => {
-            format!("LightCraft could not add the group: {reason}")
+            format!("LightCraft could not add the images: {reason}")
         }
         OpenError::Control(_) => "Mochi lost contact with LightCraft. Try again.".to_owned(),
     }
@@ -467,12 +469,39 @@ pub async fn open_group_in_lightcraft(
     let group = read(&state, move |reader| reader.group_handoff(group_id))
         .await
         .map_err(|_| "This group no longer exists.".to_owned())?;
+    send(app, &state, id, group, "this group's").await
+}
+
+/// Add images chosen in the library to LightCraft in place, in the
+/// `Opened from Mochi` album. Progress events carry `request`, which the
+/// interface chooses, in place of a group id.
+#[tauri::command]
+pub async fn open_assets_in_lightcraft(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    request: String,
+) -> CommandResult<OpenedInLightcraftDto> {
+    let ids = asset_ids(&ids)?;
+    let images = read(&state, move |reader| {
+        reader.assets_handoff(&ids, CHOSEN_IMAGES_COLLECTION)
+    })
+    .await?;
+    send(app, &state, request, images, "these").await
+}
+
+async fn send(
+    app: AppHandle,
+    state: &State<'_, AppState>,
+    progress_id: String,
+    group: GroupHandoff,
+    whose: &str,
+) -> CommandResult<OpenedInLightcraftDto> {
     let (paths, unrepresentable) = group_paths(&group);
     if paths.is_empty() {
-        return Err(
-            "None of this group's images are available. Connect their folders and try again."
-                .to_owned(),
-        );
+        return Err(format!(
+            "None of {whose} images are available. Connect their folders and try again."
+        ));
     }
     let data_dir = state.storage.data_dir.clone();
     let name = group.name.clone();
@@ -487,7 +516,7 @@ pub async fn open_group_in_lightcraft(
             let _ = app.emit(
                 PROGRESS_EVENT,
                 LightcraftProgressDto {
-                    group_id: id.clone(),
+                    group_id: progress_id.clone(),
                     done: done as u64,
                     total,
                 },
@@ -515,7 +544,7 @@ pub async fn open_group_in_lightcraft(
             OpenError::Control(ControlError::Refused(_)) => "refused".to_owned(),
             OpenError::Control(ControlError::Malformed) => "malformed reply".to_owned(),
         };
-        tracing::warn!(%kind, "group could not be sent to LightCraft");
+        tracing::warn!(%kind, "images could not be sent to LightCraft");
         open_error_message(&error)
     })?;
     tracing::info!(
@@ -523,7 +552,7 @@ pub async fn open_group_in_lightcraft(
         already_there = sent.already_there,
         failed = sent.failed,
         seconds = started_at.elapsed().as_secs_f64(),
-        "sent a group to LightCraft"
+        "sent images to LightCraft"
     );
     Ok(OpenedInLightcraftDto {
         added: sent.added,

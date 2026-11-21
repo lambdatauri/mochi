@@ -46,7 +46,7 @@ const analysis = (overrides: Partial<AnalysisStatusDto>): AnalysisStatusDto => (
   ...overrides,
 });
 const dashboard = (status: AnalysisStatusDto): DashboardDto => ({
-  uniqueImages: 3, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1, offlineSources: 0,
+  uniqueImages: 3, processedImages: 0, fileCopies: 3, duplicateCopies: 0, offlineImages: 0, orphanedImages: 0, sources: 1, offlineSources: 0,
   previewsReady: 3, previewsFailed: 0, scans: idle, hashing: idle, previews: idle, conversions: idle,
   indexing: noIndexing, hashingSpeed: null, hashingFolders: [], analysis: status,
 });
@@ -274,6 +274,52 @@ it("analyzes one image, or the whole selection, from a tile's right-click menu",
   expect(invoke).toHaveBeenCalledWith("analyze_assets", { scope: { kind: "assets", assetIds: ["a1", "a2"] } });
   expect(await screen.findByText("Queued 2 images for analysis.")).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByText("2 selected")).not.toBeInTheDocument());
+});
+
+it("opens images in Lightroom Classic or LightCraft from a tile's right-click menu", async () => {
+  const tile = (id: string, name: string) =>
+    ({ id, name, displayPath: name, fileCopies: 1, online: true, orphaned: false, preview: "ready" });
+  let finish: (value: unknown) => void = () => undefined;
+  respond({
+    get_settings: () => settings,
+    list_assets: () => ({ assets: [tile("a1", "one.cr3"), tile("a2", "two.cr3")], next: null }),
+    get_library_facets: () => ({
+      years: [], months: [], cameraModels: [], lenses: [], iso: [], apertures: [],
+      focalLengths: [], tags: [], categories: [],
+    }),
+    get_lightroom_plugin: () => ({ status: "installed" }),
+    get_lightcraft: () => ({ installed: true }),
+    open_assets_in_lightroom: () => ({ sent: 1, offline: 0, missing: 0, unrepresentable: 0, lightroomStarted: true }),
+    open_assets_in_lightcraft: () => new Promise((resolve) => { finish = resolve; }),
+    cancel_lightcraft_handoff: () => null,
+  });
+  render(<ThemeProvider><ToastProvider>
+    <LibraryView dashboard={dashboard(analysis({}))} initialFilter={emptyFilter()}
+      onFilterChange={() => undefined} onOpenGroup={() => undefined} onOpenActivity={() => undefined}
+      onOpenFolders={() => undefined} />
+  </ToastProvider></ThemeProvider>);
+  const user = userEvent.setup();
+  await user.pointer({ keys: "[MouseRight]", target: await screen.findByTitle("two.cr3") });
+  await user.click(await screen.findByRole("menuitem", { name: "Open in Lightroom Classic" }));
+  expect(invoke).toHaveBeenCalledWith("open_assets_in_lightroom", { ids: ["a2"] });
+  expect(await screen.findByText("Sent 1 image to Lightroom Classic.")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("checkbox", { name: /one\.cr3/ }));
+  await user.click(screen.getByRole("checkbox", { name: /two\.cr3/ }));
+  await user.pointer({ keys: "[MouseRight]", target: screen.getByTitle("one.cr3") });
+  await user.click(screen.getByRole("menuitem", { name: "Open 2 images in LightCraft" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("open_assets_in_lightcraft",
+    { ids: ["a1", "a2"], request: expect.stringMatching(/^images-/) as unknown }));
+  const call = invoke.mock.calls.find(([command]) => command === "open_assets_in_lightcraft");
+  const request = (call?.[1] as { request: string }).request;
+  act(() => listeners.get("lightcraft-progress")?.({ payload: { groupId: "other", done: 1, total: 9 } }));
+  act(() => listeners.get("lightcraft-progress")?.({ payload: { groupId: request, done: 1, total: 2 } }));
+  expect(await screen.findByText("Sending to LightCraft… 1 of 2")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Stop sending" }));
+  expect(invoke).toHaveBeenCalledWith("cancel_lightcraft_handoff", undefined);
+  act(() => finish({ added: 1, alreadyThere: 0, failed: 0, offline: 0, missing: 0, unrepresentable: 0,
+    lightcraftStarted: false, cancelled: true }));
+  expect(await screen.findByText("Stopped. LightCraft album updated: added 1 image.")).toBeInTheDocument();
 });
 
 it("keeps a saved backend when the theme changes afterwards", async () => {

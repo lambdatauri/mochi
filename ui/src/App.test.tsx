@@ -45,6 +45,7 @@ const facets: LibraryFacetsDto = {
 };
 const dashboard = (overrides: Partial<DashboardDto>): DashboardDto => ({
   uniqueImages: 0,
+  processedImages: 0,
   fileCopies: 0,
   duplicateCopies: 0,
   offlineImages: 0,
@@ -994,4 +995,37 @@ it("shows Duplicates only when copies exist and lists where each copy is", async
   expect(screen.getByText(/hard link, no extra space/)).toBeInTheDocument();
   expect(screen.getByText(/\/backup · offline/)).toBeInTheDocument();
   expect(invoke).toHaveBeenCalledWith("list_duplicates", { after: null, limit: 200 });
+});
+
+it("lists TIFF exports in their own Processed section and keeps RAW files in the Library", async () => {
+  const raw = {
+    id: "r1", name: "IMG_0001.CR2", displayPath: "2026/IMG_0001.CR2",
+    fileCopies: 1, online: true, orphaned: false, preview: "ready" as const,
+  };
+  const tiff = { ...raw, id: "t1", name: "IMG_0001-edit.tif", displayPath: "exports/IMG_0001-edit.tif" };
+  invoke.mockImplementation((command: string, args?: { filter?: { kind?: string | null } }) => {
+    if (command === "get_dashboard") {
+      return Promise.resolve(dashboard({ sources: 1, uniqueImages: 3, processedImages: 1 }));
+    }
+    if (command === "list_assets") {
+      return Promise.resolve({ assets: args?.filter?.kind === "processed" ? [tiff] : [raw], next: null, total: 1 });
+    }
+    if (command === "get_library_facets") return Promise.resolve(facets);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  expect(await screen.findByTitle("2026/IMG_0001.CR2")).toBeInTheDocument();
+  expect(screen.getByText("2 images · 0 duplicates")).toBeInTheDocument();
+  expect(invoke).toHaveBeenCalledWith("list_assets", expect.objectContaining({
+    filter: expect.objectContaining({ kind: "raw" }),
+  }));
+
+  await userEvent.click(screen.getByRole("button", { name: "Processed" }));
+  expect(await screen.findByRole("heading", { name: "Processed" })).toBeInTheDocument();
+  expect(await screen.findByTitle("exports/IMG_0001-edit.tif")).toBeInTheDocument();
+  expect(screen.queryByTitle("2026/IMG_0001.CR2")).not.toBeInTheDocument();
+  expect(screen.getByText("1 image · newest capture first")).toBeInTheDocument();
+  expect(invoke).toHaveBeenCalledWith("get_library_facets", {
+    filter: expect.objectContaining({ kind: "processed" }),
+  });
 });

@@ -8,7 +8,9 @@ build = "build.rs"
 [dependencies]
 # Deflate-compressed DNG (for example Lightroom panoramas and HDR merges).
 libz-sys = { version = "1.1", default-features = false, features = ["static"] }
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "tiff"] }
+kamadak-exif = "0.6"
+chrono = { version = "0.4", default-features = false }
 # libwebp, built from source by libwebp-sys; the image crate only encodes lossless WebP.
 webp = { version = "0.3", default-features = false }
 mochi-core = { path = "../mochi-core" }

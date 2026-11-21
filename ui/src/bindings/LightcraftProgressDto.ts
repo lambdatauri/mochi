@@ -3,7 +3,12 @@
 /**
  * How far a LightCraft handoff has got (`lightcraft-progress`).
  */
-export type LightcraftProgressDto = { groupId: string, 
+export type LightcraftProgressDto = { 
+/**
+ * The group sent, or the request id the interface gave for images
+ * chosen in the library.
+ */
+groupId: string, 
 /**
  * Files LightCraft has handled.
  */

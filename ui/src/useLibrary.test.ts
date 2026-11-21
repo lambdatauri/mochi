@@ -40,7 +40,7 @@ beforeEach(() => {
     const more = last !== undefined && server.at(-1) !== last;
     return {
       assets,
-      next: more ? { discoveredAt: "t", assetId: last.id } : null,
+      next: more ? { discoveredAt: "t", takenAt: 0, assetId: last.id } : null,
       ...(args.after === null ? { total: server.length } : {}),
     };
   });

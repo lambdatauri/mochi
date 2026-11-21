@@ -1,16 +1,19 @@
-//! Orientation, resizing, JPEG decoding, and WebP encoding of previews.
+//! Orientation, resizing, image decoding, and WebP encoding of previews.
 
 use std::fs::OpenOptions;
-use std::io::{Cursor, Write};
+use std::io::{BufRead, Cursor, Seek, Write};
 use std::path::Path;
 
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbImage};
+use image::{
+    DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader, Limits, RgbImage,
+    metadata::Orientation,
+};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-/// Decoded embedded previews larger than this are refused.
-const MAX_DECODE_BYTES: u64 = 512 * 1024 * 1024;
+/// Decoded images larger than this are refused.
+pub(crate) const MAX_DECODE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_DECODE_EDGE: u32 = 20_000;
 
 #[derive(Debug, Error)]
@@ -19,6 +22,10 @@ pub enum RenderError {
     InvalidImage,
     #[error("the embedded preview exceeds decoding limits")]
     TooLarge,
+    #[error("the source is not a valid TIFF image")]
+    InvalidTiff,
+    #[error("the TIFF uses unsupported features")]
+    UnsupportedTiff,
     #[error("the pixel layout is not supported")]
     UnsupportedLayout,
     #[error("could not encode the preview")]
@@ -30,16 +37,50 @@ pub enum RenderError {
 /// Decode a JPEG stream under memory and dimension limits.
 pub fn decode_jpeg(bytes: &[u8]) -> Result<RgbImage, RenderError> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg);
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(MAX_DECODE_BYTES);
-    limits.max_image_width = Some(MAX_DECODE_EDGE);
-    limits.max_image_height = Some(MAX_DECODE_EDGE);
-    reader.limits(limits);
+    reader.limits(decode_limits());
     match reader.decode() {
         Ok(image) => Ok(image.into_rgb8()),
         Err(image::ImageError::Limits(_)) => Err(RenderError::TooLarge),
         Err(_) => Err(RenderError::InvalidImage),
     }
+}
+
+fn decode_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    limits.max_image_width = Some(MAX_DECODE_EDGE);
+    limits.max_image_height = Some(MAX_DECODE_EDGE);
+    limits
+}
+
+pub(crate) fn decode_tiff(
+    reader: impl BufRead + Seek,
+) -> Result<(RgbImage, (u32, u32)), RenderError> {
+    let mut reader = ImageReader::with_format(reader, ImageFormat::Tiff);
+    let mut limits = decode_limits();
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder().map_err(tiff_error)?;
+    // Reserve the output buffer before decoding, as ImageReader::decode does.
+    limits.reserve(decoder.total_bytes()).map_err(tiff_error)?;
+    decoder.set_limits(limits).map_err(tiff_error)?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let dimensions = decoder.dimensions();
+    let image = DynamicImage::from_decoder(decoder).map_err(tiff_error)?;
+    Ok((orient_exif(image.into_rgb8(), orientation), dimensions))
+}
+
+fn tiff_error(error: ImageError) -> RenderError {
+    match error {
+        ImageError::Limits(_) => RenderError::TooLarge,
+        ImageError::Unsupported(_) => RenderError::UnsupportedTiff,
+        _ => RenderError::InvalidTiff,
+    }
+}
+
+fn orient_exif(image: RgbImage, orientation: Orientation) -> RgbImage {
+    let mut image = DynamicImage::ImageRgb8(image);
+    image.apply_orientation(orientation);
+    image.into_rgb8()
 }
 
 /// Convert interleaved gray or RGB samples of 8 or 16 bits to 8-bit RGB.
@@ -194,7 +235,8 @@ mod tests {
     use image::{Rgb, RgbImage};
 
     use super::{
-        decode_jpeg, encode_jpeg, encode_webp, fit, orient, pixels_to_rgb, sha256_hex, write_new,
+        decode_jpeg, encode_jpeg, encode_webp, fit, orient, orient_exif, pixels_to_rgb, sha256_hex,
+        write_new,
     };
 
     /// 3x2 image whose pixels encode their own coordinates.
@@ -230,6 +272,31 @@ mod tests {
 
         // Unknown codes leave the image unchanged.
         assert_eq!(orient(&source, 42), source);
+    }
+
+    #[test]
+    fn all_exif_orientations_reorder_a_non_square_image() {
+        use image::metadata::Orientation;
+
+        let source = labeled();
+        for (code, expected) in [
+            (1, [0, 1, 2, 3, 4, 5]),
+            (2, [2, 1, 0, 5, 4, 3]),
+            (3, [5, 4, 3, 2, 1, 0]),
+            (4, [3, 4, 5, 0, 1, 2]),
+            (5, [0, 3, 1, 4, 2, 5]),
+            (6, [3, 0, 4, 1, 5, 2]),
+            (7, [5, 2, 4, 1, 3, 0]),
+            (8, [2, 5, 1, 4, 0, 3]),
+        ] {
+            let image = orient_exif(source.clone(), Orientation::from_exif(code).unwrap());
+            assert_eq!(image.dimensions(), if code <= 4 { (3, 2) } else { (2, 3) });
+            let labels: Vec<_> = image
+                .pixels()
+                .map(|pixel| pixel[0] + 3 * pixel[1])
+                .collect();
+            assert_eq!(labels, expected, "orientation {code}");
+        }
     }
 
     #[test]
