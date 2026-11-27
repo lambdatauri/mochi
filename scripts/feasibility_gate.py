@@ -23,6 +23,7 @@ import socket
 import statistics
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import zipfile
@@ -269,7 +270,7 @@ def hardware_snapshot() -> dict:
         "os": platform.system(),
         "os_version": platform.version(),
         "architecture": platform.machine(),
-        "cpu_model": platform.processor() or None,
+        "cpu_model": cpu_model(),
         "logical_cores": os.cpu_count(),
         "total_ram_bytes": physical_memory_bytes(),
         "nvidia_gpus": [],
@@ -301,6 +302,18 @@ def hardware_snapshot() -> dict:
     return snapshot
 
 
+def cpu_model() -> str | None:
+    # platform.processor() is empty on Linux; /proc/cpuinfo names the CPU.
+    try:
+        with open("/proc/cpuinfo", encoding="utf-8") as cpuinfo:
+            for line in cpuinfo:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or None
+
+
 def physical_memory_bytes() -> int | None:
     if platform.system() == "Windows":
         try:
@@ -327,6 +340,72 @@ def percentile_nearest_rank(values: list[float], fraction: float) -> float | Non
     return ordered[math.ceil(fraction * len(ordered)) - 1]
 
 
+def archive_members(path: Path, name: str) -> list[tuple[str, str, str]]:
+    """List (file name, "file" or "link", SHA-256 or link target) for a runtime archive.
+
+    Windows releases are flat ZIPs. Linux releases are tarballs holding one
+    top-level folder of files and sibling symlinks; the folder is stripped.
+    """
+    members = []
+    if path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(path) as archive:
+            for member in archive.infolist():
+                if member.is_dir():
+                    continue
+                parts = PurePosixPath(member.filename).parts
+                if len(parts) != 1 or parts[0] in (".", "..") or "\\" in member.filename:
+                    raise ValueError(f"unsafe archive member in {name}")
+                digest = hashlib.sha256()
+                with archive.open(member) as source:
+                    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                members.append((parts[0], "file", digest.hexdigest()))
+        return members
+    if not path.name.lower().endswith((".tar.gz", ".tgz")):
+        raise ValueError(f"unsupported runtime archive type in {name}")
+    with tarfile.open(path, "r:gz") as archive:
+        tops = set()
+        for member in archive.getmembers():
+            parts = PurePosixPath(member.name).parts
+            if not parts or any(part in (".", "..") for part in parts) or "\\" in member.name:
+                raise ValueError(f"unsafe archive member in {name}")
+            tops.add(parts[0])
+            if member.isdir():
+                if len(parts) != 1:
+                    raise ValueError(f"nested folder in {name}")
+                continue
+            if len(parts) != 2:
+                raise ValueError(f"unsafe archive member in {name}")
+            if member.issym():
+                if "/" in member.linkname or member.linkname in ("", ".", ".."):
+                    raise ValueError(f"unsafe archive link in {name}")
+                members.append((parts[1], "link", member.linkname))
+            elif member.isfile():
+                digest = hashlib.sha256()
+                with archive.extractfile(member) as source:
+                    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                members.append((parts[1], "file", digest.hexdigest()))
+            else:
+                raise ValueError(f"unsupported archive member in {name}")
+        if len(tops) != 1:
+            raise ValueError(f"archive must hold one top-level folder: {name}")
+    return members
+
+
+def runtime_files(folder: Path) -> set[str]:
+    """Names in the runtime folder that could be loaded or run."""
+    names = set()
+    for path in folder.iterdir():
+        if path.is_dir() and not path.is_symlink():
+            continue
+        suffix = path.suffix.lower()
+        if (suffix in (".dll", ".exe") or ".so" in path.name or path.is_symlink()
+                or (os.name != "nt" and os.access(path, os.X_OK))):
+            names.add(path.name)
+    return names
+
+
 def verify_artifacts(args: argparse.Namespace) -> dict:
     artifacts = {}
     for name in ("server", "model", "mmproj"):
@@ -348,33 +427,24 @@ def verify_artifacts(args: argparse.Namespace) -> dict:
         actual = sha256_file(path)
         if actual != expected_hash.lower():
             raise ValueError(f"{name} SHA-256 mismatch")
-        with zipfile.ZipFile(path) as archive:
-            for member in archive.infolist():
-                if member.is_dir():
-                    continue
-                parts = PurePosixPath(member.filename).parts
-                if len(parts) != 1 or parts[0] in (".", "..") or "\\" in member.filename:
-                    raise ValueError(f"unsafe archive member in {name}")
-                member_name = parts[0]
-                if member_name in expected_files:
-                    raise ValueError(f"duplicate runtime file: {member_name}")
-                expected_files.add(member_name)
-                extracted = args.server.parent / member_name
-                if not extracted.is_file() or extracted.is_symlink():
-                    raise ValueError(f"missing extracted runtime file: {member_name}")
-                digest = hashlib.sha256()
-                with archive.open(member) as source:
-                    for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                        digest.update(chunk)
-                if sha256_file(extracted) != digest.hexdigest():
-                    raise ValueError(f"extracted runtime file mismatch: {member_name}")
+        for member_name, kind, expected in archive_members(path, name):
+            if member_name in expected_files:
+                raise ValueError(f"duplicate runtime file: {member_name}")
+            expected_files.add(member_name)
+            extracted = args.server.parent / member_name
+            if kind == "link":
+                if not extracted.is_symlink() or os.readlink(extracted) != expected:
+                    raise ValueError(f"extracted runtime link mismatch: {member_name}")
+                continue
+            if not extracted.is_file() or extracted.is_symlink():
+                raise ValueError(f"missing extracted runtime file: {member_name}")
+            if sha256_file(extracted) != expected:
+                raise ValueError(f"extracted runtime file mismatch: {member_name}")
         artifacts[name] = {"sha256": actual, "bytes": path.stat().st_size}
-    executable_names = {
-        path.name for path in args.server.parent.iterdir()
-        if path.suffix.lower() in (".dll", ".exe")
-    }
-    if executable_names != expected_files:
-        raise ValueError("runtime directory has missing or unverified executables")
+    # Every archive member was found above; archives also carry licence
+    # files, so only require that nothing loadable comes from elsewhere.
+    if runtime_files(args.server.parent) - expected_files:
+        raise ValueError("runtime directory has unverified executables")
     return artifacts
 
 
@@ -503,9 +573,9 @@ def main() -> int:
     parser.add_argument("--model", type=Path, required=True, help="model GGUF")
     parser.add_argument("--mmproj", type=Path, required=True, help="matching vision projector GGUF")
     parser.add_argument("--server-sha256", required=True, help="expected SHA-256 of server executable")
-    parser.add_argument("--runtime-archive", type=Path, required=True, help="runtime ZIP holding llama-server")
+    parser.add_argument("--runtime-archive", type=Path, required=True, help="runtime ZIP (Windows) or tarball (Linux) holding llama-server")
     parser.add_argument("--runtime-archive-sha256", required=True, help="publisher runtime ZIP SHA-256")
-    parser.add_argument("--cuda-runtime-archive", type=Path, help="CUDA runtime DLL ZIP")
+    parser.add_argument("--cuda-runtime-archive", type=Path, help="CUDA runtime library ZIP or tarball")
     parser.add_argument("--cuda-runtime-archive-sha256", help="publisher CUDA DLL ZIP SHA-256")
     parser.add_argument("--model-sha256", required=True, help="expected SHA-256 of model GGUF")
     parser.add_argument("--mmproj-sha256", required=True, help="expected SHA-256 of projector GGUF")
@@ -536,7 +606,8 @@ def main() -> int:
             parser.error(f"refusing to overwrite an existing report: {path}")
     try:
         result, reviews = run(args)
-    except (OSError, ValueError, RuntimeError, TimeoutError, zipfile.BadZipFile) as error:
+    except (OSError, ValueError, RuntimeError, TimeoutError,
+            zipfile.BadZipFile, tarfile.TarError) as error:
         print(f"Feasibility gate failed: {error}", file=sys.stderr)
         return 1
     report = json.dumps(result, indent=2)

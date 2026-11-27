@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import hashlib
 from html import escape
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -30,7 +31,9 @@ def validate_review_cases(reviews: list[dict], images: Path) -> None:
             raise ValueError(f"review image missing: case {review['case']}")
 
 
-def scorecard_html(reviews: list[dict]) -> str:
+def scorecard_html(reviews: list[dict], label: str = "bonsai") -> str:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", label):
+        raise ValueError("label must be lowercase letters, digits, and hyphens")
     cards = []
     for review in reviews:
         case = review["case"]
@@ -60,13 +63,22 @@ def scorecard_html(reviews: list[dict]) -> str:
         '.case{border-top:1px solid #aaa;padding:1.5rem 0}img{display:block;max-width:100%;'
         'max-height:600px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eee;padding:1rem}'
         'label{display:inline-block;margin:1rem 1rem 0 0}select{font-size:1rem}</style>'
-        '<h1>Private Bonsai quality review</h1>'
+        f'<h1>Private quality review: {label}</h1>'
         '<p>Score the photograph against the response. 0 = wrong, 1 = partly right, '
         '2 = accurate/relevant. Mark hallucination when a factual claim is unsupported. '
         'This page runs locally and makes no network requests.</p>'
+        '<p>Choices are saved in this browser as you go, so you can close the page and return.</p>'
         '<button id="export">Export scores JSON</button><p id="status"></p>'
         + "".join(cards)
-        + '<script>document.getElementById("export").onclick=()=>{'
+        + f'<script>const key="mochi-quality-{label}";'
+        'let saved={};try{saved=JSON.parse(localStorage.getItem(key))||{}}catch(e){}'
+        'for(const row of document.querySelectorAll(".case")){'
+        'for(const field of row.querySelectorAll("select")){'
+        'const id=row.dataset.case+":"+field.className;'
+        'if(saved[id]!==undefined)field.value=saved[id];'
+        'field.onchange=()=>{saved[id]=field.value;'
+        'try{localStorage.setItem(key,JSON.stringify(saved))}catch(e){}}}}'
+        'document.getElementById("export").onclick=()=>{'
         'const rows=[...document.querySelectorAll(".case")];const scores=[];'
         'for(const row of rows){const d=row.querySelector(".description").value;'
         'const t=row.querySelector(".tags").value;'
@@ -77,7 +89,8 @@ def scorecard_html(reviews: list[dict]) -> str:
         'hallucination:h==="true"})}'
         'const blob=new Blob([JSON.stringify({scores},null,2)],{type:"application/json"});'
         'const link=document.createElement("a");link.href=URL.createObjectURL(blob);'
-        'link.download="mochi-quality-scores.json";link.click();URL.revokeObjectURL(link.href);'
+        f'link.download="mochi-quality-scores-{label}.json";'
+        'link.click();URL.revokeObjectURL(link.href);'
         'document.getElementById("status").textContent="Scores exported locally"};</script></html>'
     )
 
@@ -137,6 +150,8 @@ def main() -> int:
     page.add_argument("--review", type=Path, required=True)
     page.add_argument("--images", type=Path, required=True)
     page.add_argument("--output", type=Path, required=True)
+    page.add_argument("--label", default="bonsai",
+                      help="run name shown on the page and in the exported file name")
     score = sub.add_parser("score", help="validate exported scores against a technical report")
     score.add_argument("--scores", type=Path, required=True)
     score.add_argument("--report", type=Path, required=True)
@@ -161,7 +176,7 @@ def main() -> int:
                 raise ValueError("scorecard HTML must be beside its JPEG previews")
             reviews = json.loads(args.review.read_text(encoding="utf-8"))
             validate_review_cases(reviews, args.images)
-            args.output.write_text(scorecard_html(reviews), encoding="utf-8")
+            args.output.write_text(scorecard_html(reviews, args.label), encoding="utf-8")
             print(f"Private scorecard ready: {args.output}")
         elif args.command == "uniform-score":
             report = json.loads(args.report.read_text(encoding="utf-8"))

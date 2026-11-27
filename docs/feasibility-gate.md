@@ -26,7 +26,7 @@ For private scoring, place the HTML beside the JPEG previews: `python3 scripts/r
 powershell -ExecutionPolicy Bypass -File scripts\qwen3vl-gate.ps1 -Images C:\gate\photos
 ```
 
-Score each review file with `review_feasibility_gate.py` as above. A candidate becomes a model profile only through a plan amendment and a release-gate ADR (§6.1).
+On native Linux x64, `scripts/qwen3vl-gate.sh --images <private-preview-dir>` runs the same matrix with the pinned Linux CPU and CUDA 13.5 tarballs; the harness verifies every extracted file and library symlink. Score each review file with `review_feasibility_gate.py` as above, passing `--label <run-name>` so each scorecard names its run and export file. A candidate becomes a model profile only through a plan amendment and a release-gate ADR (§6.1).
 
 For local harness tests:
 
