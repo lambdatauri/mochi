@@ -18,6 +18,15 @@ class ReviewFeasibilityGateTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;", html)
         self.assertNotIn("</pre><script>alert(1)</script>", html)
 
+    def test_scorecard_label_names_page_export_and_saved_state(self):
+        html = scorecard_html([{"case": 1, "image": "001.jpg", "response": "{}"}],
+                              "qwen3vl-2b")
+        self.assertIn("Private quality review: qwen3vl-2b", html)
+        self.assertIn("mochi-quality-scores-qwen3vl-2b.json", html)
+        self.assertIn('"mochi-quality-qwen3vl-2b"', html)
+        with self.assertRaises(ValueError):
+            scorecard_html([], '"><script>')
+
     def test_review_rejects_image_path_escape(self):
         with TemporaryDirectory() as directory:
             cases = [{"case": index, "image": f"{index:03d}.jpg", "response": "{}"}
