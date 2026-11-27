@@ -3,10 +3,13 @@ import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+import os
+import tarfile
 import unittest
 import zipfile
 
 from scripts.feasibility_gate import (
+    archive_members,
     PROMPT_V2,
     PROMPT_V3,
     build_request,
@@ -157,6 +160,63 @@ class FeasibilityGateTests(unittest.TestCase):
             library.write_bytes(b"tampered")
             with self.assertRaisesRegex(ValueError, "extracted runtime file mismatch"):
                 verify_artifacts(args)
+
+    def test_linux_tarball_verifies_files_and_links(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            staged = root / "staged" / "llama-b1"
+            staged.mkdir(parents=True)
+            (staged / "llama-server").write_bytes(b"server")
+            (staged / "LICENSE").write_bytes(b"licence")
+            (staged / "libggml.so.1.0.0").write_bytes(b"library")
+            os.symlink("libggml.so.1.0.0", staged / "libggml.so.1")
+            archive = root / "runtime.tar.gz"
+            with tarfile.open(archive, "w:gz") as packed:
+                packed.add(staged, staged.name)
+            runtime = root / "runtime"
+            runtime.mkdir()
+            (runtime / "llama-server").write_bytes(b"server")
+            (runtime / "LICENSE").write_bytes(b"licence")
+            (runtime / "libggml.so.1.0.0").write_bytes(b"library")
+            os.symlink("libggml.so.1.0.0", runtime / "libggml.so.1")
+            model = root / "model.gguf"
+            model.write_bytes(b"model")
+            digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+            args = SimpleNamespace(
+                server=runtime / "llama-server", model=model, mmproj=model,
+                server_sha256=digest(runtime / "llama-server"), model_sha256=digest(model),
+                mmproj_sha256=digest(model), backend="cpu",
+                runtime_archive=archive, runtime_archive_sha256=digest(archive),
+            )
+            self.assertIn("runtime_archive", verify_artifacts(args))
+            (runtime / "libggml.so.1").unlink()
+            os.symlink("elsewhere.so", runtime / "libggml.so.1")
+            with self.assertRaisesRegex(ValueError, "runtime link mismatch"):
+                verify_artifacts(args)
+            (runtime / "libggml.so.1").unlink()
+            os.symlink("libggml.so.1.0.0", runtime / "libggml.so.1")
+            (runtime / "libextra.so").write_bytes(b"unverified")
+            with self.assertRaisesRegex(ValueError, "unverified executables"):
+                verify_artifacts(args)
+
+    def test_tarball_rejects_unsafe_members(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload = root / "payload"
+            payload.write_bytes(b"x")
+            for member_name in ("../escape", "top/nested/file", "loose-file"):
+                archive = root / "runtime.tar.gz"
+                with tarfile.open(archive, "w:gz") as packed:
+                    packed.add(payload, member_name)
+                with self.assertRaisesRegex(ValueError, "unsafe archive member"):
+                    archive_members(archive, "runtime_archive")
+            archive = root / "link.tar.gz"
+            with tarfile.open(archive, "w:gz") as packed:
+                link = tarfile.TarInfo("top/libx.so")
+                link.type, link.linkname = tarfile.SYMTYPE, "/usr/lib/libx.so"
+                packed.addfile(link)
+            with self.assertRaisesRegex(ValueError, "unsafe archive link"):
+                archive_members(archive, "runtime_archive")
 
     def test_p95_uses_nearest_rank(self):
         self.assertEqual(percentile_nearest_rank(list(range(1, 21)), 0.95), 19)
