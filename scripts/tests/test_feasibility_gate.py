@@ -108,6 +108,19 @@ class FeasibilityGateTests(unittest.TestCase):
             True,
         )
 
+    def test_offload_evidence_reads_upstream_vision_backend_line(self):
+        cpu_log = (
+            "load_tensors: offloaded 0/29 layers to GPU\n"
+            "mtmd_backends: using CPU backend\nsrv  server_run_i: model loaded"
+        )
+        self.assertEqual(offload_evidence(cpu_log, "cpu")[0], True)
+        self.assertEqual(offload_evidence(cpu_log, "cuda")[0], False)
+        cuda_log = (
+            "load_tensors: offloaded 29/29 layers to GPU\n"
+            "mtmd_backends: using CUDA0 backend\nsrv  server_run_i: model loaded"
+        )
+        self.assertEqual(offload_evidence(cuda_log, "cuda")[0], True)
+
     def test_artifact_mismatch_blocks_launch(self):
         with TemporaryDirectory() as directory:
             artifact = Path(directory) / "artifact"
