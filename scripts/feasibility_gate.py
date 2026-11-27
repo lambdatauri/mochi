@@ -1,4 +1,8 @@
-"""Run the Bonsai multimodal feasibility gate against a local llama-server."""
+"""Run a multimodal model feasibility gate against a local llama-server.
+
+Used for Bonsai on the PrismML fork (ADR 0004) and for candidate models on
+upstream llama.cpp. Both runtimes are released as flat Windows ZIPs.
+"""
 
 from __future__ import annotations
 
@@ -230,6 +234,11 @@ def wait_ready(process: subprocess.Popen, base_url: str, token: str, timeout: in
     raise TimeoutError("llama-server did not become ready")
 
 
+# The PrismML fork logs "CLIP using <backend> backend"; upstream llama.cpp
+# v1.0.0 logs "mtmd_backends: using <backend> backend".
+VISION_BACKEND_LOG = r"(?:CLIP|mtmd_backends:) using {} backend"
+
+
 def offload_evidence(log: str, backend: str) -> tuple[bool, str]:
     matches = re.findall(r"offloaded\s+(\d+)/(\d+)\s+layers\s+to\s+GPU", log, re.I)
     if not matches:
@@ -237,11 +246,11 @@ def offload_evidence(log: str, backend: str) -> tuple[bool, str]:
     layers, total = map(int, matches[-1])
     loaded = "model loaded" in log
     if backend == "cpu":
-        projector_cpu = bool(re.search(r"CLIP using CPU backend", log, re.I))
+        projector_cpu = bool(re.search(VISION_BACKEND_LOG.format("CPU"), log, re.I))
         return layers == 0 and projector_cpu and loaded, (
             f"GPU layers: {layers}/{total}; CPU vision: {projector_cpu}; model loaded: {loaded}"
         )
-    projector_cuda = bool(re.search(r"CLIP using CUDA\d+ backend", log, re.I))
+    projector_cuda = bool(re.search(VISION_BACKEND_LOG.format(r"CUDA\d+"), log, re.I))
     return layers > 0 and projector_cuda and loaded, (
         f"GPU layers: {layers}/{total}; CUDA vision: {projector_cuda}; model loaded: {loaded}"
     )
@@ -490,17 +499,17 @@ def run(args: argparse.Namespace) -> tuple[dict, list[dict]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--server", type=Path, required=True, help="PrismML fork llama-server executable")
-    parser.add_argument("--model", type=Path, required=True, help="Bonsai 27B Q1 GGUF")
-    parser.add_argument("--mmproj", type=Path, required=True, help="matching Q8 vision projector")
+    parser.add_argument("--server", type=Path, required=True, help="llama-server executable (PrismML fork or upstream)")
+    parser.add_argument("--model", type=Path, required=True, help="model GGUF")
+    parser.add_argument("--mmproj", type=Path, required=True, help="matching vision projector GGUF")
     parser.add_argument("--server-sha256", required=True, help="expected SHA-256 of server executable")
-    parser.add_argument("--runtime-archive", type=Path, required=True, help="publisher runtime ZIP")
+    parser.add_argument("--runtime-archive", type=Path, required=True, help="runtime ZIP holding llama-server")
     parser.add_argument("--runtime-archive-sha256", required=True, help="publisher runtime ZIP SHA-256")
-    parser.add_argument("--cuda-runtime-archive", type=Path, help="publisher CUDA DLL ZIP")
+    parser.add_argument("--cuda-runtime-archive", type=Path, help="CUDA runtime DLL ZIP")
     parser.add_argument("--cuda-runtime-archive-sha256", help="publisher CUDA DLL ZIP SHA-256")
     parser.add_argument("--model-sha256", required=True, help="expected SHA-256 of model GGUF")
     parser.add_argument("--mmproj-sha256", required=True, help="expected SHA-256 of projector GGUF")
-    parser.add_argument("--runtime-commit", required=True, help="PrismML llama.cpp source commit")
+    parser.add_argument("--runtime-commit", required=True, help="llama.cpp source commit of the runtime")
     parser.add_argument("--model-revision", required=True, help="publisher model repository revision")
     parser.add_argument("--images", type=Path, required=True, help="directory of representative JPEG previews")
     parser.add_argument("--backend", choices=("cpu", "cuda"), required=True)

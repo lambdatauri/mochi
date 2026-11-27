@@ -18,6 +18,16 @@ The exit code is nonzero if fewer than 50 images were tested, any result fails p
 
 For private scoring, place the HTML beside the JPEG previews: `python3 scripts/review_feasibility_gate.py page --review <private-review.json> --images <private-preview-dir> --output <private-preview-dir>/quality-review.html`. Open that local HTML file, score each case, and export `mochi-quality-scores.json`; no photo or response is sent to a network service. Validate it with `python3 scripts/review_feasibility_gate.py score --scores <exported-scores.json> --report <technical-report.json> --output <private-quality-report.json>`. Keep the HTML, scores, and quality report outside this repository.
 
+## Candidate fast models
+
+`scripts/qwen3vl-gate.ps1` runs the same gate for Qwen3-VL Instruct 2B and 4B (Q4_K_M with a Q8_0 projector, Apache-2.0) on upstream `llama.cpp` b12359, the v1.0.0 commit. The script pins every artifact by size and SHA-256, downloads and verifies them, and runs each model on CPU and CUDA with 512 and 1024 image tokens. It uses the CUDA 13.5 build because RTX 50-series GPUs need it. Point it at the same private previews used for Bonsai and keep `-Work` outside the repository:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\qwen3vl-gate.ps1 -Images C:\gate\photos
+```
+
+Score each review file with `review_feasibility_gate.py` as above. A candidate becomes a model profile only through a plan amendment and a release-gate ADR (§6.1).
+
 For local harness tests:
 
 ```text
