@@ -145,8 +145,8 @@ impl FocalBucket {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LibraryFilter {
     /// The library section: RAW or processed images, or every image when
-    /// `None` (groups). The Processed section is ordered by capture time,
-    /// newest first; everything else by discovery (ADR 0034).
+    /// `None` (groups). Pages are ordered by capture time, newest first
+    /// (ADR 0034, ADR 0041).
     pub kind: Option<MediaKind>,
     pub include_orphaned: bool,
     pub query: Option<String>,
@@ -305,29 +305,19 @@ pub(crate) fn filtered_asset_page(
     let mut sql = format!(
         "SELECT a.id, a.discovered_at, a.byte_length, (SELECT COUNT(*) FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing'), EXISTS (SELECT 1 FROM file_locations l WHERE l.asset_id = a.id AND l.availability = 'online'), COALESCE((SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id AND l.availability != 'missing' ORDER BY l.availability = 'online' DESC, l.rowid LIMIT 1), (SELECT l.relative_display_path FROM file_locations l WHERE l.asset_id = a.id ORDER BY l.rowid LIMIT 1), a.orphan_display_path, ''), (SELECT p.status FROM previews p WHERE p.asset_id = a.id AND p.generator_version = ?{generator}), a.orphaned_at IS NOT NULL, a.taken_at FROM content_assets a WHERE {predicate}"
     );
-    let by_capture = filter.kind == Some(MediaKind::Processed);
+    // Every section is ordered by capture time, newest first (ADR 0041).
     if let Some(cursor) = after {
-        if by_capture {
-            values.push(cursor.taken_at.into());
-        } else {
-            values.push(cursor.discovered_at.clone().into());
-        }
+        values.push(cursor.taken_at.into());
         let position = values.len();
         values.push(cursor.asset_id.to_string().into());
         let id = values.len();
-        sql.push_str(&if by_capture {
-            format!(" AND (a.taken_at, a.id) < (?{position}, ?{id})")
-        } else {
-            format!(" AND (a.discovered_at, a.id) > (?{position}, ?{id})")
-        });
+        sql.push_str(&format!(" AND (a.taken_at, a.id) < (?{position}, ?{id})"));
     }
     values.push((i64::from(limit) + 1).into());
-    let order = if by_capture {
-        "a.taken_at DESC, a.id DESC"
-    } else {
-        "a.discovered_at, a.id"
-    };
-    sql.push_str(&format!(" ORDER BY {order} LIMIT ?{}", values.len()));
+    sql.push_str(&format!(
+        " ORDER BY a.taken_at DESC, a.id DESC LIMIT ?{}",
+        values.len()
+    ));
     let rows: Vec<browse::BrowseRow> = connection
         .prepare(&sql)?
         .query_map(params_from_iter(values.iter()), |r| {
@@ -421,6 +411,47 @@ mod tests {
                 ids.iter().collect::<std::collections::HashSet<_>>().len(),
                 5
             );
+        }
+    }
+
+    #[test]
+    fn library_section_pages_by_capture_time_not_discovery_or_name() {
+        use crate::test_support::{fingerprint, register_with, time};
+        use mochi_core::ContentHash;
+
+        let mut db = Database::open_in_memory_for_tests();
+        let source = db.add_source(&key("/photos"), "/photos").unwrap();
+        let mut add = |path: &str, digest: u8, modified: u64| {
+            register_with(
+                &mut db,
+                source,
+                path,
+                ContentHash::blake3([digest; 32], 12),
+                &fingerprint(None, 12, time(modified)),
+                0,
+            )
+        };
+        // Discovered (and named) in the opposite order to capture time.
+        let oldest = add("a.nef", 1, 100);
+        let newest = add("b.nef", 2, 300);
+        let middle = add("c.cr2", 3, 200);
+        let filter = LibraryFilter {
+            kind: Some(MediaKind::Raw),
+            ..Default::default()
+        };
+        for limit in [1, 2, 10] {
+            let mut after = None;
+            let mut ids = Vec::new();
+            loop {
+                let page =
+                    filtered_asset_page(&db.connection, &filter, after.as_ref(), limit).unwrap();
+                ids.extend(page.assets.iter().map(|asset| asset.asset_id));
+                after = page.next;
+                if after.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(ids, vec![newest, middle, oldest], "limit {limit}");
         }
     }
 

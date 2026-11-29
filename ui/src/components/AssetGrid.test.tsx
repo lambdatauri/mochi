@@ -92,3 +92,43 @@ it("keeps the browser's own menu where no menu is given", () => {
   expect(shown).toBe(true);
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 });
+
+describe("marquee selection", () => {
+  const drag = (scroller: HTMLElement, from: [number, number], to: [number, number], shiftKey = false) => {
+    fireEvent.pointerDown(scroller, { button: 0, clientX: from[0], clientY: from[1], shiftKey });
+    fireEvent.pointerMove(window, { clientX: (from[0] + to[0]) / 2, clientY: (from[1] + to[1]) / 2 });
+    fireEvent.pointerMove(window, { clientX: to[0], clientY: to[1] });
+    fireEvent.pointerUp(window, { clientX: to[0], clientY: to[1] });
+  };
+  const setup = (selectedIds: ReadonlySet<string>) => {
+    const onMarqueeSelect = vi.fn();
+    const onOpen = vi.fn();
+    const { container } = render(<AssetGrid assets={assets} hasMore={false} loadMore={() => undefined}
+      onOpen={onOpen} selectedIds={selectedIds} onMarqueeSelect={onMarqueeSelect} />);
+    const scroller = container.querySelector(".grid-scroller") as HTMLElement;
+    Object.defineProperty(scroller, "clientWidth", { value: 1000 });
+    Object.defineProperty(scroller, "clientHeight", { value: 800 });
+    return { scroller, onMarqueeSelect, onOpen };
+  };
+
+  // Default tiles are 188 px wide with 8 px gaps (5 per row) and 230 px rows.
+  it("selects the tiles a dragged rectangle covers, replacing the selection", () => {
+    const { scroller, onMarqueeSelect, onOpen } = setup(new Set(["a11"]));
+    drag(scroller, [10, 10], [250, 300]);
+    expect([...(onMarqueeSelect.mock.lastCall?.[0] as Set<string>)]).toEqual(["a0", "a1", "a5", "a6"]);
+    fireEvent.click(screen.getByTitle("IMG_0.CR2"));
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("adds to the selection when Shift is held", () => {
+    const { scroller, onMarqueeSelect } = setup(new Set(["a11"]));
+    drag(scroller, [10, 10], [100, 100], true);
+    expect([...(onMarqueeSelect.mock.lastCall?.[0] as Set<string>)]).toEqual(["a11", "a0"]);
+  });
+
+  it("treats a press without movement as a click", () => {
+    const { scroller, onMarqueeSelect } = setup(new Set());
+    drag(scroller, [10, 10], [11, 11]);
+    expect(onMarqueeSelect).not.toHaveBeenCalled();
+  });
+});

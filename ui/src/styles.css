@@ -133,6 +133,9 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .grid-scroller { flex: 1; overflow: auto; padding-right: 20px; }
 .tile.placeholder { opacity: 0.5; }
 .grid-row { position: absolute; top: 0; left: 0; display: flex; }
+.grid-scroller { user-select: none; }
+.marquee { position: absolute; z-index: 2; pointer-events: none; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); border-radius: 2px; }
+.marquee-active .tile { pointer-events: none; }
 .tile { width: var(--tile, 188px); position: relative; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; text-align: left; }
 .tile.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .tile.checked { background: var(--surface-2); border-color: var(--accent); }

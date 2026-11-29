@@ -4,7 +4,7 @@
 
 Mochi will be a local-first desktop application for indexing, previewing, searching, and AI-categorizing RAW photography libraries without modifying original image files.
 
-The MVP indexes proprietary RAW and DNG files in the Library, and TIFF exports (`.tif`, `.tiff`) as processed images in a separate Processed section ordered by capture time (ADR 0034). JPEG and HEIC indexing is deferred until after the MVP.
+The MVP indexes proprietary RAW and DNG files in the Library, and TIFF exports (`.tif`, `.tiff`) as processed images in a separate Processed section; both are ordered by capture time, newest first (ADR 0034, ADR 0041). JPEG and HEIC indexing is deferred until after the MVP.
 
 The implementation stack is:
 
@@ -244,7 +244,7 @@ Principal tables:
   - Source path, canonical path, platform volume identity, availability, XMP write-back setting, AI analysis mode (`manual` or `automatic`), scan generation, and timestamps.
 - `content_assets`
   - Logical image ID, BLAKE3 digest, byte length, discovery time, RAW metadata, and aggregate availability.
-  - Media kind (`raw` or `processed`, from the first registering location's extension) and `taken_at`, the capture time or else the original's modification time, which orders the Processed section (ADR 0034).
+  - Media kind (`raw` or `processed`, from the first registering location's extension) and `taken_at`, the capture time or else the original's modification time, which orders the Library and Processed sections (ADR 0034, ADR 0041).
   - Unique constraint on `(hash_algorithm, content_hash, byte_length)`.
 - `file_locations`
   - Logical asset, source, relative/canonical path, file identity, size, timestamps, last-seen generation, availability, and sidecar path.
@@ -698,11 +698,11 @@ Dashboard:
 
 Library:
 
-- Virtualized thumbnail grid.
+- Virtualized thumbnail grid, newest capture first (ADR 0041).
 - Full-text search across description, tags, categories, filename, and folder. With the scene pack enabled, a **Search by meaning** option ranks images by the query's similarity (§6.7).
 - Source, folder, status, category, and tag filters.
 - Dynamic facets built from the indexed data, grouped as Date (capture year and month, camera clock), Camera (model, lens), Exposure (ISO, aperture, focal-length buckets), Tags, and Categories. Values are OR-ed within a facet and AND-ed across facets; each count reflects all active filters, including the facet's own selection, and values with no matches are hidden unless selected. Active filters show as removable chips (ADR 0008). Counts are served from a disposable in-memory projection rebuilt from SQLite, and the panel dims while counts for a new selection are pending (ADR 0013).
-- A checkbox on each tile for multi-selection, with **Create group** and **Add to group** in the selection bar.
+- A checkbox on each tile for multi-selection, with **Create group** and **Add to group** in the selection bar. Dragging a rectangle across the grid selects the tiles it touches; Shift adds them to the current selection (ADR 0041).
 - Multi-selection with an **Analyze** action and a folder tree with **Analyze folder**.
 - A right-click menu on each tile, also opened with the menu key, offers **Open details** and **Analyze image**. On a tile inside a multi-photo selection it offers **Analyze N selected images** instead. Where the group buttons would be offered, it also offers **Open in Lightroom Classic** and **Open in LightCraft** (**Open N images in …** for a selection), which hand the images to the editor by reference into its **Opened from Mochi** collection or album (ADR 0035). Where installed, **Open in Photoshop** and **Open in PhotoCraft** open up to 20 originals in place (ADR 0039). The On this day thumbnails and grid offer the same menu without selection.
 - **Select all matching** extends a selection to the current search and filters without loading every ID into the UI.
