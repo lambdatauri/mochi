@@ -94,11 +94,13 @@ mod previews;
 pub use previews::{
     PreviewCandidate, PreviewRecord, StoredPreviewImage, preview_asset_from_payload,
 };
+mod on_this_day;
 mod search;
 mod sequences;
 mod sources;
 mod views;
 mod writer;
+pub use on_this_day::DayInYear;
 pub use search::{SearchDocument, SearchHit};
 pub use sources::{
     RemovedSource, SampledLocation, SourceAddition, SourceRecord, SourceRelocation,

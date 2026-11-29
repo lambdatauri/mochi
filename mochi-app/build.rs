@@ -31,6 +31,7 @@ const COMMANDS: &[&str] = &[
     "list_sequences",
     "get_sequence",
     "list_assets_by_id",
+    "on_this_day",
     "list_jobs",
     "get_settings",
     "update_settings",

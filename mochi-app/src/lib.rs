@@ -17,6 +17,7 @@ mod library_import;
 mod lightcraft;
 mod lightroom;
 pub mod monitor;
+mod on_this_day;
 pub mod plugins;
 mod preview;
 mod projection;

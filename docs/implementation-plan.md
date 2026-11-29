@@ -683,7 +683,7 @@ Within each asset, hashing and XMP import precede preview and inference so dupli
 
 ### 7.3 UI
 
-Navigation is a sidebar with Library, Processed (TIFF exports, newest capture first, ADR 0034), Groups, Sequences, Duplicates (only while duplicate copies exist), Folders, and Activity; **Settings** is pinned at the bottom. The UI offers System, Light, and Dark themes; the choice is stored in `settings` and every color comes from theme tokens with WCAG AA contrast in both themes (ADR 0008). The sidebar, filter pane, and detail pane are resizable, the sidebar collapses to an icon rail, and the Library has a thumbnail size control; these per-machine layout preferences live in WebView storage (ADR 0014).
+Navigation is a sidebar with Library, Processed (TIFF exports, newest capture first, ADR 0034), On this day (ADR 0038), Groups, Sequences, Duplicates (only while duplicate copies exist), Folders, and Activity; **Settings** is pinned at the bottom. The UI offers System, Light, and Dark themes; the choice is stored in `settings` and every color comes from theme tokens with WCAG AA contrast in both themes (ADR 0008). The sidebar, filter pane, and detail pane are resizable, the sidebar collapses to an icon rail, and the Library has a thumbnail size control; these per-machine layout preferences live in WebView storage (ADR 0014).
 
 Dashboard:
 
@@ -733,6 +733,11 @@ Duplicates screen (ADR 0020):
 
 - Logical images with more than one retained location, each with every copy's library folder, relative path, availability, and whether it is a hard link. A summary gives duplicated images, extra copies, and the disk space they take; hard links take none.
 - Read-only: Mochi never deletes or moves a file. The user removes copies in the file manager and rescans.
+
+On this day screen (ADR 0038):
+
+- RAW images taken on one calendar day in every year, newest year first, each year as a strip of thumbnails with **Show all** opening that year in the grid.
+- The day defaults to today; a picker offers any day of the current month. The day is read from the capture time in local time.
 
 Sequences screen (ADR 0019):
 

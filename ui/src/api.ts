@@ -38,6 +38,7 @@ import type { JobStateDto } from "./bindings/JobStateDto";
 import type { LibraryFacetsDto } from "./bindings/LibraryFacetsDto";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import type { ModelProfileDto } from "./bindings/ModelProfileDto";
+import type { OnThisDayDto } from "./bindings/OnThisDayDto";
 import type { PluginRunDto } from "./bindings/PluginRunDto";
 import type { ScenePackDto } from "./bindings/ScenePackDto";
 import type { AnimalPackDto } from "./bindings/AnimalPackDto";
@@ -108,6 +109,7 @@ export const api = {
   sequence: (id: string) => invoke<SequenceDetailDto | null>("get_sequence", { id }),
   /** Tiles for up to PAGE_SIZE images, in the order given. */
   assetsById: (ids: string[]) => invoke<AssetTileDto[]>("list_assets_by_id", { ids }),
+  onThisDay: (month: number, day: number) => invoke<OnThisDayDto>("on_this_day", { month, day }),
   getSettings: () => invoke<SettingsDto>("get_settings"),
   updateSettings: (settings: SettingsDto) => invoke<SettingsDto>("update_settings", { settings }),
   hashingSettings: () => invoke<HashingSettingsDto>("get_hashing_settings"),

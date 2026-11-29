@@ -929,6 +929,24 @@ dto! {
     }
 }
 
+dto! {
+    /// Images taken on one calendar day in one year (ADR 0038).
+    pub struct DayInYearDto {
+        pub year: i32,
+        /// Every image of that day, in capture order.
+        pub asset_ids: Vec<String>,
+    }
+}
+
+dto! {
+    pub struct OnThisDayDto {
+        pub month: u32,
+        pub day: u32,
+        /// Years with images on that day, newest first.
+        pub years: Vec<DayInYearDto>,
+    }
+}
+
 impl From<&mochi_core::sequences::Sequence> for SequenceSummaryDto {
     fn from(sequence: &mochi_core::sequences::Sequence) -> Self {
         Self {
