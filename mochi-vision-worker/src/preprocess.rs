@@ -121,7 +121,8 @@ pub fn decode(bytes: &[u8]) -> Result<image::RgbImage, PreprocessError> {
     Ok(rgb)
 }
 
-const _: () = assert!(mochi_core::vision::ANIMAL_PREPROCESS_VERSION == 1);
+// Version 2 changed only the species curation, not these transforms.
+const _: () = assert!(mochi_core::vision::ANIMAL_PREPROCESS_VERSION == 2);
 const MEAN: [f32; 3] = [0.48145466, 0.4578275, 0.40821073];
 #[allow(clippy::excessive_precision)] // Preserve the published CLIP constants.
 const STD: [f32; 3] = [0.26862954, 0.26130258, 0.27577711];

@@ -15,6 +15,7 @@ repository-level summary.
 | [SQLite](https://sqlite.org/) via `rusqlite` (bundled) | `mochi-db` | Public domain |
 | Rust crates (see `Cargo.lock`) | all crates | MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0, BSL-1.0, Unlicense, and MPL-2.0 (unmodified `cssparser`, `selectors`, `dtoa-short`, `option-ext`) |
 | npm packages shipped in the UI bundle (see `ui/pnpm-lock.yaml`) | `ui` | MIT, Apache-2.0 |
+| Extinct-taxon lists from the [Paleobiology Database](https://paleobiodb.org/) (taxa API, retrieved 2026-11-29), used to choose the animal species excluded in `mochi-core/src/animals/species-curation-v1.json` | `mochi-core` | CC-BY-4.0; data courtesy of the Paleobiology Database |
 
 No dependency is under the GPL, the AGPL, or another licence that would
 constrain Mochi's own licence. Development-only tools, such as `caniuse-lite`

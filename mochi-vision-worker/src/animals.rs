@@ -2,7 +2,7 @@
 use std::path::Path;
 
 use image::RgbImage;
-use mochi_core::animals::{SpeciesTable, animal_tags, broad_names};
+use mochi_core::animals::{SpeciesTable, animal_tags, broad_names, species_curation};
 use mochi_core::vision::{
     ANIMAL_BOX_MIN, AnimalDetection, MAX_ANIMALS_PER_IMAGE, SpeciesGuess, VisionFailure,
 };
@@ -42,7 +42,9 @@ impl AnimalModels {
             open_session(&environment, classifier, threads).ok_or(LoadError::Classifier)?;
         let names = std::fs::read_to_string(names).map_err(|_| LoadError::SpeciesTable)?;
         let vectors = std::fs::read(vectors).map_err(|_| LoadError::SpeciesTable)?;
-        let table = SpeciesTable::parse(&names, &vectors).map_err(|_| LoadError::SpeciesTable)?;
+        let table = SpeciesTable::parse(&names, &vectors)
+            .map_err(|_| LoadError::SpeciesTable)?
+            .curated(species_curation());
         if table.dims() != 768 || table.is_empty() {
             return Err(LoadError::SpeciesTable);
         }

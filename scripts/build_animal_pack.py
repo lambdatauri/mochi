@@ -42,6 +42,7 @@ TOL_REPO = "imageomics/TreeOfLife-200M"
 TOL_REVISION = "5f2dc493b3dc0e544438a04038ab15faa646b749"
 TABLE_VERSION = 1
 BROAD_NAMES = Path(__file__).resolve().parent.parent / "mochi-core/src/animals/broad-names-v1.json"
+CURATION = Path(__file__).resolve().parent.parent / "mochi-core/src/animals/species-curation-v1.json"
 # Must match mochi-core::animals.
 SPECIES_MIN = 0.5
 BROAD_MIN = 0.5
@@ -183,6 +184,31 @@ def bioclip_input(im) -> np.ndarray:
     return transform(im).numpy()
 
 
+def curate(taxa: list[list[str]], vectors: np.ndarray, path: Path = CURATION):
+    """Reference for mochi-core::animals::SpeciesTable::curated: returns the
+    kept rows, their vectors, and (alias row, target row) merges, which
+    `merged` applies to probabilities."""
+    curation = json.loads(path.read_text(encoding="utf-8"))
+    exclude = set(curation["exclude"])
+    keep = [i for i, t in enumerate(taxa) if f"{t[5]} {t[6]}" not in exclude]
+    kept = []
+    for i in keep:
+        t = list(taxa[i])
+        t[7] = curation["names"].get(f"{t[5]} {t[6]}", t[7])
+        kept.append(t)
+    rows = {f"{t[5]} {t[6]}": i for i, t in enumerate(kept)}
+    merges = [(rows[a], rows[b]) for a, b in curation["merge"].items() if a in rows and b in rows]
+    return kept, vectors[keep], merges
+
+
+def merged(probs: np.ndarray, merges) -> np.ndarray:
+    probs = probs.copy()
+    for alias, target in merges:
+        probs[..., target] += probs[..., alias]
+        probs[..., alias] = 0
+    return probs
+
+
 def softmax(logits: np.ndarray) -> np.ndarray:
     z = logits - logits.max(axis=-1, keepdims=True)
     e = np.exp(z)
@@ -295,12 +321,12 @@ def write_fixture(out: Path, fixture: Path, threads: int, rows_per_crop: int = 3
 
 def worker_reference(out: Path, images: Path, dest: Path, threads: int) -> None:
     """Expected detections for mochi-vision-worker's fixture previews, from
-    this reference pipeline over the built files."""
+    this reference pipeline over the built files and the species curation."""
     from PIL import Image
 
     meta = json.loads((out / "species-v1.json").read_text(encoding="utf-8"))
-    taxa = meta["taxa"]
-    vectors = np.frombuffer((out / "species-v1.f16").read_bytes(), dtype="<f2").reshape(len(taxa), -1).astype(np.float32)
+    vectors = np.frombuffer((out / "species-v1.f16").read_bytes(), dtype="<f2").reshape(len(meta["taxa"]), -1).astype(np.float32)
+    taxa, vectors, merges = curate(meta["taxa"], vectors)
     encoder = session(out / "bioclip2-image.onnx", threads)
     detector = session(out / "detector.onnx", threads)
     broad = json.loads(BROAD_NAMES.read_text(encoding="utf-8"))
@@ -316,7 +342,7 @@ def worker_reference(out: Path, images: Path, dest: Path, threads: int) -> None:
                 continue
             box = [float(v) for v in b]
             e = encoder.run(None, {"pixels": bioclip_input(crop(im, box))[None]})[0][0]
-            probs = softmax(meta["logit_scale"] * (vectors @ e))
+            probs = merged(softmax(meta["logit_scale"] * (vectors @ e)), merges)
             top = taxa[int(np.argmax(probs))]
             found.append({
                 "bbox": [box[0] / im.width, box[1] / im.height, box[2] / im.width, box[3] / im.height],
@@ -326,7 +352,8 @@ def worker_reference(out: Path, images: Path, dest: Path, threads: int) -> None:
                 "tags": animal_tags(taxa, groups, broad, probs),
             })
         expected[path.stem] = found
-    dest.write_text(json.dumps({"identity": "lambdatauri/mochi-models@animal-pack-v1", "images": expected}, indent=1))
+    dest.write_text(json.dumps({"identity": "lambdatauri/mochi-models@animal-pack-v1", "curation": 1,
+                                "images": expected}, indent=1))
     print(json.dumps(expected, indent=1))
 
 
