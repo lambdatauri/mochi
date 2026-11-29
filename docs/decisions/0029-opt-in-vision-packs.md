@@ -1,6 +1,6 @@
 # ADR 0029: Opt-in vision packs for scene tags, search, and animals
 
-Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU, through Python and through the shipped Rust worker, and for the animal pack's models through Python on both; gate 2 fixed the aurora cutoff and the first scene concept set; the other release gates are pending (below). Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
+Status: accepted. Gate 1 passed for the scene pack on Windows x64 and Linux x64 CPU, through Python and through the shipped Rust worker, and for the animal pack's models through Python on both; gate 2 fixed the aurora cutoff and the first scene concept set, and gate 2 for the animal pack was measured on public data (COCO val2017); gate 3 (licence review) is pending (below). On 2026-11-29 the owner chose to show both packs in Settings again; gate 3 must pass before a release offers them. Amends plan §1, §2.1, §3.1, §6, §7, and §10: semantic embeddings and search by meaning enter the MVP, ONNX Runtime joins `llama.cpp` as a second local runtime, and Bonsai becomes one opt-in pack among three. Amends ADR 0025: the `aurora` plugin moves to the scene pack.
 
 ## Context
 

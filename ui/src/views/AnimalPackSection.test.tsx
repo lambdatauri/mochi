@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { AnimalPackDto } from "../bindings/AnimalPackDto";
 import type { DownloadPlanDto } from "../bindings/DownloadPlanDto";
 import { ToastProvider } from "../components/Toast";
+import { applyLanguage } from "../i18n";
 import { AnimalPackSection } from "./AnimalPackSection";
 
 const invoke = vi.fn();
@@ -88,4 +89,13 @@ test("the switch shows or hides animal names", async () => {
   renderSection();
   await userEvent.click(await screen.findByRole("checkbox", { name: "Show animal names" }));
   expect(invoke).toHaveBeenCalledWith("set_animal_pack_enabled", { enabled: true });
+});
+
+test("shows the section heading in Spanish", async () => {
+  applyLanguage("es");
+  respond(pack({}));
+  renderSection();
+  expect(screen.getByRole("heading", { name: "Nombres de animales" })).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole("button", { name: "Descargar y configurar…" }));
+  expect(await screen.findByRole("dialog", { name: "Configurar nombres de animales" })).toBeInTheDocument();
 });
