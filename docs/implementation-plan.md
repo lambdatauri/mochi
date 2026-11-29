@@ -637,10 +637,11 @@ Turning a pack off hides its tags through the §6.5 projection and keeps its sto
 
 **Animal pack.**
 
-- Candidates are assets whose scene embedding scores at least 0.005 on any of 23 animal trigger prompts, a recall-oriented cutoff chosen separately from the tag cutoffs (about 5% of a library; ADR 0029). The detector runs only on them and decides. Storing a scene embedding records the candidate flag and, while the animal pack is on, queues the detection.
+- Candidates are assets whose scene embedding reaches its cutoff on any of 53 animal trigger prompts: 0.005, or 0.0005 for the dog, cat, horse, pet, and animal prompts, which SigLIP scores low in busy scenes. The cutoffs are recall-oriented and chosen separately from the tag cutoffs on public data (COCO val2017: 76% of animal images found, 0.35% of animal-free images sent on; about 6% of the owner's library; ADR 0029). The detector runs only on them and decides. A new trigger version clears the stored flags in a migration; they are recomputed from stored embeddings without queueing detections. Storing a scene embedding records the candidate flag and, while the animal pack is on, queues the detection.
 - The animal worker is `mochi-vision-worker` in animals mode, a second supervised process on the scene pack's ONNX Runtime. Results (boxes as preview fractions, top three species, tags) are stored per asset in `asset_animals`, keyed by the pack's release identity and preprocessing version.
 - Boxes with confidence ≥ 0.5 are cropped (10% margin), squashed to 224×224, embedded with BioCLIP 2, and classified by softmax against the species table: 79,485 animal species, excluding taxa too small to photograph (`species-v1`, ADR 0029).
 - A species with probability ≥ 0.5 is tagged by its common name. Each broader group from genus to class whose summed probability is ≥ 0.5 adds its plain name from a curated list ("deer", "songbird", "bird"), so an uncertain crop still gets the broader names (`mochi-core::animals`). Tags use regional common names.
+- A species curation built into Mochi (`species-curation-v1.json`) is applied when the table loads, leaving the published files unchanged: it removes fossil and synonym rows, adds the probability of wild relatives BioCLIP confuses with domestic animals (banteng, mouflon) to the domestic species, and fixes missing or regional names. A curation change bumps the animal result version, so **Run on existing images** re-runs earlier results.
 - A **place** on a folder or group selects the prior. A captive place's species list boosts its species without excluding others; a wild place applies a regional range filter.
 
 **Scheduling.** Pack jobs are cheap, so the scene pack does not follow the source's analysis mode: while it is installed and on, each new preview queues its embedding. **Analyze** (`analyze_assets`, §7.4) queues every installed pack for the chosen images, so it works with the scene pack alone; the AI model joins only when it is set up. The animal pack is triggered by scene results. Enabling a pack asks before queueing existing images, showing the count and an estimate from the measured local rate. Pack jobs pause and cancel with AI analysis and run on their own worker, whose CPU threads come from the background budget (ADR 0028).
@@ -648,7 +649,7 @@ Turning a pack off hides its tags through the §6.5 projection and keeps its sto
 **Release gates.** A pack is offered on a platform only after:
 
 1. A native ONNX Runtime smoke test and measured throughput on that platform, starting with Windows x64.
-2. Owner-labelled quality sets that fix the concept and species cutoffs.
+2. Labelled quality sets that fix the concept and species cutoffs: owner-labelled for the scene concepts and aurora; public labelled datasets (COCO val2017) for the animal pack, whose cutoffs must hold for any library rather than fit the owner's.
 3. A licence review of every model and table. In particular, the detector is MegaDetector v6 `MDV6-apa-rtdetr-c` (Apache-2.0, replacing v5's AGPL-3.0 YOLOv5 lineage; ADR 0029), and the BioCLIP 2 species table comes from TreeOfLife-200M (CC0 as a compilation; the pack uses its taxonomy, common names, and text embeddings, not its images, which carry mixed licences).
 
 ## 7. Persistent jobs and user interface
@@ -854,7 +855,7 @@ Keep application updates separate from model/runtime updates.
 3. **Preview and XMP:** validate the LibRaw worker against the RAW corpus; implement XMP import. Enable write-back per platform only after its separate no-lost-update gate passes.
 4. **Application integration:** supervise the verified inference sidecar, connect the processing pipeline, add narrow Tauri commands and the UI, and test restart and duplicate reuse end to end.
 5. **Native release gates:** package and smoke-test each supported OS/backend on its native runner before claiming support. Apple Silicon Metal compatibility is required before macOS release.
-6. **Vision packs:** pass the §6.7 gates (native ONNX Runtime CPU on Windows first, owner-labelled cutoffs, licence review) before building the vision worker, the pack jobs, and their UI. The scene pack comes before the animal pack, which depends on it.
+6. **Vision packs:** pass the §6.7 gates (native ONNX Runtime CPU on Windows first, labelled cutoffs, licence review) before building the vision worker, the pack jobs, and their UI. The scene pack comes before the animal pack, which depends on it.
 
 ## 10. Major risks and exclusions
 
