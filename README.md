@@ -1,8 +1,26 @@
-# Mochi
+<p align="center">
+  <img src="docs/brand/mochi.svg" alt="Mochi logo" width="128" height="128">
+</p>
 
-**Find and organize your RAW photos with local AI.**
+<h1 align="center">Mochi</h1>
+
+<p align="center">
+  <strong>Find and organize your RAW photos with local AI.</strong>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/version-0.5.0-informational" alt="Version 0.5.0">
+  <img src="https://img.shields.io/badge/platform-Windows%2011%20x64-0078D6" alt="Platform: Windows 11 x64">
+  <img src="https://img.shields.io/badge/status-in%20development-orange" alt="Status: in development">
+  <img src="https://img.shields.io/badge/built%20with-Rust%20%C2%B7%20Tauri%202%20%C2%B7%20React-555" alt="Built with Rust, Tauri 2, and React">
+</p>
 
 Mochi is a desktop photography library manager built with Rust, Tauri, and React. It indexes RAW and DNG files, plus TIFF exports in a separate Processed section, generates previews, and uses local image analysis to make your library searchable without changing your original photos.
+
+<p align="center">
+  <img src="docs/images/screenshot.png" alt="Mochi showing detected sequences of night-sky and aurora photos" width="900">
+</p>
 
 ## Features
 
@@ -10,6 +28,9 @@ Mochi is a desktop photography library manager built with Rust, Tauri, and React
 - **Browse and search.** Explore a preview grid with text search and filters for capture dates, camera, lens, exposure settings, tags, categories, and groups.
 - **Local image analysis.** Generate descriptions, tags, and categories through a supervised `llama.cpp` sidecar. Choose the images or groups to analyze and manage progress in Activity.
 - **Collections.** Organize logical images into named groups with group tags.
+- **Duplicates and sequences.** Review files stored in more than one place, and find interval sequences such as timelapses.
+- **On this day.** Revisit photos taken on today's date in earlier years.
+- **Hand off to your editor.** Open images or groups in Lightroom Classic, LightCraft, Photoshop, or PhotoCraft without copying originals.
 - **AI setup inside the app.** Review downloads before starting; model and runtime files are checked against pinned sizes and SHA-256 hashes. Windows and Linux x64 setup includes CPU fallback alongside CUDA where applicable; Linux CUDA uses the system CUDA toolkit.
 - **Storage controls.** Manage folders, retain orphaned image records, move managed storage, and export the library database.
 - **Compact previews.** LibRaw runs in a separate worker process and produces WebP previews and thumbnails. Existing JPEG previews can be converted in the background.
@@ -44,7 +65,7 @@ Prerequisites:
 Clone with the LibRaw submodule:
 
 ```sh
-git clone --recurse-submodules https://github.com/jparadasb/loupe.git mochi
+git clone --recurse-submodules https://github.com/lambdatauri/mochi.git
 cd mochi
 ```
 
@@ -107,7 +128,7 @@ Rust owns domain rules, persistence, background jobs, filesystem access, and inf
 | Domain types and platform adapters | `mochi-core`, `mochi-platform` |
 | Persistence and background work | `mochi-db`, `mochi-jobs` |
 | Discovery, hashing, and previews | `mochi-indexer`, `mochi-cache`, `mochi-preview-worker` |
-| Local inference and artifacts | `mochi-inference` |
+| Local inference and artifacts | `mochi-inference`, `mochi-vision-worker` |
 | XMP interoperability | `mochi-xmp` |
 
 ## Documentation
@@ -120,4 +141,6 @@ Rust owns domain rules, persistence, background jobs, filesystem access, and inf
 
 ## License
 
-No project license has been declared. Bundled and downloaded third-party components retain their respective licenses.
+Mochi is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Jose Paradas; see [NOTICE](NOTICE).
+
+Third-party components keep their own licenses. LibRaw is used under CDDL-1.0, and models and runtimes are downloaded only after you approve them; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

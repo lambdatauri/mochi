@@ -10,7 +10,7 @@ Status: accepted. Worker, supervisor and cache are implemented and tested under 
 - **Pipeline.** Following plan §5.1: take the largest JPEG or bitmap embedded preview and apply the LibRaw orientation code (`tflip` of the chosen preview, otherwise `sizes.flip`). If the preview is missing, unreadable or under 1024 px on its long edge, fall back to a half-size demosaic with camera white balance, sRGB, 8-bit, oriented by LibRaw. Then Lanczos3 down to at most 1536 px (preview) and 320 px (thumbnail), JPEG quality 85, and SHA-256 of each output.
 - **Outputs.** The worker creates only the two temporary paths the supervisor names, with `create_new`. If a write fails, it removes only files it created itself. Verification, the atomic move into the cache and flushing the directory are the supervisor's job.
 - **Limits.** LibRaw's `max_raw_memory_mb` is 2048, and embedded JPEG decoding is capped at 512 MiB and 20,000 px per edge. Per-file timeouts, OS memory limits and restart after a crash belong to the supervisor, which kills the worker process.
-- **Licensing.** LibRaw is dual-licensed LGPL-2.1 / CDDL-1.0. It is linked statically into the separate worker executable. The project owner must confirm which LibRaw licence Mochi distributes under (CDDL fits static linking) before the first release, and the third-party notices must include it.
+- **Licensing.** LibRaw is dual-licensed LGPL-2.1 / CDDL-1.0. It is linked statically into the separate worker executable. Mochi uses it under CDDL-1.0, which fits static linking (owner decision, ADR 0040), and the third-party notices must include it.
 
 ## Supervisor and cache
 

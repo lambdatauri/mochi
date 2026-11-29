@@ -1,0 +1,14 @@
+Mochi
+Copyright 2026 Jose Paradas
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The Mochi preview worker includes LibRaw (https://www.libraw.org/),
+Copyright (C) 2008-2025 LibRaw LLC, used under the Common Development and
+Distribution License (CDDL) Version 1.0. LibRaw contains code from dcraw by
+Dave Coffin, DCB and FBDD by Jacek Gozdz, the X3F library by Roland Karlsson,
+and the Adobe DNG SDK 1.4. Its unmodified source code is available from
+https://github.com/LibRaw/LibRaw at the commit recorded in this repository's
+mochi-preview-worker/libraw submodule.
+
+See THIRD-PARTY-NOTICES.md for the other components Mochi uses or downloads.
