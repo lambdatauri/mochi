@@ -225,6 +225,12 @@ pub struct LightroomShortcut {
 /// the user's first.
 #[must_use]
 pub fn lightroom_shortcuts() -> Vec<LightroomShortcut> {
+    app_shortcuts("lightroom")
+}
+
+/// Shortcuts whose name contains `keyword` (lowercase) in the user's and the
+/// system's application menus, the user's first.
+pub(crate) fn app_shortcuts(keyword: &str) -> Vec<LightroomShortcut> {
     let env = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
     let home = env("HOME").map(PathBuf::from);
     let data_home = env("XDG_DATA_HOME")
@@ -247,7 +253,7 @@ pub fn lightroom_shortcuts() -> Vec<LightroomShortcut> {
         for path in paths {
             if let Some(shortcut) = fs::read_to_string(&path)
                 .ok()
-                .and_then(|text| parse_shortcut(&path, &text))
+                .and_then(|text| parse_named_shortcut(&path, &text, keyword))
             {
                 found.push(shortcut);
             }
@@ -256,7 +262,12 @@ pub fn lightroom_shortcuts() -> Vec<LightroomShortcut> {
     found
 }
 
+#[cfg(test)]
 fn parse_shortcut(path: &Path, text: &str) -> Option<LightroomShortcut> {
+    parse_named_shortcut(path, text, "lightroom")
+}
+
+fn parse_named_shortcut(path: &Path, text: &str, keyword: &str) -> Option<LightroomShortcut> {
     let mut in_entry = false;
     let (mut name, mut exec, mut hidden) = (None, None, false);
     for line in text.lines() {
@@ -277,7 +288,7 @@ fn parse_shortcut(path: &Path, text: &str) -> Option<LightroomShortcut> {
         }
     }
     let name = name?;
-    if hidden || !name.to_lowercase().contains("lightroom") {
+    if hidden || !name.to_lowercase().contains(keyword) {
         return None;
     }
     let prefix = exec

@@ -13,6 +13,7 @@ mod capabilities;
 mod classify;
 mod containment;
 mod cpu;
+mod editors;
 mod file_identity;
 mod libraries;
 mod lightcraft;
@@ -35,6 +36,7 @@ pub use capabilities::{
 pub use classify::NativeEntryClassifier;
 pub use containment::ChildContainment;
 pub use cpu::{CpuFeature, CpuFeatures, FeatureState};
+pub use editors::{EditorLauncher, PixelEditor, find_editor, open_in_editor};
 pub use file_identity::{NativeFileIdentityProvider, filesystem_is_trusted, volume_key};
 pub use libraries::missing_system_libraries;
 pub use lightcraft::{find_lightcraft, lightcraft_library_dir, start_lightcraft};

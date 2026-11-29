@@ -35,8 +35,8 @@ use crate::plugins::PluginJobHandler;
 use crate::storage::{Folder, StorageFolders};
 use crate::{
     AddSourceError, IndexingConcurrency, ProcessPreviewGenerator, RelocateSourceError,
-    SourceService, WorkerCommand, ai_commands, ai_downloads, commands, duplicates, indexing_runner,
-    register_previews, sequences, storage,
+    SourceService, WorkerCommand, ai_commands, ai_downloads, commands, duplicates, editors,
+    indexing_runner, on_this_day, register_previews, sequences, storage,
 };
 
 /// Per-file limit for the preview worker, including a half-size demosaic.
@@ -990,6 +990,9 @@ pub fn run() {
             sequences::list_sequences,
             sequences::get_sequence,
             sequences::list_assets_by_id,
+            on_this_day::on_this_day,
+            editors::get_pixel_editors,
+            editors::open_assets_in_editor,
             commands::list_jobs,
             ai_commands::get_settings,
             ai_commands::update_settings,

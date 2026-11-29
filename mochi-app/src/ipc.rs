@@ -929,6 +929,24 @@ dto! {
     }
 }
 
+dto! {
+    /// Images taken on one calendar day in one year (ADR 0038).
+    pub struct DayInYearDto {
+        pub year: i32,
+        /// Every image of that day, in capture order.
+        pub asset_ids: Vec<String>,
+    }
+}
+
+dto! {
+    pub struct OnThisDayDto {
+        pub month: u32,
+        pub day: u32,
+        /// Years with images on that day, newest first.
+        pub years: Vec<DayInYearDto>,
+    }
+}
+
 impl From<&mochi_core::sequences::Sequence> for SequenceSummaryDto {
     fn from(sequence: &mochi_core::sequences::Sequence) -> Self {
         Self {
@@ -1642,6 +1660,34 @@ dto! {
     /// Whether LightCraft is installed (ADR 0033).
     pub struct LightcraftDto {
         pub installed: bool,
+    }
+}
+
+dto! {
+    /// Pixel editors installed here (ADR 0039).
+    pub struct PixelEditorsDto {
+        pub photoshop: bool,
+        pub photocraft: bool,
+    }
+}
+
+dto! {
+    /// Images opened in a pixel editor. Images left out are counted.
+    pub struct OpenedInEditorDto {
+        #[ts(type = "number")]
+        pub opened: u64,
+        /// Camera RAW files the editor cannot open.
+        #[ts(type = "number")]
+        pub skipped_raw: u64,
+        /// Images whose copies are all in offline folders.
+        #[ts(type = "number")]
+        pub offline: u64,
+        /// Images with no file left.
+        #[ts(type = "number")]
+        pub missing: u64,
+        /// Images whose path cannot be named on this system.
+        #[ts(type = "number")]
+        pub unrepresentable: u64,
     }
 }
 

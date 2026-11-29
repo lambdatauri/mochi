@@ -64,7 +64,7 @@ Groups can also be opened in Lightroom Classic by reference through Mochi's own 
 
 Groups can likewise be opened in LightCraft, an open-source editor with its own catalog (ADR 0033). Mochi starts LightCraft on its own library (`Pictures/Mochi LightCraft Library`, without demo photos) with its local control channel on a loopback port and asks it to add the originals in place (`library.import`, `mode: "add"`) into an album named after the group inside a `Mochi` album folder; photographs LightCraft already has join the album. Mochi never reads or writes LightCraft's catalog files and never copies originals.
 
-Images chosen in a library grid can be opened in either editor the same way from a tile's right-click menu, into a collection or album named **Opened from Mochi** inside the same `Mochi` set or folder (ADR 0035).
+Images chosen in a library grid can be opened in either editor the same way from a tile's right-click menu, into a collection or album named **Opened from Mochi** inside the same `Mochi` set or folder (ADR 0035). They can also be opened as files in Photoshop or PhotoCraft, which have no catalog; RAW files go only to Photoshop (ADR 0039).
 
 ## 2. Application architecture
 
@@ -198,6 +198,7 @@ The React frontend receives no general filesystem or shell permissions. Expose n
 - `get_storage`, `plan_storage_move`, `start_storage_move`, `cancel_storage_move`, `export_database`, `import_library`, `cancel_library_import`, `restart_for_library_import`, `take_library_import` (ADR 0036)
 - `get_lightroom_plugin`, `install_lightroom_plugin`, `remove_lightroom_plugin`, `open_group_in_lightroom` (ADR 0030), `open_assets_in_lightroom` (ADR 0035)
 - `get_lightcraft`, `open_group_in_lightcraft`, `cancel_lightcraft_handoff` (ADR 0033), `open_assets_in_lightcraft` (ADR 0035)
+- `get_pixel_editors`, `open_assets_in_editor` (ADR 0039)
 - `set_description`
 - `revert_description`
 - `edit_asset_tags`
@@ -683,7 +684,7 @@ Within each asset, hashing and XMP import precede preview and inference so dupli
 
 ### 7.3 UI
 
-Navigation is a sidebar with Library, Processed (TIFF exports, newest capture first, ADR 0034), Groups, Sequences, Duplicates (only while duplicate copies exist), Folders, and Activity; **Settings** is pinned at the bottom. The UI offers System, Light, and Dark themes; the choice is stored in `settings` and every color comes from theme tokens with WCAG AA contrast in both themes (ADR 0008). The sidebar, filter pane, and detail pane are resizable, the sidebar collapses to an icon rail, and the Library has a thumbnail size control; these per-machine layout preferences live in WebView storage (ADR 0014).
+Navigation is a sidebar with Library, Processed (TIFF exports, newest capture first, ADR 0034), On this day (ADR 0038), Groups, Sequences, Duplicates (only while duplicate copies exist), Folders, and Activity; **Settings** is pinned at the bottom. The UI offers System, Light, and Dark themes; the choice is stored in `settings` and every color comes from theme tokens with WCAG AA contrast in both themes (ADR 0008). The sidebar, filter pane, and detail pane are resizable, the sidebar collapses to an icon rail, and the Library has a thumbnail size control; these per-machine layout preferences live in WebView storage (ADR 0014).
 
 Dashboard:
 
@@ -703,7 +704,7 @@ Library:
 - Dynamic facets built from the indexed data, grouped as Date (capture year and month, camera clock), Camera (model, lens), Exposure (ISO, aperture, focal-length buckets), Tags, and Categories. Values are OR-ed within a facet and AND-ed across facets; each count reflects all active filters, including the facet's own selection, and values with no matches are hidden unless selected. Active filters show as removable chips (ADR 0008). Counts are served from a disposable in-memory projection rebuilt from SQLite, and the panel dims while counts for a new selection are pending (ADR 0013).
 - A checkbox on each tile for multi-selection, with **Create group** and **Add to group** in the selection bar.
 - Multi-selection with an **Analyze** action and a folder tree with **Analyze folder**.
-- A right-click menu on each tile, also opened with the menu key, offers **Open details** and **Analyze image**. On a tile inside a multi-photo selection it offers **Analyze N selected images** instead. Where the group buttons would be offered, it also offers **Open in Lightroom Classic** and **Open in LightCraft** (**Open N images in …** for a selection), which hand the images to the editor by reference into its **Opened from Mochi** collection or album (ADR 0035).
+- A right-click menu on each tile, also opened with the menu key, offers **Open details** and **Analyze image**. On a tile inside a multi-photo selection it offers **Analyze N selected images** instead. Where the group buttons would be offered, it also offers **Open in Lightroom Classic** and **Open in LightCraft** (**Open N images in …** for a selection), which hand the images to the editor by reference into its **Opened from Mochi** collection or album (ADR 0035). Where installed, **Open in Photoshop** and **Open in PhotoCraft** open up to 20 originals in place (ADR 0039). The On this day thumbnails and grid offer the same menu without selection.
 - **Select all matching** extends a selection to the current search and filters without loading every ID into the UI.
 - Bulk action bar: **Add tags**, **Remove tags** (lists tags in the selection with counts), **Set categories**, **Analyze missing**, **Re-analyze**, **Clear description overrides**, and **Undo last bulk edit**. Every bulk action shows affected images and, when write-back applies, affected sidecars before confirmation.
 - Filters for edited by me, unanalyzed, older-model analysis, has hidden tags, and tag origin.
@@ -733,6 +734,11 @@ Duplicates screen (ADR 0020):
 
 - Logical images with more than one retained location, each with every copy's library folder, relative path, availability, and whether it is a hard link. A summary gives duplicated images, extra copies, and the disk space they take; hard links take none.
 - Read-only: Mochi never deletes or moves a file. The user removes copies in the file manager and rescans.
+
+On this day screen (ADR 0038):
+
+- RAW images taken on one calendar day in every year, newest year first, each year as a strip of thumbnails with **Show all** opening that year in the grid.
+- The day defaults to today; a picker offers any day of the current month. The day is read from the capture time in local time.
 
 Sequences screen (ADR 0019):
 

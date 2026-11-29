@@ -17,15 +17,17 @@ import { ActivityView } from "./views/ActivityView";
 import { DuplicatesView } from "./views/DuplicatesView";
 import { GroupsView } from "./views/GroupsView";
 import { LibraryView } from "./views/LibraryView";
+import { OnThisDayView } from "./views/OnThisDayView";
 import { SequencesView } from "./views/SequencesView";
 import { SettingsView } from "./views/SettingsView";
 import { SourcesView } from "./views/SourcesView";
 
-type Section = "library" | "processed" | "groups" | "sequences" | "duplicates" | "sources" | "activity" | "settings";
+type Section = "library" | "processed" | "onThisDay" | "groups" | "sequences" | "duplicates" | "sources" | "activity" | "settings";
 
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "library", label: "Library" },
   { id: "processed", label: "Processed" },
+  { id: "onThisDay", label: "On this day" },
   { id: "groups", label: "Groups" },
   { id: "sequences", label: "Sequences" },
   { id: "duplicates", label: "Duplicates" },
@@ -37,6 +39,7 @@ function NavIcon({ section }: { section: Section }) {
   const paths: Record<Section, React.ReactNode> = {
     library: <><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8" cy="8" r="1" /><path d="m3 17 5-5 4 4 3-3 6 6" /></>,
     processed: <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="m3 17 5-5 4 4 3-3 6 6" /><path d="M15 3.5v5 M12.5 6h5" /></>,
+    onThisDay: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18 M8 3v4 M16 3v4" /><circle cx="12" cy="15.5" r="1.6" /></>,
     groups: <><rect x="3" y="4" width="8" height="7" rx="1" /><rect x="13" y="4" width="8" height="7" rx="1" /><rect x="3" y="13" width="8" height="7" rx="1" /><rect x="13" y="13" width="8" height="7" rx="1" /></>,
     sequences: <><rect x="2" y="7" width="5" height="10" rx="1" /><rect x="9.5" y="7" width="5" height="10" rx="1" /><rect x="17" y="7" width="5" height="10" rx="1" /><path d="M2 20h20" /></>,
     duplicates: <><rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
@@ -159,6 +162,7 @@ export function App() {
           onOpenGroup={(id) => { setGroupId(id); setSection("groups"); }}
           onOpenActivity={() => setSection("activity")}
           onOpenFolders={() => setSection("sources")} />}
+        {section === "onThisDay" && <OnThisDayView />}
         {section === "groups" && <GroupsView groupId={groupId} onOpenGroup={setGroupId}
           onOpenActivity={() => setSection("activity")}
           onShowInLibrary={(id, name) => {
