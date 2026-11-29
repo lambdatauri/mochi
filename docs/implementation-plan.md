@@ -799,6 +799,8 @@ Use Tauri's platform bundling:
 
 Build each target on a native CI runner. Include LibRaw and the preview worker but download model and inference artifacts only after explicit consent. Generate SBOMs and third-party notices.
 
+Mochi is licensed under Apache-2.0 and uses LibRaw under CDDL-1.0 (ADR 0040). Each installer ships `LICENSE`, `NOTICE`, LibRaw's licence and copyright files, and the licence texts of bundled crates and npm packages generated from the lockfiles.
+
 Keep application updates separate from model/runtime updates.
 
 ## 9. Test and acceptance plan

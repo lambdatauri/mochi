@@ -3,6 +3,8 @@ name = "mochi-db"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 # Scene-pack embeddings are stored as half-precision floats (ADR 0029).
