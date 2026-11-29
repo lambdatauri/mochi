@@ -422,7 +422,7 @@ it("downloads the approved AI files, shows progress, and refreshes when done", a
   expect(within(dialog).getByRole("checkbox", { name: /cuda-runtime file/ })).toBeChecked();
   expect(within(dialog).getByText("Download").nextElementSibling).toHaveTextContent(/from github\.com$/);
   await user.click(within(dialog).getByRole("button", { name: /^Download / }));
-  expect(invoke).toHaveBeenCalledWith("start_ai_download", { artifactIds: ["cpu-runtime", "cuda-runtime"] });
+  expect(invoke).toHaveBeenCalledWith("start_ai_download", { artifactIds: ["cpu-runtime", "cuda-runtime"], profileId: null });
 
   const emit = listeners.get("ai-download-progress");
   expect(emit).toBeDefined();
@@ -441,6 +441,41 @@ it("downloads the approved AI files, shows progress, and refreshes when done", a
   expect(await screen.findByText("AI is set up and will run on the NVIDIA GPU.")).toBeInTheDocument();
   await waitFor(() => expect(invoke.mock.calls.filter(([command]) => command === "get_system_capabilities").length)
     .toBeGreaterThan(1));
+});
+
+it("downloads one chosen model from its card", async () => {
+  const model = (id: string, name: string, state: string) => ({
+    id, name, description: `${name} model.`, sizeBytes: 1_552_463_168, state, verified: true,
+    verifiedAt: null, requiredFiles: [],
+  });
+  respond({
+    get_settings: () => settings,
+    get_system_capabilities: () => capabilities,
+    list_model_profiles: () => [
+      model("qwen3vl-2b-q4_k_m", "Qwen3-VL 2B", "active"),
+      model("qwen3vl-4b-q4_k_m", "Qwen3-VL 4B", "notInstalled"),
+    ],
+    get_download_status: () => null,
+    get_download_plan: () => ({
+      items: [{ artifactId: "qwen3vl-4b-q4_k_m", fileName: "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+        description: "Qwen3-VL 4B model (Q4_K_M)", sizeBytes: 2_497_281_664, source: "huggingface.co", purpose: "model" }],
+      totalBytes: 2_497_281_664, requiredBytes: 2_700_000_000, freeBytes: 200 * 2 ** 30,
+      enoughSpace: true, destination: "/home/me/.local/share/mochi/models", note: null,
+    }),
+    start_ai_download: () => null,
+  });
+  render(<ThemeProvider><ToastProvider><SettingsView /></ToastProvider></ThemeProvider>);
+  const user = userEvent.setup();
+  const card = (await screen.findByText("Qwen3-VL 4B")).closest("[role=listitem]") as HTMLElement;
+  expect(within((await screen.findByText("Qwen3-VL 2B")).closest("[role=listitem]") as HTMLElement)
+    .queryByRole("button", { name: "Download…" })).toBeNull();
+  await user.click(within(card).getByRole("button", { name: "Download…" }));
+  expect(invoke).toHaveBeenCalledWith("get_download_plan", { profileId: "qwen3vl-4b-q4_k_m" });
+  const dialog = await screen.findByRole("dialog", { name: "Download and set up AI" });
+  await user.click(within(dialog).getByRole("button", { name: /^Download / }));
+  expect(invoke).toHaveBeenCalledWith("start_ai_download", {
+    artifactIds: ["qwen3vl-4b-q4_k_m"], profileId: "qwen3vl-4b-q4_k_m",
+  });
 });
 
 it("lists analysis plugins, switches one off, and runs one on analyzed images", async () => {

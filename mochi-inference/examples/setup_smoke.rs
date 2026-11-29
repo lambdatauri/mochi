@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use mochi_inference::setup::{discover, install_runtimes, verify_model};
+use mochi_inference::setup::{discover, install_runtimes, verify_models};
 use mochi_inference::{Backend, InferenceService, InferenceSetup};
 
 fn main() {
@@ -28,9 +28,12 @@ fn main() {
     let started = Instant::now();
     let found = discover(PathBuf::from(folder).as_path());
     println!("found {} pinned files", found.len());
-    let model = verify_model(&found, &cancel, &mut progress)
+    let (pin, model) = verify_models(&found, &cancel, &mut progress)
         .expect("model verification ran")
-        .expect("model and projector are present");
+        .into_iter()
+        .next()
+        .expect("a model and its projector are present");
+    println!("model: {}", pin.name);
     let runtimes = install_runtimes(
         &found,
         PathBuf::from(cache).as_path(),
@@ -47,6 +50,7 @@ fn main() {
     let setup = InferenceSetup {
         model: model.model,
         projector: model.projector,
+        image_max_tokens: pin.image_max_tokens,
         preferred: Backend::parse(backend).expect("cpu or cuda"),
         runtimes: runtimes.into_iter().map(|(_, runtime)| runtime).collect(),
         logs_dir: PathBuf::from(cache),

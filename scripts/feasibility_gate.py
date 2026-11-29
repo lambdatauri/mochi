@@ -474,7 +474,7 @@ def run(args: argparse.Namespace) -> tuple[dict, list[dict]]:
     reviews = []
     startup_seconds = None
     evidence = (False, "server did not start")
-    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as log:
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log:
         started = time.monotonic()
         process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=environment)
         try:

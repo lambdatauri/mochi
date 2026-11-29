@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
@@ -23,6 +23,11 @@ export type AiDownload = {
   dialog: React.ReactNode;
 };
 
+export type ModelDownload = AiDownload & {
+  /** Open the approval dialog for one model and the runtimes still missing. */
+  reviewModel: (profileId: string) => void;
+};
+
 /** The commands behind one downloadable set of pinned files. */
 export type DownloadSource = {
   title: string;
@@ -36,20 +41,26 @@ export type DownloadSource = {
   onProgress: (callback: (status: AiDownloadStatusDto) => void) => Promise<UnlistenFn>;
 };
 
-const BONSAI: DownloadSource = {
-  title: "Download and set up AI",
-  intro: "Mochi will download these pinned files, check each against its expected checksum, and set them up. Your photos are never uploaded.",
-  allOrNothing: false,
-  plan: api.downloadPlan,
-  status: api.downloadStatus,
-  start: api.startAiDownload,
-  cancel: api.cancelAiDownload,
-  onProgress: onAiDownloadProgress,
-};
-
 /** Mochi downloads, verifies, and sets up the pinned AI files after approval. */
-export function useAiDownload(onFinished: () => void): AiDownload {
-  return useDownload(BONSAI, onFinished);
+export function useAiDownload(onFinished: () => void): ModelDownload {
+  // The model the next review is for; `null` means the default setup.
+  const profile = useRef<string | null>(null);
+  const source = useMemo<DownloadSource>(() => ({
+    title: "Download and set up AI",
+    intro: "Mochi will download these pinned files, check each against its expected checksum, and set them up. Your photos are never uploaded.",
+    allOrNothing: false,
+    plan: () => api.downloadPlan(profile.current),
+    status: api.downloadStatus,
+    start: (artifactIds) => api.startAiDownload(artifactIds, profile.current),
+    cancel: api.cancelAiDownload,
+    onProgress: onAiDownloadProgress,
+  }), []);
+  const download = useDownload(source, onFinished);
+  return {
+    ...download,
+    review: (purposes) => { profile.current = null; download.review(purposes); },
+    reviewModel: (profileId) => { profile.current = profileId; download.review(); },
+  };
 }
 
 /** Review, approve, and follow the download of `source`'s pinned files. */

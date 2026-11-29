@@ -21,15 +21,16 @@ use crate::analysis::{self, Analysis};
 use crate::artifacts::Backend;
 use crate::questions;
 
-const MODEL_ALIAS: &str = "mochi-bonsai";
+const MODEL_ALIAS: &str = "mochi-photo";
 const CONTEXT_TOKENS: &str = "8192";
-const IMAGE_MAX_TOKENS: &str = "1024";
 
 #[derive(Clone, Debug)]
 pub struct LaunchConfig {
     pub server: PathBuf,
     pub model: PathBuf,
     pub projector: PathBuf,
+    /// Cap on the vision tokens one image becomes.
+    pub image_max_tokens: u32,
     pub backend: Backend,
     /// Receives the server's combined stdout and stderr.
     pub log_file: PathBuf,
@@ -85,12 +86,9 @@ impl LlamaServer {
             .args(["--alias", MODEL_ALIAS, "--host", "127.0.0.1", "--port"])
             .arg(port.to_string())
             .args(["--ctx-size", CONTEXT_TOKENS, "--parallel", "1"])
-            .args([
-                "--image-max-tokens",
-                IMAGE_MAX_TOKENS,
-                "--log-verbosity",
-                "4",
-            ])
+            .arg("--image-max-tokens")
+            .arg(config.image_max_tokens.to_string())
+            .args(["--log-verbosity", "4"])
             .args([
                 "--n-gpu-layers",
                 if config.backend == Backend::Cpu {

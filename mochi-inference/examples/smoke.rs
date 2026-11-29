@@ -1,5 +1,5 @@
 //! Native smoke test of the sidecar with real artifacts:
-//! `cargo run --release -p mochi-inference --example smoke -- <server> <model> <mmproj> <cpu|cuda> <log> <jpeg>...`
+//! `cargo run --release -p mochi-inference --example smoke -- <server> <model> <mmproj> <cpu|cuda> <image tokens> <log> <jpeg>...`
 //! Prints each normalized analysis and its latency; nothing is stored.
 
 use std::path::PathBuf;
@@ -9,14 +9,17 @@ use mochi_inference::{Backend, LaunchConfig, LlamaServer};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [server, model, projector, backend, log, images @ ..] = args.as_slice() else {
-        eprintln!("usage: smoke <server> <model> <mmproj> <cpu|cuda> <log> <jpeg>...");
+    let [server, model, projector, backend, tokens, log, images @ ..] = args.as_slice() else {
+        eprintln!(
+            "usage: smoke <server> <model> <mmproj> <cpu|cuda> <image tokens> <log> <jpeg>..."
+        );
         std::process::exit(2);
     };
     let config = LaunchConfig {
         server: PathBuf::from(server),
         model: PathBuf::from(model),
         projector: PathBuf::from(projector),
+        image_max_tokens: tokens.parse().expect("image tokens is a number"),
         backend: Backend::parse(backend).expect("backend is cpu or cuda"),
         log_file: PathBuf::from(log),
         startup_timeout: Duration::from_secs(300),

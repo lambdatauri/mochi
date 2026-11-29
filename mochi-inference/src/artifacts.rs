@@ -90,11 +90,163 @@ pub struct PinnedArtifact {
     pub url: &'static str,
 }
 
-/// Identity of the default model used to key analyses (plan §6.4).
+/// One pinned photo model: a GGUF model and its vision projector, run on
+/// the pinned `llama-server` runtimes (plan §6.1, ADR 0037).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModelPin {
+    /// The model profile id recorded in SQLite.
+    pub profile_id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    /// Identity used to key analyses (plan §6.4).
+    pub identity: &'static str,
+    /// Catalog ids of the model and projector files.
+    pub model_id: &'static str,
+    pub projector_id: &'static str,
+    /// The `--image-max-tokens` cap the model was measured with.
+    pub image_max_tokens: u32,
+    /// Sustained rates on the reference computer, shown until this
+    /// computer has measured its own (ADR 0004, ADR 0037).
+    pub reference_cpu_images_per_hour: u32,
+    pub reference_cuda_images_per_hour: u32,
+    /// GPU memory the model and projector need, with headroom.
+    pub min_cuda_vram_bytes: u64,
+}
+
+impl ModelPin {
+    /// The pinned model and projector files.
+    #[must_use]
+    pub fn files(&self) -> [&'static PinnedArtifact; 2] {
+        let find = |id| {
+            CATALOG
+                .iter()
+                .find(|artifact| artifact.id == id)
+                .expect("every model file is pinned in the catalog")
+        };
+        [find(self.model_id), find(self.projector_id)]
+    }
+
+    /// Bytes of the model and projector together.
+    #[must_use]
+    pub fn byte_length(&self) -> u64 {
+        self.files()
+            .iter()
+            .map(|artifact| artifact.byte_length)
+            .sum()
+    }
+
+    /// Whether `artifact` is this model's model or projector file.
+    #[must_use]
+    pub fn owns(&self, artifact: &PinnedArtifact) -> bool {
+        artifact.id == self.model_id || artifact.id == self.projector_id
+    }
+}
+
+/// Identity of Bonsai 27B, the first default model, used to key analyses.
 pub const BONSAI_MODEL_IDENTITY: &str =
     "prism-ml/Bonsai-27B-gguf@f10afb355f104535e3e3e98cf7ab7795c72bd292:Q1_0+mmproj-Q8_0";
 
-pub const CATALOG: [PinnedArtifact; 7] = [
+/// The default photo model for new setups (ADR 0037).
+pub const DEFAULT_MODEL_PROFILE_ID: &str = "qwen3vl-2b-q4_k_m";
+
+const GIB: u64 = 1024 * 1024 * 1024;
+
+/// The pinned photo models, in order of preference when none is chosen.
+pub const MODELS: [ModelPin; 3] = [
+    ModelPin {
+        profile_id: DEFAULT_MODEL_PROFILE_ID,
+        name: "Qwen3-VL 2B",
+        description: "Default photo model: fast on CPU and GPU. Descriptions, 5–12 tags, and up to 3 categories per image.",
+        identity: "Qwen/Qwen3-VL-2B-Instruct-GGUF@52d6c8ffea26cc873ac5ad116f8631268d7eb503:Q4_K_M+mmproj-Q8_0",
+        model_id: "qwen3vl-2b-q4_k_m",
+        projector_id: "qwen3vl-2b-mmproj-q8_0",
+        image_max_tokens: 512,
+        reference_cpu_images_per_hour: 350,
+        reference_cuda_images_per_hour: 5_300,
+        min_cuda_vram_bytes: 3 * GIB,
+    },
+    ModelPin {
+        profile_id: "qwen3vl-4b-q4_k_m",
+        name: "Qwen3-VL 4B",
+        description: "More precise descriptions and categories; about 1.5 times slower. Best with an NVIDIA GPU.",
+        identity: "Qwen/Qwen3-VL-4B-Instruct-GGUF@1cd86afb9a95c410a6038ab3b40d8b578c892266:Q4_K_M+mmproj-Q8_0",
+        model_id: "qwen3vl-4b-q4_k_m",
+        projector_id: "qwen3vl-4b-mmproj-q8_0",
+        image_max_tokens: 512,
+        reference_cpu_images_per_hour: 220,
+        reference_cuda_images_per_hour: 3_700,
+        min_cuda_vram_bytes: 4 * GIB,
+    },
+    ModelPin {
+        profile_id: "bonsai-27b-q1_0",
+        name: "Bonsai 27B",
+        description: "The first photo model. Much slower: about 15 times on CPU and 7 times on GPU.",
+        identity: BONSAI_MODEL_IDENTITY,
+        model_id: "bonsai-27b-q1_0",
+        projector_id: "bonsai-27b-mmproj-q8_0",
+        image_max_tokens: 1024,
+        reference_cpu_images_per_hour: 21,
+        reference_cuda_images_per_hour: 699,
+        min_cuda_vram_bytes: 6 * GIB,
+    },
+];
+
+/// The pinned model with profile id `id`.
+#[must_use]
+pub fn model_pin(id: &str) -> Option<&'static ModelPin> {
+    MODELS.iter().find(|model| model.profile_id == id)
+}
+
+/// The model files of every pinned model and the runtimes they share.
+pub const CATALOG: [PinnedArtifact; 11] = [
+    PinnedArtifact {
+        id: "qwen3vl-2b-q4_k_m",
+        kind: ArtifactKind::Model,
+        backend: None,
+        target: None,
+        system_libraries: &[],
+        file_name: "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+        byte_length: 1_107_409_952,
+        sha256: "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
+        description: "Qwen3-VL 2B model (Q4_K_M)",
+        url: "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+    },
+    PinnedArtifact {
+        id: "qwen3vl-2b-mmproj-q8_0",
+        kind: ArtifactKind::Projector,
+        backend: None,
+        target: None,
+        system_libraries: &[],
+        file_name: "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf",
+        byte_length: 445_053_216,
+        sha256: "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
+        description: "Qwen3-VL 2B vision projector (Q8_0)",
+        url: "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf",
+    },
+    PinnedArtifact {
+        id: "qwen3vl-4b-q4_k_m",
+        kind: ArtifactKind::Model,
+        backend: None,
+        target: None,
+        system_libraries: &[],
+        file_name: "Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+        byte_length: 2_497_281_664,
+        sha256: "66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a",
+        description: "Qwen3-VL 4B model (Q4_K_M)",
+        url: "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/1cd86afb9a95c410a6038ab3b40d8b578c892266/Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+    },
+    PinnedArtifact {
+        id: "qwen3vl-4b-mmproj-q8_0",
+        kind: ArtifactKind::Projector,
+        backend: None,
+        target: None,
+        system_libraries: &[],
+        file_name: "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
+        byte_length: 453_974_304,
+        sha256: "30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d",
+        description: "Qwen3-VL 4B vision projector (Q8_0)",
+        url: "https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/1cd86afb9a95c410a6038ab3b40d8b578c892266/mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
+    },
     PinnedArtifact {
         id: "bonsai-27b-q1_0",
         kind: ArtifactKind::Model,
@@ -184,7 +336,7 @@ pub const CATALOG: [PinnedArtifact; 7] = [
 
 /// The scene pack's files (plan §6.7, ADR 0029): the image encoder and the
 /// ONNX Runtime CPU build for each target. Kept apart from [`CATALOG`] so
-/// Bonsai's setup never downloads them. If onnx-community removes the model,
+/// the photo model's setup never downloads them. If onnx-community removes the model,
 /// an identical copy is archived and can be served under the same hash.
 pub const SCENE_CATALOG: [PinnedArtifact; 3] = [
     PinnedArtifact {
@@ -925,7 +1077,7 @@ mod tests {
                 .iter()
                 .all(|artifact| artifact.sha256.len() == 64)
         );
-        // Bonsai's setup never sees scene files, and ids never collide.
+        // The photo model's setup never sees scene files, and ids never collide.
         for scene in &SCENE_CATALOG {
             assert!(CATALOG.iter().all(|artifact| artifact.id != scene.id));
             assert!(catalog_for(scene.target).all(|artifact| artifact.id != scene.id));
@@ -988,7 +1140,7 @@ mod tests {
 
     #[test]
     fn catalog_pins_every_gate_artifact() {
-        assert_eq!(CATALOG.len(), 7);
+        assert_eq!(CATALOG.len(), 11);
         assert!(CATALOG.iter().all(|artifact| artifact.sha256.len() == 64));
         for target in [RuntimeTarget::WindowsX64, RuntimeTarget::LinuxX64] {
             let runtimes: Vec<_> = catalog_for(Some(target))
@@ -1005,6 +1157,47 @@ mod tests {
         );
         assert!(system_libraries(Some(RuntimeTarget::WindowsX64), Backend::Cuda).is_empty());
         assert!(system_libraries(Some(RuntimeTarget::LinuxX64), Backend::Cpu).is_empty());
+    }
+
+    #[test]
+    fn every_model_pins_its_own_two_files() {
+        use super::{DEFAULT_MODEL_PROFILE_ID, MODELS, model_pin};
+        assert_eq!(MODELS[0].profile_id, DEFAULT_MODEL_PROFILE_ID);
+        let mut owned = Vec::new();
+        for model in &MODELS {
+            let [file, projector] = model.files();
+            assert_eq!(file.kind, ArtifactKind::Model, "{}", model.profile_id);
+            assert_eq!(
+                projector.kind,
+                ArtifactKind::Projector,
+                "{}",
+                model.profile_id
+            );
+            assert!(
+                file.url.contains(file.file_name) && projector.url.contains(projector.file_name)
+            );
+            assert_eq!(
+                model.byte_length(),
+                file.byte_length + projector.byte_length
+            );
+            assert_eq!(model_pin(model.profile_id), Some(model));
+            owned.extend([file.id, projector.id]);
+        }
+        // Every model file in the catalog belongs to exactly one model.
+        let model_files: Vec<_> = CATALOG
+            .iter()
+            .filter(|artifact| artifact.target.is_none())
+            .map(|artifact| artifact.id)
+            .collect();
+        owned.sort_unstable();
+        let mut expected = model_files.clone();
+        expected.sort_unstable();
+        assert_eq!(owned, expected);
+        assert_eq!(
+            model_pin("bonsai-27b-q1_0").unwrap().identity,
+            super::BONSAI_MODEL_IDENTITY
+        );
+        assert!(model_pin("custom").is_none());
     }
 
     #[test]

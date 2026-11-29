@@ -10,16 +10,17 @@ use mochi_db::{
     ModelProfileRecord, PooledReader, RuntimeRecord, SettingsPatch, Theme,
 };
 use mochi_indexer::{WorkLimits, host_parallelism};
-use mochi_inference::artifacts::{ArtifactKind, BONSAI_MODEL_IDENTITY};
+use mochi_inference::artifacts::ArtifactKind;
 use mochi_inference::{
-    Backend, CATALOG, PROMPT_VERSION, RuntimeStatus, RuntimeTarget, catalog_for, setup,
+    Backend, DEFAULT_MODEL_PROFILE_ID, MODELS, ModelPin, PROMPT_VERSION, RuntimeStatus,
+    RuntimeTarget, catalog_for, model_pin, setup,
 };
 use mochi_platform::{Architecture, NvidiaProbe, OsFamily, PlatformCapabilities, path_key};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::analysis::{
-    AI_JOB_KINDS, BONSAI_PROFILE_ID, RuntimeMonitor, active_model_identity, files_json,
+    AI_JOB_KINDS, RuntimeMonitor, active_model_identity, files_json, resolve_active_profile,
 };
 use crate::ipc::{
     AiSetupProgressDto, AiSetupResultDto, AnalysisPluginDto, AnalysisRequestDto, AnalysisScopeDto,
@@ -31,11 +32,6 @@ use crate::shell::{AppState, CommandResult, parse_id, read};
 
 /// Largest scope one analysis request may freeze.
 const MAX_ANALYSIS_SCOPE: u32 = 100_000;
-/// Memory the pinned model and projector need on a GPU, with headroom.
-const MIN_CUDA_VRAM_BYTES: u64 = 6 * 1024 * 1024 * 1024;
-/// Sustained rates from the Windows feasibility runs (ADR 0004).
-const REFERENCE_CUDA_IMAGES_PER_HOUR: f64 = 699.47;
-const REFERENCE_CPU_IMAGES_PER_HOUR: f64 = 20.54;
 
 const UPDATE_FAILED: &str = "The library could not be updated.";
 
@@ -92,8 +88,7 @@ pub(crate) async fn missing_cuda_libraries(capabilities: &PlatformCapabilities) 
     })
 }
 
-/// Pinned files of `kinds` for `backend` (`None` for the model itself) that
-/// belong on `target`.
+/// Pinned runtime files of `kinds` for `backend` that belong on `target`.
 fn required_files(
     target: Option<RuntimeTarget>,
     kinds: &[ArtifactKind],
@@ -124,6 +119,7 @@ fn runtime_files(target: Option<RuntimeTarget>, backend: Backend) -> Vec<Require
 /// CPU fallback installed; otherwise CPU.
 pub(crate) fn backend_options(
     capabilities: &PlatformCapabilities,
+    model: &ModelPin,
     installed: &[Backend],
     missing_cuda_libraries: &[String],
 ) -> Vec<BackendOptionDto> {
@@ -143,8 +139,11 @@ pub(crate) fn backend_options(
         Some("The CUDA runtime is not available for this system yet.".to_owned())
     } else if !has_nvidia {
         Some("No NVIDIA GPU was detected.".to_owned())
-    } else if best_vram.is_some_and(|bytes| bytes < MIN_CUDA_VRAM_BYTES) {
-        Some("The GPU needs at least 6 GB of memory for this model.".to_owned())
+    } else if best_vram.is_some_and(|bytes| bytes < model.min_cuda_vram_bytes) {
+        Some(format!(
+            "The GPU needs at least {} GB of memory for this model.",
+            model.min_cuda_vram_bytes / (1024 * 1024 * 1024)
+        ))
     } else if !missing_cuda_libraries.is_empty() {
         Some(cuda_toolkit_reason(missing_cuda_libraries))
     } else if !cuda_installed {
@@ -167,7 +166,7 @@ pub(crate) fn backend_options(
             reason: cuda_reason,
             runtime_installed: cuda_installed,
             verified: false,
-            images_per_hour: REFERENCE_CUDA_IMAGES_PER_HOUR,
+            images_per_hour: f64::from(model.reference_cuda_images_per_hour),
             rate_source: "reference".to_owned(),
             quality_note: Some(
                 "Validated on one test machine; not yet certified for this GPU.".to_owned(),
@@ -182,12 +181,14 @@ pub(crate) fn backend_options(
             reason: cpu_reason.map(str::to_owned),
             runtime_installed: cpu_installed,
             verified: false,
-            images_per_hour: REFERENCE_CPU_IMAGES_PER_HOUR,
+            images_per_hour: f64::from(model.reference_cpu_images_per_hour),
             rate_source: "reference".to_owned(),
-            quality_note: Some(
-                "Works everywhere, but about 34 times slower than a GPU; quality on CPU is not yet verified."
-                    .to_owned(),
-            ),
+            quality_note: Some(format!(
+                "Works everywhere, but about {} times slower than a GPU.",
+                (f64::from(model.reference_cuda_images_per_hour)
+                    / f64::from(model.reference_cpu_images_per_hour.max(1)))
+                .round()
+            )),
             recommended: !cuda_available,
             required_files: runtime_files(target, Backend::Cpu),
         },
@@ -413,7 +414,16 @@ pub async fn get_system_capabilities(
     state: State<'_, AppState>,
 ) -> CommandResult<SystemCapabilitiesDto> {
     let capabilities = capabilities(&state).await?;
-    let runtimes = read(&state, |reader| reader.installed_runtimes()).await?;
+    let (runtimes, model) = read(&state, |reader| {
+        let profiles = reader.model_profiles()?;
+        let active = reader.settings()?.active_model_profile;
+        let model = resolve_active_profile(active.as_deref(), &profiles)
+            .and_then(|profile| model_pin(&profile.id))
+            .or_else(|| model_pin(DEFAULT_MODEL_PROFILE_ID))
+            .unwrap_or(&MODELS[0]);
+        Ok((reader.installed_runtimes()?, model))
+    })
+    .await?;
     let gpus = match &capabilities.nvidia {
         NvidiaProbe::Detected { gpus } => gpus
             .iter()
@@ -443,6 +453,7 @@ pub async fn get_system_capabilities(
         gpus,
         backends: backend_options(
             &capabilities,
+            model,
             &installed_backends(&runtimes),
             &missing_cuda_libraries(&capabilities).await,
         ),
@@ -453,35 +464,36 @@ fn model_profiles_dto(
     profiles: &[ModelProfileRecord],
     active: Option<&str>,
 ) -> Vec<ModelProfileDto> {
-    let size = |kind| {
-        CATALOG
-            .iter()
-            .filter(|artifact| artifact.kind == kind)
-            .map(|artifact| artifact.byte_length)
-            .sum::<u64>()
-    };
-    let installed = profiles
+    let active = resolve_active_profile(active, profiles).map(|profile| profile.id.as_str());
+    MODELS
         .iter()
-        .find(|profile| profile.id == BONSAI_PROFILE_ID);
-    let state = match installed {
-        None => ModelStateDto::NotInstalled,
-        Some(_) if active.unwrap_or(BONSAI_PROFILE_ID) == BONSAI_PROFILE_ID => {
-            ModelStateDto::Active
-        }
-        Some(_) => ModelStateDto::Installed,
-    };
-    vec![ModelProfileDto {
-        id: BONSAI_PROFILE_ID.to_owned(),
-        name: "Bonsai 27B".to_owned(),
-        description:
-            "Default photo model: descriptions, 5–12 tags, and up to 3 categories per image."
-                .to_owned(),
-        size_bytes: size(ArtifactKind::Model) + size(ArtifactKind::Projector),
-        state,
-        verified: true,
-        verified_at: installed.map(|profile| profile.verified_at.clone()),
-        required_files: required_files(None, &[ArtifactKind::Model, ArtifactKind::Projector], None),
-    }]
+        .map(|pin| {
+            let installed = profiles.iter().find(|profile| profile.id == pin.profile_id);
+            let state = match installed {
+                None => ModelStateDto::NotInstalled,
+                Some(_) if active == Some(pin.profile_id) => ModelStateDto::Active,
+                Some(_) => ModelStateDto::Installed,
+            };
+            ModelProfileDto {
+                id: pin.profile_id.to_owned(),
+                name: pin.name.to_owned(),
+                description: pin.description.to_owned(),
+                size_bytes: pin.byte_length(),
+                state,
+                verified: true,
+                verified_at: installed.map(|profile| profile.verified_at.clone()),
+                required_files: pin
+                    .files()
+                    .iter()
+                    .map(|artifact| RequiredFileDto {
+                        file_name: artifact.file_name.to_owned(),
+                        description: artifact.description.to_owned(),
+                        size_bytes: artifact.byte_length,
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -577,8 +589,14 @@ pub(crate) fn set_up_from_folder(
     progress: &mut dyn setup::SetupProgress,
 ) -> CommandResult<AiSetupResultDto> {
     const FAILED: &str = "The AI files could not be set up.";
-    let (runtimes_before, model_before) = writer
-        .call_blocking(|db| Ok::<_, DbError>((db.installed_runtimes()?, db.model_profiles()?)))
+    let (runtimes_before, model_before, active_before) = writer
+        .call_blocking(|db| {
+            Ok::<_, DbError>((
+                db.installed_runtimes()?,
+                db.model_profiles()?,
+                db.settings()?.active_model_profile,
+            ))
+        })
         .map_err(|_| FAILED.to_owned())?
         .map_err(|_| FAILED.to_owned())?;
     let already: Vec<&str> = runtimes_before
@@ -587,13 +605,29 @@ pub(crate) fn set_up_from_folder(
         .collect();
     let model_set_up = model_before
         .iter()
-        .any(|profile| profile.id == BONSAI_PROFILE_ID);
+        .any(|profile| model_pin(&profile.id).is_some());
     let found = setup::discover(folder);
+    // A pinned model whose file or projector is in the folder is the one
+    // the user is setting up; with neither, the default model is expected.
+    let mut expected: Vec<&ModelPin> = MODELS
+        .iter()
+        .filter(|pin| found.iter().any(|item| pin.owns(item.artifact)))
+        .collect();
+    if expected.is_empty() && !model_set_up {
+        expected.extend(model_pin(DEFAULT_MODEL_PROFILE_ID));
+    }
     // Files already set up are not reported as missing.
     let missing: Vec<String> = catalog_for(RuntimeTarget::current())
         .filter(|artifact| !found.iter().any(|item| item.artifact.id == artifact.id))
         .filter(|artifact| match artifact.kind {
-            ArtifactKind::Model | ArtifactKind::Projector => !model_set_up,
+            ArtifactKind::Model | ArtifactKind::Projector => {
+                expected.iter().any(|pin| pin.owns(artifact))
+                    && !model_before.iter().any(|profile| {
+                        expected
+                            .iter()
+                            .any(|pin| pin.profile_id == profile.id && pin.owns(artifact))
+                    })
+            }
             ArtifactKind::Runtime | ArtifactKind::Support => {
                 !runtimes_before.iter().any(|runtime| {
                     Some(runtime.backend.as_str()) == artifact.backend.map(Backend::as_str)
@@ -612,21 +646,44 @@ pub(crate) fn set_up_from_folder(
             _ => FAILED.to_owned(),
         }
     };
-    let model = setup::verify_model(&found, cancel, progress).map_err(map_error)?;
+    // Models already set up were verified then; only new ones are hashed.
+    let new_models: Vec<setup::FoundArtifact> = found
+        .iter()
+        .filter(|item| {
+            !model_before
+                .iter()
+                .any(|profile| model_pin(&profile.id).is_some_and(|pin| pin.owns(item.artifact)))
+        })
+        .cloned()
+        .collect();
+    let models = setup::verify_models(&new_models, cancel, progress).map_err(map_error)?;
     let runtimes = setup::install_runtimes(&found, cache_root, &already, cancel, progress)
         .map_err(map_error)?;
-    let model_ready = model.is_some() || model_set_up;
+    let model_ready = !models.is_empty() || model_set_up;
+    // Keep using the model that was in use: a newly found model becomes
+    // active only when the user chooses it (plan §6.3).
+    let keep_active = active_before
+        .is_none()
+        .then(|| resolve_active_profile(None, &model_before).map(|profile| profile.id.clone()));
     let installed_runtimes = runtimes
         .iter()
         .map(|(_, runtime)| backend_dto(runtime.backend))
         .collect();
     let cache_root = cache_root.to_path_buf();
     let recorded = writer.call_blocking(move |db| {
-        if let Some(model) = model {
+        if let Some(Some(id)) = keep_active {
+            db.update_settings(SettingsPatch {
+                active_model_profile: Some(Some(id)),
+                ..SettingsPatch::default()
+            })?;
+        }
+        for (pin, model) in &models {
             db.record_model_profile(&ModelProfileRecord {
-                id: BONSAI_PROFILE_ID.to_owned(),
+                id: pin.profile_id.to_owned(),
+                // Migration 0009 names every pinned model kind `bonsai`,
+                // after the first one; the profile id says which (ADR 0037).
                 kind: "bonsai".to_owned(),
-                model_identity: BONSAI_MODEL_IDENTITY.to_owned(),
+                model_identity: pin.identity.to_owned(),
                 model_path_key: path_key(&model.model).as_bytes().to_vec(),
                 projector_path_key: path_key(&model.projector).as_bytes().to_vec(),
                 verified_at: String::new(),
@@ -842,6 +899,29 @@ mod tests {
     use super::*;
     use mochi_platform::{Architecture, CpuFeatures, MemoryInfo, NvidiaGpu, OsInfo};
 
+    fn default_model() -> &'static ModelPin {
+        model_pin(DEFAULT_MODEL_PROFILE_ID).unwrap()
+    }
+
+    #[test]
+    fn each_model_brings_its_own_rates_and_gpu_memory_need() {
+        let bonsai = model_pin("bonsai-27b-q1_0").unwrap();
+        let both = [Backend::Cpu, Backend::Cuda];
+        let small_gpu = host(OsFamily::Windows, gpu(4));
+        let fast = backend_options(&small_gpu, default_model(), &both, &[]);
+        assert!(fast[0].available, "4 GB is enough for the default model");
+        let slow = backend_options(&small_gpu, bonsai, &both, &[]);
+        assert!(slow[0].reason.as_deref().unwrap().contains("at least 6 GB"));
+        assert!(fast[1].images_per_hour > slow[1].images_per_hour * 10.0);
+        assert!(
+            slow[1]
+                .quality_note
+                .as_deref()
+                .unwrap()
+                .contains("33 times")
+        );
+    }
+
     fn host(family: OsFamily, nvidia: NvidiaProbe) -> PlatformCapabilities {
         PlatformCapabilities {
             os: OsInfo::new(family, None, None, None),
@@ -882,7 +962,7 @@ mod tests {
     fn cuda_is_recommended_only_with_a_capable_gpu_and_both_runtimes() {
         let both = [Backend::Cpu, Backend::Cuda];
         for family in [OsFamily::Windows, OsFamily::Linux] {
-            let ready = backend_options(&host(family, gpu(16)), &both, &[]);
+            let ready = backend_options(&host(family, gpu(16)), default_model(), &both, &[]);
             assert!(pick(&ready, BackendDto::Cuda).recommended);
             assert!(!pick(&ready, BackendDto::Cpu).recommended);
         }
@@ -898,7 +978,7 @@ mod tests {
                 &both[..],
                 "No NVIDIA GPU",
             ),
-            (host(OsFamily::Windows, gpu(4)), &both[..], "at least 6 GB"),
+            (host(OsFamily::Windows, gpu(2)), &both[..], "at least 3 GB"),
             (
                 host(OsFamily::Windows, gpu(16)),
                 &[Backend::Cpu][..],
@@ -910,7 +990,7 @@ mod tests {
                 "fallback",
             ),
         ] {
-            let options = backend_options(&capabilities, installed, &[]);
+            let options = backend_options(&capabilities, default_model(), installed, &[]);
             let cuda = pick(&options, BackendDto::Cuda);
             assert!(!cuda.available && !cuda.recommended);
             assert!(cuda.reason.as_deref().unwrap().contains(reason), "{reason}");
@@ -923,7 +1003,12 @@ mod tests {
     fn a_missing_cuda_toolkit_names_the_libraries() {
         let both = [Backend::Cpu, Backend::Cuda];
         let missing = ["libcudart.so.13".to_owned(), "libcublas.so.13".to_owned()];
-        let options = backend_options(&host(OsFamily::Linux, gpu(16)), &both, &missing);
+        let options = backend_options(
+            &host(OsFamily::Linux, gpu(16)),
+            default_model(),
+            &both,
+            &missing,
+        );
         let cuda = pick(&options, BackendDto::Cuda);
         assert!(!cuda.available);
         assert!(
@@ -938,7 +1023,12 @@ mod tests {
     #[test]
     #[cfg(target_arch = "x86_64")]
     fn each_backend_lists_the_files_its_runtime_is_installed_from() {
-        let options = backend_options(&host(OsFamily::Windows, NvidiaProbe::NotProbed), &[], &[]);
+        let options = backend_options(
+            &host(OsFamily::Windows, NvidiaProbe::NotProbed),
+            default_model(),
+            &[],
+            &[],
+        );
         let names = |backend| -> Vec<String> {
             pick(&options, backend)
                 .required_files
@@ -959,7 +1049,12 @@ mod tests {
         );
         assert_eq!(model_profiles_dto(&[], None)[0].required_files.len(), 2);
 
-        let options = backend_options(&host(OsFamily::Linux, NvidiaProbe::NotProbed), &[], &[]);
+        let options = backend_options(
+            &host(OsFamily::Linux, NvidiaProbe::NotProbed),
+            default_model(),
+            &[],
+            &[],
+        );
         let names = |backend| -> Vec<String> {
             pick(&options, backend)
                 .required_files
@@ -979,7 +1074,12 @@ mod tests {
 
     #[test]
     fn cpu_needs_its_runtime() {
-        let options = backend_options(&host(OsFamily::Windows, NvidiaProbe::NotProbed), &[], &[]);
+        let options = backend_options(
+            &host(OsFamily::Windows, NvidiaProbe::NotProbed),
+            default_model(),
+            &[],
+            &[],
+        );
         let cpu = pick(&options, BackendDto::Cpu);
         assert!(!cpu.available);
         assert!(cpu.reason.is_some());

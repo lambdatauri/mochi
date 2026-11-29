@@ -15,8 +15,8 @@ pub mod setup;
 
 pub use analysis::{Analysis, PROMPT_VERSION};
 pub use artifacts::{
-    ArtifactError, ArtifactKind, Backend, CATALOG, InstalledFile, PinnedArtifact, RuntimeTarget,
-    catalog_for, system_libraries,
+    ArtifactError, ArtifactKind, Backend, CATALOG, DEFAULT_MODEL_PROFILE_ID, InstalledFile, MODELS,
+    ModelPin, PinnedArtifact, RuntimeTarget, catalog_for, model_pin, system_libraries,
 };
 pub use download::{DownloadError, Downloader, Stage};
 pub use server::{InferenceError, LaunchConfig, LlamaServer};

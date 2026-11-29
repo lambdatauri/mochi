@@ -11,11 +11,11 @@ use mochi_core::PathKey;
 use mochi_core::plugins::{QuestionSet, Scores};
 use mochi_core::preview::PreviewFormat;
 use mochi_db::{
-    Database, DatabaseWriter, DbError, MAX_JOB_ATTEMPTS, NewAnalysis, PreviewRecord, RuntimeRecord,
-    analysis_asset_from_payload,
+    Database, DatabaseWriter, DbError, MAX_JOB_ATTEMPTS, ModelProfileRecord, NewAnalysis,
+    PreviewRecord, RuntimeRecord, analysis_asset_from_payload,
 };
 use mochi_indexer::WorkLimiter;
-use mochi_inference::artifacts::BONSAI_MODEL_IDENTITY;
+use mochi_inference::artifacts::{DEFAULT_MODEL_PROFILE_ID, MODELS, model_pin};
 use mochi_inference::{
     Analysis, Backend, InferenceError, InferenceService, InferenceSetup, InstalledFile,
     InstalledRuntime, PROMPT_VERSION, RuntimeStatus,
@@ -34,8 +34,24 @@ pub const AI_JOB_KINDS: [mochi_core::JobKind; 4] = [
     mochi_core::JobKind::AnimalDetection,
 ];
 
-/// The id of the pinned default model profile.
-pub const BONSAI_PROFILE_ID: &str = "bonsai-27b-q1_0";
+/// The model identity analyses are keyed by before any model is set up.
+pub fn fallback_model_identity() -> &'static str {
+    model_pin(DEFAULT_MODEL_PROFILE_ID).map_or("", |pin| pin.identity)
+}
+
+/// The profile new analyses use: the one the user chose, otherwise the
+/// first set-up pinned model in order of preference, otherwise any other
+/// set-up profile (ADR 0037).
+pub fn resolve_active_profile<'a>(
+    active: Option<&str>,
+    profiles: &'a [ModelProfileRecord],
+) -> Option<&'a ModelProfileRecord> {
+    let by_id = |id: &str| profiles.iter().find(|profile| profile.id == id);
+    active
+        .and_then(by_id)
+        .or_else(|| MODELS.iter().find_map(|pin| by_id(pin.profile_id)))
+        .or_else(|| profiles.first())
+}
 
 /// Runs one analysis. [`InferenceService`] is the real implementation; tests
 /// substitute a fake.
@@ -218,13 +234,11 @@ impl AiPaths {
     pub fn setup(&self, db: &Database) -> Result<(InferenceSetup, String), SetupError> {
         let settings = db.settings()?;
         let profiles = db.model_profiles()?;
-        let wanted = settings
-            .active_model_profile
-            .unwrap_or_else(|| BONSAI_PROFILE_ID.to_owned());
-        let profile = profiles
-            .into_iter()
-            .find(|profile| profile.id == wanted)
+        let profile = resolve_active_profile(settings.active_model_profile.as_deref(), &profiles)
+            .cloned()
             .ok_or(SetupError::NoModel)?;
+        // A pinned model runs with the image-token cap it was measured with.
+        let image_max_tokens = model_pin(&profile.id).map_or(1024, |pin| pin.image_max_tokens);
         let path = |bytes: Vec<u8>| {
             path_from_key(&PathKey::from_bytes(bytes)).map_err(|_| SetupError::Invalid)
         };
@@ -244,6 +258,7 @@ impl AiPaths {
             InferenceSetup {
                 model: path(profile.model_path_key)?,
                 projector: path(profile.projector_path_key)?,
+                image_max_tokens,
                 preferred,
                 runtimes,
                 logs_dir: self.logs_dir.clone(),
@@ -347,7 +362,7 @@ impl JobHandler for AnalysisJobHandler {
             let setup = paths.setup(db);
             let identity = setup
                 .as_ref()
-                .map_or(BONSAI_MODEL_IDENTITY, |(_, identity)| identity.as_str())
+                .map_or(fallback_model_identity(), |(_, identity)| identity.as_str())
                 .to_owned();
             Ok::<_, DbError>(Prepared {
                 analyzed: db.has_analysis(asset_id, &identity, PROMPT_VERSION)?,
@@ -438,15 +453,10 @@ pub fn model_image(
 
 /// The model identity of the active profile, if it has been set up.
 pub fn active_model_identity(db: &Database) -> Result<Option<String>, DbError> {
-    let wanted = db
-        .settings()?
-        .active_model_profile
-        .unwrap_or_else(|| BONSAI_PROFILE_ID.to_owned());
-    Ok(db
-        .model_profiles()?
-        .into_iter()
-        .find(|profile| profile.id == wanted)
-        .map(|profile| profile.model_identity))
+    let active = db.settings()?.active_model_profile;
+    let profiles = db.model_profiles()?;
+    Ok(resolve_active_profile(active.as_deref(), &profiles)
+        .map(|profile| profile.model_identity.clone()))
 }
 
 #[cfg(test)]
@@ -458,6 +468,42 @@ mod tests {
     use mochi_inference::{Backend, RuntimeStatus};
 
     use super::{RuntimeMonitor, model_image};
+
+    fn profile(id: &str) -> mochi_db::ModelProfileRecord {
+        mochi_db::ModelProfileRecord {
+            id: id.to_owned(),
+            kind: "bonsai".to_owned(),
+            model_identity: format!("{id}-identity"),
+            model_path_key: Vec::new(),
+            projector_path_key: Vec::new(),
+            verified_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_chosen_profile_wins_then_the_preferred_pinned_model() {
+        use super::resolve_active_profile;
+        let id = |active: Option<&str>, profiles: &[mochi_db::ModelProfileRecord]| {
+            resolve_active_profile(active, profiles).map(|profile| profile.id.clone())
+        };
+        let both = [profile("bonsai-27b-q1_0"), profile("qwen3vl-2b-q4_k_m")];
+        assert_eq!(id(None, &both).as_deref(), Some("qwen3vl-2b-q4_k_m"));
+        assert_eq!(
+            id(Some("bonsai-27b-q1_0"), &both).as_deref(),
+            Some("bonsai-27b-q1_0")
+        );
+        // A chosen profile that is gone falls back instead of failing.
+        assert_eq!(
+            id(Some("removed"), &both).as_deref(),
+            Some("qwen3vl-2b-q4_k_m")
+        );
+        assert_eq!(
+            id(None, &[profile("bonsai-27b-q1_0")]).as_deref(),
+            Some("bonsai-27b-q1_0")
+        );
+        assert_eq!(id(None, &[profile("custom")]).as_deref(), Some("custom"));
+        assert_eq!(id(None, &[]), None);
+    }
 
     /// Permits the limiter grants right now, up to eight.
     fn free(limiter: &WorkLimiter) -> usize {
