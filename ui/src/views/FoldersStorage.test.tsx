@@ -1,3 +1,4 @@
+import { applyLanguage } from "../i18n";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -313,4 +314,12 @@ it("tells the library when folders are offline", async () => {
   expect(await screen.findByText(/2 folders are offline/)).toBeInTheDocument();
   await userEvent.setup().click(screen.getByRole("button", { name: "Manage folders" }));
   expect(onOpenFolders).toHaveBeenCalled();
+});
+
+it("shows the folders view in Spanish", async () => {
+  applyLanguage("es");
+  respond({ get_settings: () => ({ ...settings, language: "es" }), list_sources: () => [] });
+  renderFolders();
+  expect(await screen.findByRole("heading", { name: "Carpetas" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Agregar carpeta…" })).toBeInTheDocument();
 });

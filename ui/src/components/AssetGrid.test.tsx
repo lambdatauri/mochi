@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { AssetTileDto } from "../bindings/AssetTileDto";
+import { applyLanguage } from "../i18n";
 import { AssetGrid } from "./AssetGrid";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -131,4 +132,12 @@ describe("marquee selection", () => {
     drag(scroller, [10, 10], [11, 11]);
     expect(onMarqueeSelect).not.toHaveBeenCalled();
   });
+});
+
+it("renders thumbnail and selection labels in Spanish", () => {
+  applyLanguage("es");
+  render(<AssetGrid assets={assets.slice(0, 1)} hasMore={false} loadMore={() => undefined}
+    onOpen={() => undefined} onToggleSelect={() => undefined} />);
+  expect(screen.getByText("Sin vista previa")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Seleccionar IMG_0.CR2" })).toBeInTheDocument();
 });

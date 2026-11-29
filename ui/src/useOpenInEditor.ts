@@ -6,9 +6,39 @@ import type { OpenedInEditorDto } from "./bindings/OpenedInEditorDto";
 import type { PixelEditorsDto } from "./bindings/PixelEditorsDto";
 import type { ContextMenuItem } from "./components/ContextMenu";
 import { useToast } from "./components/Toast";
-import { plural } from "./format";
+import { formatCount, plural } from "./format";
 import { openedInLightcraftMessage } from "./views/lightcraft";
 import { openedInLightroomMessage } from "./views/LightroomSection";
+import { activeLanguage, defineMessages, useMessages } from "./i18n";
+
+const messages = defineMessages({
+  en: {
+    stop: "Stop sending",
+    opened: (n: number, editor: string) => `Opened ${plural(n, "image")} in ${editor}.`,
+    skippedRaw: (n: number, editor: string) => `${plural(n, "camera RAW file")} skipped; ${editor} cannot open RAW.`,
+    unavailable: (n: number) => `${plural(n, "image")} not available.`,
+    sending: (n: number) => `Sending ${plural(n, "image")} to LightCraft…`,
+    progress: (done: number, total: number) => `Sending to LightCraft… ${done} of ${total}`,
+    limit: (editor: string, n: number) => `Open in ${editor} (at most ${n} images)`,
+    open: (editor: string, n: number) => n > 1
+      ? `Open ${plural(n, "image")} in ${editor}` : `Open in ${editor}`,
+  },
+  es: {
+    stop: "Detener el envío",
+    opened: (n: number, editor: string) =>
+      `${n === 1 ? "Se abrió" : "Se abrieron"} ${plural(n, "imagen", "imágenes")} en ${editor}.`,
+    skippedRaw: (n: number, editor: string) =>
+      `${editor} no admite RAW. ${n === 1 ? "Se omitió" : "Se omitieron"} `
+      + `${plural(n, "archivo RAW de cámara", "archivos RAW de cámara")}.`,
+    unavailable: (n: number) => `${plural(n, "imagen no disponible", "imágenes no disponibles")}.`,
+    sending: (n: number) => `Enviando ${plural(n, "imagen", "imágenes")} a LightCraft…`,
+    progress: (done: number, total: number) =>
+      `Enviando a LightCraft… ${formatCount(done)} de ${formatCount(total)}`,
+    limit: (editor: string, n: number) => `Abrir en ${editor} (máximo ${formatCount(n)} imágenes)`,
+    open: (editor: string, n: number) => n > 1
+      ? `Abrir ${plural(n, "imagen", "imágenes")} en ${editor}` : `Abrir en ${editor}`,
+  },
+});
 
 /** Long enough to stay up for a whole LightCraft handoff. */
 const SENDING_TOAST_MS = 10 * 60 * 1000;
@@ -19,12 +49,13 @@ const EDITOR_NAMES = { photoshop: "Photoshop", photocraft: "PhotoCraft" } as con
 
 /** "Opened 3 images in PhotoCraft. 2 camera RAW files were skipped…" */
 export function openedInEditorMessage(editor: keyof typeof EDITOR_NAMES, result: OpenedInEditorDto): string {
+  const t = messages[activeLanguage()];
   const name = EDITOR_NAMES[editor];
-  const parts = [`Opened ${plural(result.opened, "image")} in ${name}.`];
+  const parts = [t.opened(result.opened, name)];
   if (result.skippedRaw > 0)
-    parts.push(`${plural(result.skippedRaw, "camera RAW file")} skipped; ${name} cannot open RAW.`);
+    parts.push(t.skippedRaw(result.skippedRaw, name));
   const away = result.offline + result.missing + result.unrepresentable;
-  if (away > 0) parts.push(`${plural(away, "image")} not available.`);
+  if (away > 0) parts.push(t.unavailable(away));
   return parts.join(" ");
 }
 
@@ -35,6 +66,7 @@ export function openedInEditorMessage(editor: keyof typeof EDITOR_NAMES, result:
  * only when it is there; one handoff runs at a time.
  */
 export function useOpenInEditor() {
+  const t = useMessages(messages);
   const { showToast } = useToast();
   const [lightroom, setLightroom] = useState<LightroomPluginStatusDto | null>(null);
   const [lightcraft, setLightcraft] = useState(false);
@@ -62,14 +94,14 @@ export function useOpenInEditor() {
   const openInLightcraft = async (ids: string[]) => {
     setSending(true);
     const request = `images-${Date.now()}-${++requests.current}`;
-    const stop = { label: "Stop sending", onClick: () => void api.cancelLightcraftHandoff() };
+    const stop = { label: t.stop, onClick: () => void api.cancelLightcraftHandoff() };
     const sendingToast = (message: string) =>
       showToast({ message, action: stop, durationMs: SENDING_TOAST_MS });
-    sendingToast(`Sending ${plural(ids.length, "image")} to LightCraft…`);
+    sendingToast(t.sending(ids.length));
     const unlisten = await onLightcraftProgress((progress) => {
       if (progress.groupId === request && progress.total > 0 && progress.done > 0
         && progress.done < progress.total)
-        sendingToast(`Sending to LightCraft… ${progress.done} of ${progress.total}`);
+        sendingToast(t.progress(progress.done, progress.total));
     }).catch(() => null);
     try { showToast({ message: openedInLightcraftMessage(await api.openAssetsInLightcraft(ids, request)) }); }
     catch (reason) { showToast({ message: errorMessage(reason) }); }
@@ -84,20 +116,19 @@ export function useOpenInEditor() {
   };
 
   return (ids: string[]): ContextMenuItem[] => {
-    const what = ids.length > 1 ? `${plural(ids.length, "image")} ` : "";
     const items: ContextMenuItem[] = [];
     if (lightroom !== null && lightroom !== "unsupported")
-      items.push({ label: `Open ${what}in Lightroom Classic`, disabled: sending,
+      items.push({ label: t.open("Lightroom Classic", ids.length), disabled: sending,
         onSelect: () => void openInLightroom(ids) });
     if (lightcraft)
-      items.push({ label: `Open ${what}in LightCraft`, disabled: sending,
+      items.push({ label: t.open("LightCraft", ids.length), disabled: sending,
         onSelect: () => void openInLightcraft(ids) });
     for (const editor of ["photoshop", "photocraft"] as const) {
       if (!pixel[editor]) continue;
       const tooMany = ids.length > MAX_EDITOR_IMAGES;
       items.push({
-        label: tooMany ? `Open in ${EDITOR_NAMES[editor]} (at most ${MAX_EDITOR_IMAGES} images)`
-          : `Open ${what}in ${EDITOR_NAMES[editor]}`,
+        label: tooMany ? t.limit(EDITOR_NAMES[editor], MAX_EDITOR_IMAGES)
+          : t.open(EDITOR_NAMES[editor], ids.length),
         disabled: sending || tooMany,
         onSelect: () => void openInPixelEditor(ids, editor),
       });

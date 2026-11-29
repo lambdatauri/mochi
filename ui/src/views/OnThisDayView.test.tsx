@@ -2,8 +2,12 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { ToastProvider } from "../components/Toast";
+import { applyLanguage } from "../i18n";
 import { ThemeProvider } from "../useSettings";
 import { openedInEditorMessage } from "../useOpenInEditor";
+import { DuplicatesView } from "./DuplicatesView";
+import { GroupsView } from "./GroupsView";
+import { SequencesView } from "./SequencesView";
 import { OnThisDayView, YEAR_PREVIEW, yearsAgo } from "./OnThisDayView";
 
 const invoke = vi.fn();
@@ -120,4 +124,29 @@ it("explains what a pixel editor left out", () => {
   expect(openedInEditorMessage("photocraft",
     { opened: 2, skippedRaw: 3, offline: 1, missing: 0, unrepresentable: 0 }))
     .toBe("Opened 2 images in PhotoCraft. 3 camera RAW files skipped; PhotoCraft cannot open RAW. 1 image not available.");
+});
+
+it("localizes the day picker and empty state in Spanish", async () => {
+  applyLanguage("es");
+  respond({ on_this_day: () => ({ month: 11, day: 28, years: [] }) });
+  renderView();
+  expect(screen.getByRole("option", { name: "28 de noviembre (hoy)" })).toHaveProperty("selected", true);
+  expect(await screen.findByRole("heading", { name: "No hay fotos del 28 de noviembre" })).toBeInTheDocument();
+});
+
+it.each([
+  ["No hay duplicados", <DuplicatesView version={null} />],
+  ["Aún no hay grupos", <GroupsView groupId={null} onOpenGroup={vi.fn()}
+    onShowInLibrary={vi.fn()} onOpenActivity={vi.fn()} />],
+  ["No se encontraron secuencias", <SequencesView sequenceId={null}
+    onOpenSequence={vi.fn()} onOpenGroup={vi.fn()} />],
+] as const)("renders the Spanish empty state %s", async (heading, view) => {
+  applyLanguage("es");
+  respond({
+    list_duplicates: () => ({ images: [], next: null, summary: { images: 0, extraCopies: 0, extraBytes: 0 } }),
+    list_groups: () => ({ groups: [], next: null }),
+    list_sequences: () => [],
+  });
+  render(<ToastProvider>{view}</ToastProvider>);
+  expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
 });

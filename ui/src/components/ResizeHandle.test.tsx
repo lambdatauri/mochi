@@ -1,3 +1,4 @@
+import { applyLanguage } from "../i18n";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 
@@ -122,4 +123,11 @@ it("steps from the rendered width when the pane is narrower than stored", () => 
   const onCommit = renderAt(150);
   fireEvent.keyDown(handle(), { key: "ArrowLeft" });
   expect(onCommit).toHaveBeenLastCalledWith(134);
+});
+
+it("exposes the caller's Spanish label", () => {
+  applyLanguage("es");
+  render(<ResizeHandle label="Cambiar tamaño del panel" value={200} min={100} max={300}
+    defaultValue={200} side="end" onChange={vi.fn()} onCommit={vi.fn()} />);
+  expect(screen.getByRole("separator", { name: "Cambiar tamaño del panel" })).toBeInTheDocument();
 });

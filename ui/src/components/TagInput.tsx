@@ -1,4 +1,16 @@
 import { useEffect, useId, useState } from "react";
+import { defineMessages, useMessages } from "../i18n";
+
+const messages = defineMessages({
+  en: {
+    add: "Add tag",
+    remove: (tag: string) => `Remove ${tag}`,
+  },
+  es: {
+    add: "Agregar etiqueta",
+    remove: (tag: string) => `Quitar ${tag}`,
+  },
+});
 
 export type TagInputProps = {
   value: string[];
@@ -9,7 +21,8 @@ export type TagInputProps = {
 };
 
 export function TagInput({ value, onChange, suggest, maxCount = Infinity,
-  label = "Add tag" }: TagInputProps) {
+  label }: TagInputProps) {
+  const t = useMessages(messages);
   const [input, setInput] = useState("");
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [active, setActive] = useState(-1);
@@ -38,11 +51,11 @@ export function TagInput({ value, onChange, suggest, maxCount = Infinity,
   return <div className="tag-input">
     <div className="tag-chips">
       {value.map((tag, index) => <span className="tag-chip" key={`${tag}-${index}`}>
-        {tag}<button type="button" aria-label={`Remove ${tag}`}
+        {tag}<button type="button" aria-label={t.remove(tag)}
           onClick={() => onChange(value.filter((_, item) => item !== index))}>×</button>
       </span>)}
     </div>
-    <input type="text" aria-label={label} aria-controls={suggestions.length ? listId : undefined}
+    <input type="text" aria-label={label ?? t.add} aria-controls={suggestions.length ? listId : undefined}
       aria-expanded={suggestions.length > 0} role={suggest ? "combobox" : undefined}
       value={input} disabled={value.length >= maxCount}
       onChange={(event) => { setInput(event.target.value); if (!event.target.value.trim()) setSuggestions([]); }}

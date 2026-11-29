@@ -36,6 +36,7 @@ const COMMANDS: &[&str] = &[
     "open_assets_in_editor",
     "list_jobs",
     "get_settings",
+    "open_support_page",
     "update_settings",
     "get_hashing_settings",
     "set_hash_streams",

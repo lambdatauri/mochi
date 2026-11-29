@@ -2,11 +2,14 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 
 import { api } from "./api";
 import type { SystemAccentDto } from "./bindings/SystemAccentDto";
+import {
+  applyLanguage, cachedLanguage, LanguageProvider, resolveLanguage, type LanguagePreference,
+} from "./i18n";
 import type { SettingsDto, Theme } from "./types/settings";
 
 const CACHE_KEY = "mochi.theme";
 const defaults: SettingsDto = {
-  theme: "system", backend: "cpu", activeModelProfile: null, analysisPaused: false,
+  theme: "system", language: "system", backend: "cpu", activeModelProfile: null, analysisPaused: false,
 };
 
 function isTheme(value: unknown): value is Theme {
@@ -40,9 +43,22 @@ export function applySystemAccent(accent: SystemAccentDto, root: HTMLElement = d
   }
 }
 
+/** Settings from an older backend may lack a language. */
+function withLanguage(settings: SettingsDto): SettingsDto {
+  return settings.language === undefined ? { ...settings, language: "system" } : settings;
+}
+
+type Appearance = Pick<SettingsDto, "theme" | "language">;
+
+function applyAppearance({ theme, language }: Appearance) {
+  applyTheme(theme);
+  applyLanguage(language);
+}
+
 type SettingsContextValue = {
   settings: SettingsDto;
   setTheme: (theme: Theme) => void;
+  setLanguage: (language: LanguagePreference) => void;
   /** Save the preferred backend; resolves with the saved settings. */
   setBackend: (backend: SettingsDto["backend"]) => Promise<SettingsDto>;
   /** Re-read settings after another command changed them. */
@@ -52,7 +68,8 @@ type SettingsContextValue = {
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettingsState] = useState<SettingsDto>(() => ({ ...defaults, theme: cachedTheme() }));
+  const [settings, setSettingsState] = useState<SettingsDto>(
+    () => ({ ...defaults, theme: cachedTheme(), language: cachedLanguage() }));
   // The newest settings, so a save never sends values from an older render.
   const latest = useRef(settings);
   const setSettings = (next: SettingsDto) => {
@@ -77,39 +94,44 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     let active = true;
     const startedAt = revision.current;
     load.current = api.getSettings();
-    void load.current.then((remote) => {
+    void load.current.then((loaded) => {
       if (!active) return;
+      const remote = withLanguage(loaded);
       if (revision.current !== startedAt) {
         // A change made while loading wins over the stored value it replaces.
-        setSettings({ ...remote, theme: latest.current.theme, backend: latest.current.backend });
+        const { theme, language, backend } = latest.current;
+        setSettings({ ...remote, theme, language, backend });
         return;
       }
       setSettings(remote);
-      applyTheme(remote.theme);
+      applyAppearance(remote);
     }, () => { /* Older backends do not expose settings yet. */ });
     return () => { active = false; };
   }, []);
 
-  const setTheme = (theme: Theme) => {
+  /** Apply a theme or language at once, then save it in the background. */
+  const setAppearance = (change: Partial<Appearance>) => {
     const changedAt = ++revision.current;
-    setSettings({ ...latest.current, theme });
-    applyTheme(theme);
+    const next = { ...latest.current, ...change };
+    setSettings(next);
+    applyAppearance(next);
     void (async () => {
       // Let the initial load land first so its values are not overwritten.
       try {
         if (load.current !== null) await load.current;
       } catch { /* Older backends do not expose settings yet. */ }
       if (revision.current !== changedAt) return;
-      const current = { ...latest.current, theme };
       try {
-        const saved = await api.updateSettings(current);
+        const saved = withLanguage(await api.updateSettings({ ...latest.current, ...change }));
         if (revision.current === changedAt) {
           setSettings(saved);
-          applyTheme(saved.theme);
+          applyAppearance(saved);
         }
-      } catch { /* Keep theme usable until the settings command is available. */ }
+      } catch { /* Keep appearance usable until the settings command is available. */ }
     })();
   };
+  const setTheme = (theme: Theme) => setAppearance({ theme });
+  const setLanguage = (language: LanguagePreference) => setAppearance({ language });
 
   const setBackend = async (backend: SettingsDto["backend"]) => {
     const changedAt = ++revision.current;
@@ -120,15 +142,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const reload = async () => {
     const changedAt = revision.current;
-    const remote = await api.getSettings();
+    const remote = withLanguage(await api.getSettings());
     if (revision.current === changedAt) {
       setSettings(remote);
-      applyTheme(remote.theme);
+      applyAppearance(remote);
     }
   };
 
-  return <SettingsContext.Provider value={{ settings, setTheme, setBackend, reload }}>
-    {children}
+  return <SettingsContext.Provider value={{ settings, setTheme, setLanguage, setBackend, reload }}>
+    <LanguageProvider language={resolveLanguage(settings.language)}>{children}</LanguageProvider>
   </SettingsContext.Provider>;
 }
 

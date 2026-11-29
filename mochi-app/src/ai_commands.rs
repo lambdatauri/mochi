@@ -6,8 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::path::Path;
 
 use mochi_db::{
-    AnalysisProgress, BackendPreference, DatabaseWriter, DbError, JobOrigin, LibraryFilter,
-    ModelProfileRecord, PooledReader, RuntimeRecord, SettingsPatch, Theme,
+    AnalysisProgress, BackendPreference, DatabaseWriter, DbError, JobOrigin, Language,
+    LibraryFilter, ModelProfileRecord, PooledReader, RuntimeRecord, SettingsPatch, Theme,
 };
 use mochi_indexer::{WorkLimits, host_parallelism};
 use mochi_inference::artifacts::ArtifactKind;
@@ -24,8 +24,8 @@ use crate::analysis::{
 };
 use crate::ipc::{
     AiSetupProgressDto, AiSetupResultDto, AnalysisPluginDto, AnalysisRequestDto, AnalysisScopeDto,
-    AnalysisStatusDto, BackendDto, BackendOptionDto, GpuDto, HashingSettingsDto, ModelProfileDto,
-    ModelStateDto, PluginRunDto, RequiredFileDto, RuntimeStateDto, SettingsDto,
+    AnalysisStatusDto, BackendDto, BackendOptionDto, GpuDto, HashingSettingsDto, LanguageDto,
+    ModelProfileDto, ModelStateDto, PluginRunDto, RequiredFileDto, RuntimeStateDto, SettingsDto,
     SystemCapabilitiesDto, ThemeDto,
 };
 use crate::shell::{AppState, CommandResult, parse_id, read};
@@ -43,6 +43,14 @@ fn theme_dto(theme: Theme) -> ThemeDto {
     }
 }
 
+fn language_dto(language: Language) -> LanguageDto {
+    match language {
+        Language::System => LanguageDto::System,
+        Language::En => LanguageDto::En,
+        Language::Es => LanguageDto::Es,
+    }
+}
+
 fn backend_dto(backend: Backend) -> BackendDto {
     match backend {
         Backend::Cpu => BackendDto::Cpu,
@@ -53,6 +61,7 @@ fn backend_dto(backend: Backend) -> BackendDto {
 fn settings_dto(settings: mochi_db::Settings) -> SettingsDto {
     SettingsDto {
         theme: theme_dto(settings.theme),
+        language: language_dto(settings.language),
         backend: match settings.backend {
             BackendPreference::Cpu => BackendDto::Cpu,
             BackendPreference::Cuda => BackendDto::Cuda,
@@ -311,7 +320,7 @@ pub async fn get_settings(state: State<'_, AppState>) -> CommandResult<SettingsD
     read(&state, |reader| reader.settings().map(settings_dto)).await
 }
 
-/// Save the theme and the preferred backend. Pause state and the active
+/// Save the theme, language, and preferred backend. Pause state and the active
 /// model have their own commands. Changing the backend never re-queues work.
 #[tauri::command]
 pub async fn update_settings(
@@ -327,10 +336,16 @@ pub async fn update_settings(
         ThemeDto::Light => Theme::Light,
         ThemeDto::Dark => Theme::Dark,
     };
+    let language = match settings.language {
+        LanguageDto::System => Language::System,
+        LanguageDto::En => Language::En,
+        LanguageDto::Es => Language::Es,
+    };
     let (previous, saved) = write(&state, move |db| {
         let previous = db.settings()?.backend;
         let saved = db.update_settings(SettingsPatch {
             theme: Some(theme),
+            language: Some(language),
             backend: Some(backend),
             ..SettingsPatch::default()
         })?;

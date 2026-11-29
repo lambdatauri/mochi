@@ -4,8 +4,11 @@ import userEvent from "@testing-library/user-event";
 import type { AnalysisStatusDto } from "../bindings/AnalysisStatusDto";
 import type { DashboardDto } from "../bindings/DashboardDto";
 import type { SystemCapabilitiesDto } from "../bindings/SystemCapabilitiesDto";
+import { DownloadProgress } from "../components/AiDownload";
+import { LegacyFoldersPrompt } from "../components/LegacyFoldersPrompt";
 import { ToastProvider } from "../components/Toast";
 import { emptyFilter } from "../filters";
+import { applyLanguage } from "../i18n";
 import { ThemeProvider } from "../useSettings";
 import { ActivityView } from "./ActivityView";
 import { LibraryView } from "./LibraryView";
@@ -50,7 +53,9 @@ const dashboard = (status: AnalysisStatusDto): DashboardDto => ({
   previewsReady: 3, previewsFailed: 0, scans: idle, hashing: idle, previews: idle, conversions: idle,
   indexing: noIndexing, hashingSpeed: null, hashingFolders: [], analysis: status,
 });
-const settings = { theme: "system", backend: "cuda", activeModelProfile: null, analysisPaused: false };
+const settings = {
+  theme: "system", language: "system", backend: "cuda", activeModelProfile: null, analysisPaused: false,
+};
 
 function respond(handlers: Record<string, (args: unknown) => unknown>) {
   invoke.mockImplementation((command: string, args?: unknown) => {
@@ -516,4 +521,32 @@ it("lists analysis plugins, switches one off, and runs one on analyzed images", 
     expect(within(section).getByRole("checkbox", { name: "Use Moon phase" })).not.toBeChecked());
   expect(within(section).getByRole("checkbox", { name: "Use Aurora colour" })).toBeChecked();
   expect(within(section).getByRole("button", { name: "Run Moon phase on analyzed images" })).toBeDisabled();
+});
+
+it("shows the Activity view in Spanish", async () => {
+  applyLanguage("es");
+  respond({ list_jobs: () => ({ jobs: [], next: null }) });
+  render(<ToastProvider><ActivityView dashboard={dashboard(analysis({ paused: true }))}
+    onOpenLibrary={vi.fn()} /></ToastProvider>);
+  expect(screen.getByRole("heading", { name: "Actividad" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Reanudar" })).toBeInTheDocument();
+  await screen.findByText("No hay tareas en curso.");
+});
+
+it("localizes download progress and preserves the artifact description", () => {
+  applyLanguage("es");
+  render(<DownloadProgress status={{
+    running: true, artifactId: "cpu", description: "CPU runtime", stage: "downloading",
+    done: 0, total: 100, overallDone: 0, overallTotal: 100, message: null, result: null,
+  }} />);
+  expect(screen.getByText("Descargando: CPU runtime")).toBeInTheDocument();
+  expect(screen.getByRole("progressbar", { name: "Archivo actual" })).toBeInTheDocument();
+});
+
+it("offers to rename the legacy folders in Spanish", async () => {
+  applyLanguage("es");
+  respond({ get_legacy_folders: () => ({ inUse: true, renameFailed: false }) });
+  render(<LegacyFoldersPrompt />);
+  expect(await screen.findByRole("dialog", { name: "¿Renombrar las carpetas de Loupe?" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Renombrar y reiniciar" })).toBeInTheDocument();
 });

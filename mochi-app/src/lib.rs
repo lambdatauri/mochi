@@ -4,6 +4,7 @@
 //! and the job runner together. The Tauri shell and its commands are added
 //! here once the inference feasibility gate passes.
 
+mod about;
 mod ai_commands;
 mod ai_downloads;
 pub mod analysis;

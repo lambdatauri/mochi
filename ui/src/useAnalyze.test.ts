@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AnalysisRequestDto } from "./bindings/AnalysisRequestDto";
+import { applyLanguage } from "./i18n";
 import { analysisMessage } from "./useAnalyze";
 
 const none: AnalysisRequestDto = {
@@ -32,4 +33,10 @@ describe("analysisMessage", () => {
       .toBe("Nothing new to analyze (2 images already done or queued for scene tags).");
     expect(analysisMessage(none)).toBe("Nothing new to analyze (no images).");
   });
+});
+
+it("uses Spanish agreement for image counts", () => {
+  applyLanguage("es");
+  expect(analysisMessage({ ...none, queued: 1, alreadyAnalyzed: 3 }))
+    .toBe("En cola: 1 imagen para analizar (3 imágenes ya analizadas).");
 });

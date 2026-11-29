@@ -338,8 +338,48 @@ it("puts Settings last and saves a light theme", async () => {
   expect(document.documentElement).toHaveAttribute("data-theme", "light");
   expect(localStorage.getItem("mochi.theme")).toBe("light");
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_settings", {
-    settings: { theme: "light", backend: "cpu", activeModelProfile: null, analysisPaused: false },
+    settings: { theme: "light", language: "system", backend: "cpu", activeModelProfile: null, analysisPaused: false },
   }));
+});
+
+it("switches the interface to Spanish and saves the choice", async () => {
+  invoke.mockImplementation((command: string, args?: { settings?: unknown }) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1 }));
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_settings") return Promise.reject(new Error("missing command"));
+    if (command === "update_settings") return Promise.resolve(args?.settings);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await userEvent.click(screen.getByRole("radio", { name: "Español" }));
+  expect(screen.getByRole("heading", { name: "Ajustes" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Biblioteca" })).toBeInTheDocument();
+  expect(document.documentElement).toHaveAttribute("lang", "es");
+  expect(localStorage.getItem("mochi.language")).toBe("es");
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_settings", {
+    settings: { theme: "system", language: "es", backend: "cpu", activeModelProfile: null, analysisPaused: false },
+  }));
+  await userEvent.click(screen.getByRole("radio", { name: "English" }));
+  expect(screen.getByRole("button", { name: "Library" })).toBeInTheDocument();
+});
+
+it("follows a saved language and explains the name in About", async () => {
+  invoke.mockImplementation((command: string) => {
+    if (command === "get_dashboard") return Promise.resolve(dashboard({ sources: 1 }));
+    if (command === "list_assets") return Promise.resolve({ assets: [], next: null });
+    if (command === "get_settings") return Promise.resolve({
+      theme: "system", language: "es", backend: "cpu", activeModelProfile: null, analysisPaused: false,
+    });
+    if (command === "open_support_page") return Promise.resolve(null);
+    return Promise.reject(new Error(command));
+  });
+  render(<ThemeProvider><App /></ThemeProvider>);
+  await userEvent.click(await screen.findByRole("button", { name: "Ajustes" }));
+  expect(screen.getByRole("heading", { name: "Acerca de" })).toBeInTheDocument();
+  expect(screen.getByText(/mochuelo/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Apoyar en Ko-fi" }));
+  expect(invoke).toHaveBeenCalledWith("open_support_page", undefined);
 });
 
 it("reconciles the cached theme with saved settings", async () => {

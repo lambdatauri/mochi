@@ -1,5 +1,15 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { defineMessages, useMessages } from "../i18n";
+
+const messages = defineMessages({
+  en: {
+    close: "Close dialog",
+  },
+  es: {
+    close: "Cerrar diálogo",
+  },
+});
 
 const focusable = "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])";
 
@@ -9,6 +19,7 @@ export function Dialog({ title, onClose, children }: {
   children: ReactNode;
 }) {
   const titleId = useId();
+  const t = useMessages(messages);
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; }, [onClose]);
@@ -50,7 +61,7 @@ export function Dialog({ title, onClose, children }: {
         ref={panel} tabIndex={-1}>
         <div className="dialog-header">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" aria-label="Close dialog" onClick={onClose}>×</button>
+          <button type="button" aria-label={t.close} onClick={onClose}>×</button>
         </div>
         {children}
       </div>

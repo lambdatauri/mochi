@@ -995,6 +995,7 @@ pub fn run() {
             editors::open_assets_in_editor,
             commands::list_jobs,
             ai_commands::get_settings,
+            crate::about::open_support_page,
             ai_commands::update_settings,
             ai_commands::get_hashing_settings,
             ai_commands::set_hash_streams,

@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod accent;
+mod browser;
 mod capabilities;
 mod classify;
 mod containment;
@@ -29,6 +30,7 @@ mod volumes;
 mod wine_lightroom;
 
 pub use accent::{parse_accent_dword, parse_accent_palette, system_accent_palette};
+pub use browser::open_web_page;
 pub use capabilities::{
     Architecture, DetectOptions, MemoryInfo, NvidiaProbe, OsFamily, OsInfo, PlatformCapabilities,
     available_memory, available_space, detect,

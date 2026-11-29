@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 
 import type { LightroomPluginStatusDto } from "../bindings/LightroomPluginStatusDto";
 import { ToastProvider } from "../components/Toast";
+import { applyLanguage } from "../i18n";
 import { LightroomSection, openedInLightroomMessage } from "./LightroomSection";
 
 const invoke = vi.fn();
@@ -136,4 +137,12 @@ it("describes a handoff", () => {
   expect(openedInLightroomMessage({ sent: 4, offline: 2, missing: 1, unrepresentable: 1, lightroomStarted: false }))
     .toBe("Sent 4 images. Open Lightroom Classic to see the collection. Left out: 2 images in disconnected "
       + "folders, 1 image no longer on disk, 1 image Lightroom cannot open.");
+});
+
+it("localizes plug-in labels in Spanish", async () => {
+  applyLanguage("es");
+  respond("notInstalled");
+  renderSection();
+  expect(await screen.findByText("Sin instalar")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Instalar complemento" })).toBeEnabled();
 });

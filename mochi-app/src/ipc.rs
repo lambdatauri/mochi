@@ -1043,6 +1043,15 @@ dto! {
 }
 
 dto! {
+    /// The interface language; `system` follows the operating system.
+    pub enum LanguageDto {
+        System,
+        En,
+        Es,
+    }
+}
+
+dto! {
     pub enum BackendDto {
         Cpu,
         Cuda,
@@ -1052,6 +1061,7 @@ dto! {
 dto! {
     pub struct SettingsDto {
         pub theme: ThemeDto,
+        pub language: LanguageDto,
         pub backend: BackendDto,
         pub active_model_profile: Option<String>,
         pub analysis_paused: bool,

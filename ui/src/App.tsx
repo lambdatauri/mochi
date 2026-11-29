@@ -10,6 +10,7 @@ import { LegacyFoldersPrompt } from "./components/LegacyFoldersPrompt";
 import { ResizeHandle } from "./components/ResizeHandle";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import { emptyFilter } from "./filters";
+import { defineMessages, useMessages } from "./i18n";
 import { isBusy, useDashboard } from "./useDashboard";
 import { NAV_COLLAPSED_KEY, NAV_PANE, NAV_RAIL_WIDTH, usePaneWidth } from "./layout";
 import { usePersistentBoolean } from "./usePersistentState";
@@ -24,15 +25,43 @@ import { SourcesView } from "./views/SourcesView";
 
 type Section = "library" | "processed" | "onThisDay" | "groups" | "sequences" | "duplicates" | "sources" | "activity" | "settings";
 
-const SECTIONS: { id: Section; label: string }[] = [
-  { id: "library", label: "Library" },
-  { id: "processed", label: "Processed" },
-  { id: "onThisDay", label: "On this day" },
-  { id: "groups", label: "Groups" },
-  { id: "sequences", label: "Sequences" },
-  { id: "duplicates", label: "Duplicates" },
-  { id: "sources", label: "Folders" },
-  { id: "activity", label: "Activity" },
+const messages = defineMessages({
+  en: {
+    sections: {
+      library: "Library", processed: "Processed", onThisDay: "On this day", groups: "Groups",
+      sequences: "Sequences", duplicates: "Duplicates", sources: "Folders", activity: "Activity",
+      settings: "Settings",
+    } satisfies Record<Section, string>,
+    sectionsLabel: "Sections",
+    categorizationPaused: "Categorization paused",
+    categorizing: (left: string) => `Categorizing · ${left} left`,
+    indexing: "Indexing…",
+    indexingPaused: "Indexing paused",
+    images: (count: string) => `${count} images`,
+    expandSidebar: "Expand sidebar",
+    collapseSidebar: "Collapse sidebar",
+    resizeSidebar: "Resize sidebar",
+  },
+  es: {
+    sections: {
+      library: "Biblioteca", processed: "Procesadas", onThisDay: "Un día como hoy", groups: "Grupos",
+      sequences: "Secuencias", duplicates: "Duplicados", sources: "Carpetas", activity: "Actividad",
+      settings: "Ajustes",
+    },
+    sectionsLabel: "Secciones",
+    categorizationPaused: "Categorización en pausa",
+    categorizing: (left: string) => `Categorizando · faltan ${left}`,
+    indexing: "Indexando…",
+    indexingPaused: "Indexación en pausa",
+    images: (count: string) => `${count} imágenes`,
+    expandSidebar: "Expandir barra lateral",
+    collapseSidebar: "Contraer barra lateral",
+    resizeSidebar: "Cambiar tamaño de la barra lateral",
+  },
+});
+
+const SECTIONS: Section[] = [
+  "library", "processed", "onThisDay", "groups", "sequences", "duplicates", "sources", "activity",
 ];
 
 function NavIcon({ section }: { section: Section }) {
@@ -62,15 +91,17 @@ function ChevronIcon({ collapsed }: { collapsed: boolean }) {
 
 /** A one-line categorization status for the sidebar. */
 function AnalysisFooter({ analysis }: { analysis: DashboardDto["analysis"] }) {
+  const t = useMessages(messages);
   const remaining = analysis.queued + analysis.running;
   if (remaining === 0) return null;
   return <div className={analysis.paused ? "muted" : "working"}>
-    {analysis.paused ? "Categorization paused" : `Categorizing · ${formatCount(remaining)} left`}
+    {analysis.paused ? t.categorizationPaused : t.categorizing(formatCount(remaining))}
   </div>;
 }
 
 /** Scan and hash progress over the folders that are not paused. */
 function IndexingFooter({ dashboard }: { dashboard: DashboardDto }) {
+  const t = useMessages(messages);
   const { indexing } = dashboard;
   if (indexingActive(indexing)) {
     const hashing = formatHashing(dashboard.hashingSpeed, indexing);
@@ -79,12 +110,13 @@ function IndexingFooter({ dashboard }: { dashboard: DashboardDto }) {
       {hashing !== null && <div className="muted">{hashing}</div>}
     </>;
   }
-  if (isBusy(dashboard)) return <div className="working">Indexing…</div>;
-  if (indexing.paused > 0) return <div className="muted">Indexing paused</div>;
+  if (isBusy(dashboard)) return <div className="working">{t.indexing}</div>;
+  if (indexing.paused > 0) return <div className="muted">{t.indexingPaused}</div>;
   return null;
 }
 
 export function App() {
+  const t = useMessages(messages);
   const dashboard = useDashboard();
   const [section, setSection] = useState<Section>("library");
   const [groupId, setGroupId] = useState<string | null>(null);
@@ -105,8 +137,9 @@ export function App() {
   }
   const nav = usePaneWidth(NAV_PANE);
   const [collapsed, setCollapsed] = usePersistentBoolean(NAV_COLLAPSED_KEY, false);
-  const navItem = (id: Section, label: string) => (
-    <button
+  const navItem = (id: Section) => {
+    const label = t.sections[id];
+    return <button
       key={id}
       type="button"
       className={id === section ? "nav-item active" : "nav-item"}
@@ -116,38 +149,38 @@ export function App() {
       onClick={() => setSection(id)}
     >
       <NavIcon section={id} />{!collapsed && label}
-    </button>
-  );
+    </button>;
+  };
 
   return (
     <ToastProvider>
     <LibraryImportNotice onOpenFolders={() => setSection("sources")} />
     <div className={collapsed ? "shell nav-collapsed" : "shell"}
       style={{ "--nav-width": `${collapsed ? NAV_RAIL_WIDTH : nav.width}px` } as CSSProperties}>
-      <nav className="sidebar" aria-label="Sections">
+      <nav className="sidebar" aria-label={t.sectionsLabel}>
         <div className="sidebar-header">
           <div className="brand">
             <img className="brand-mark" src="/mochi.svg" alt="" />{!collapsed && "Mochi"}
           </div>
           <button type="button" className="nav-toggle" aria-expanded={!collapsed}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={collapsed ? t.expandSidebar : t.collapseSidebar}
             onClick={() => setCollapsed(!collapsed)}>
             <ChevronIcon collapsed={collapsed} />
           </button>
         </div>
-        {SECTIONS.filter(({ id }) => id !== "duplicates" || section === "duplicates"
-          || (dashboard?.duplicateCopies ?? 0) > 0).map(({ id, label }) => navItem(id, label))}
+        {SECTIONS.filter((id) => id !== "duplicates" || section === "duplicates"
+          || (dashboard?.duplicateCopies ?? 0) > 0).map(navItem)}
         <div className="sidebar-footer">
           {dashboard !== null && (collapsed
-            ? <div title={`${formatCount(dashboard.uniqueImages)} images`}>{formatCompactCount(dashboard.uniqueImages)}</div>
+            ? <div title={t.images(formatCount(dashboard.uniqueImages))}>{formatCompactCount(dashboard.uniqueImages)}</div>
             : <>
-              <div>{formatCount(dashboard.uniqueImages)} images</div>
+              <div>{t.images(formatCount(dashboard.uniqueImages))}</div>
               <IndexingFooter dashboard={dashboard} />
               <AnalysisFooter analysis={dashboard.analysis} />
             </>)}
         </div>
-        {navItem("settings", "Settings")}
-        {!collapsed && <ResizeHandle label="Resize sidebar" side="end" {...nav.handleProps} />}
+        {navItem("settings")}
+        {!collapsed && <ResizeHandle label={t.resizeSidebar} side="end" {...nav.handleProps} />}
       </nav>
       <main className="content">
         {section === "library" && <LibraryView key={library.opened} dashboard={dashboard}
