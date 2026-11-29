@@ -7,7 +7,7 @@ vectors as little-endian float32 rows, in PROMPTS order, to the file
 mochi-core embeds. Also prints the model's logit scale and bias.
 
   python export_scene_concepts.py ../mochi-core/src/scene/prompts-v1.f32
-  python export_scene_concepts.py --trigger ../mochi-core/src/scene/animal-trigger-v1.f32
+  python export_scene_concepts.py --trigger ../mochi-core/src/scene/animal-trigger-v2.f32
 
 `--trigger` writes the animal pack's trigger prompts instead.
 
@@ -50,6 +50,12 @@ TRIGGER_SUBJECTS = [
     "an animal", "a bird", "a mammal", "a dog", "a cat", "a deer", "a horse", "a cow", "a squirrel",
     "a bear", "a monkey", "a snake", "a lizard", "a turtle", "a frog", "an insect", "a butterfly",
     "a spider", "a fish", "a duck", "a wild animal", "a zoo animal", "a pet",
+    # Version 2 (COCO val2017 benchmark, ADR 0029): animals the first set
+    # did not name.
+    "a sheep", "a goat", "an elephant", "a giraffe", "a zebra", "farm animals", "livestock",
+    "a pig", "a chicken", "a rabbit", "a rodent", "a donkey", "a camel", "a llama", "a kangaroo",
+    "a lion", "a tiger", "a fox", "a wolf", "a moose", "a seal", "a whale", "a dolphin", "a penguin",
+    "an owl", "a goose", "a seagull", "a crab", "a bee", "a dragonfly",
 ]
 TRIGGER_PROMPTS = [f"a photo of {subject}." for subject in TRIGGER_SUBJECTS]
 
