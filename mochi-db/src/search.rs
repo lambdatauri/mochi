@@ -213,6 +213,15 @@ mod tests {
             .unwrap();
         db.upsert_search_document(second, &document("forest", "trees"))
             .unwrap();
+        // Pages run newest capture first.
+        for (id, taken_at) in [(first, 200), (second, 100)] {
+            db.connection
+                .execute(
+                    "UPDATE content_assets SET taken_at = ?2 WHERE id = ?1",
+                    rusqlite::params![id.to_string(), taken_at],
+                )
+                .unwrap();
+        }
         let filter = LibraryFilter {
             query: Some("forest".to_owned()),
             ..LibraryFilter::default()

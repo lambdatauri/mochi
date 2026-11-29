@@ -1015,7 +1015,7 @@ it("lists TIFF exports in their own Processed section and keeps RAW files in the
   });
   render(<ThemeProvider><App /></ThemeProvider>);
   expect(await screen.findByTitle("2026/IMG_0001.CR2")).toBeInTheDocument();
-  expect(screen.getByText("2 images · 0 duplicates")).toBeInTheDocument();
+  expect(screen.getByText("2 images · 0 duplicates · newest capture first")).toBeInTheDocument();
   expect(invoke).toHaveBeenCalledWith("list_assets", expect.objectContaining({
     filter: expect.objectContaining({ kind: "raw" }),
   }));

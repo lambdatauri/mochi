@@ -237,8 +237,7 @@ export function LibraryView({
     <div className="library-main">
       <header className="page-header"><h1>{processed ? "Processed" : "Library"}</h1>
         {dashboard && imageCount !== null && <span className="muted">
-          {plural(imageCount, "image")}{processed ? " · newest capture first"
-            : ` · ${plural(dashboard.duplicateCopies, "duplicate")}`}</span>}</header>
+          {plural(imageCount, "image")}{processed ? "" : ` · ${plural(dashboard.duplicateCopies, "duplicate")}`} · newest capture first</span>}</header>
       <div className="search-bar"><input type="search" aria-label="Search library"
         placeholder="Search descriptions, tags, categories, names, folders" value={searchText}
         onChange={(event) => setSearchText(event.target.value)} />
@@ -285,7 +284,9 @@ export function LibraryView({
       {error && <p className="notice" role="alert">{error}</p>}
       <AssetGrid assets={assets} total={total} hasMore={hasMore} loadMore={loadMore}
         onVisibleRange={onVisibleRange} activeId={activeId}
-        onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle} resetKey={filter} tileSize={tileSize}
+        onOpen={setActiveId} selectedIds={selectedIds} onToggleSelect={toggle}
+        onMarqueeSelect={(selected) => setSelection({ ...emptySelection(), selected })}
+        resetKey={filter} tileSize={tileSize}
         contextMenu={(asset) => assetMenuItems({
           asset, selectedIds, analyzing, onOpen: setActiveId, analyze, onSelectionAnalyzed: clearSelection, openIn,
         })}
