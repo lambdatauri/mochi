@@ -117,9 +117,11 @@ export const api = {
   modelProfiles: () => invoke<ModelProfileDto[]>("list_model_profiles"),
   activateModel: (id: string) => invoke<null>("activate_model", { id }),
   locateAiFiles: () => invoke<AiSetupResultDto | null>("locate_ai_files"),
-  downloadPlan: () => invoke<DownloadPlanDto>("get_download_plan"),
+  /** `profileId` names a model to set up; omitted, the default model is included until one is set up. */
+  downloadPlan: (profileId: string | null = null) => invoke<DownloadPlanDto>("get_download_plan", { profileId }),
   downloadStatus: () => invoke<AiDownloadStatusDto | null>("get_download_status"),
-  startAiDownload: (artifactIds: string[]) => invoke<null>("start_ai_download", { artifactIds }),
+  startAiDownload: (artifactIds: string[], profileId: string | null = null) =>
+    invoke<null>("start_ai_download", { artifactIds, profileId }),
   cancelAiDownload: () => invoke<null>("cancel_ai_download"),
   analyze: (scope: AnalysisScopeDto) => invoke<AnalysisRequestDto>("analyze_assets", { scope }),
   pauseAnalysis: () => invoke<null>("pause_analysis"),

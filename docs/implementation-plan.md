@@ -481,7 +481,10 @@ On Linux the pinned Bonsai CUDA build ships no CUDA libraries and loads the syst
 
 ### 6.1 Model profiles
 
-- **Bonsai default:** publisher [Bonsai 27B Q1 GGUF and matching Q8 vision projector](https://huggingface.co/prism-ml/Bonsai-27B-gguf), using a pinned compatible [Prism ML `llama.cpp` fork](https://github.com/PrismML-Eng/llama.cpp). Smaller Bonsai text-only models do not satisfy the vision gate.
+- **Qwen3-VL 2B default (ADR 0037):** official [Qwen3-VL 2B Instruct GGUF](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF), Q4_K_M with the Q8_0 vision projector, at a 512-token image cap.
+- **Qwen3-VL 4B:** the same family at Q4_K_M, offered as the more precise choice; about 1.5 times slower.
+- **Bonsai 27B:** publisher [Bonsai 27B Q1 GGUF and matching Q8 vision projector](https://huggingface.co/prism-ml/Bonsai-27B-gguf), the first default (ADR 0004), kept for existing setups. Smaller Bonsai text-only models do not satisfy the vision gate.
+- All pinned models run on the pinned [Prism ML `llama.cpp` fork](https://github.com/PrismML-Eng/llama.cpp) runtime. Each pin carries its image-token cap, reference CPU and CUDA rates, and the GPU memory it needs. Without an explicit choice, the active model is the first set-up pinned model in the order above; a model downloaded from its Settings card becomes active.
 - **Custom GGUF:** user-selected local model and projector referenced in place and capability-tested.
 - **External server:** advanced loopback OpenAI-compatible endpoint and model name.
 
@@ -504,14 +507,14 @@ Run Windows CPU and CUDA checks in native Windows builds; WSL results are diagno
 
 Keep the gate evidence reproducible: pin the model and projector revision, runtime source commit, artifact sizes and SHA-256, prompt version, test image set, hardware and driver, run configuration, per-image timings, validation failures, and human quality scores. A successful API response or valid JSON alone does not pass the gate.
 
-Do not silently substitute another model if Bonsai's required vision path fails. If Bonsai fails the gate, evaluate a named alternative model as the default through a plan amendment and a release-gate ADR.
+Do not silently substitute another model if the default's required vision path fails. Change the default only through a plan amendment and a release-gate ADR, as ADR 0037 did for Qwen3-VL 2B.
 
 ### 6.2 Runtime lifecycle
 
 - Bind to `127.0.0.1` on a random port.
 - Generate a per-launch bearer token.
 - Launch in a Windows Job Object. On Linux, record the runtime in a child registry, kill it when Mochi quits, and kill any a crash left running at the next launch, only while it still runs the recorded program (ADR 0027).
-- Load one model and process one image at a time.
+- Load one model and process one image at a time, with that model's pinned `--image-max-tokens` cap.
 - Send preview bytes as a data URL. The runtime cannot decode WebP, so a WebP preview is decoded in Rust and sent as lossless PNG; a not-yet-converted JPEG is sent unchanged (ADR 0011).
 - Terminate the sidecar with Mochi.
 - Retry one failed GPU initialization using CPU, and show a persistent banner stating the fallback and its reason.
@@ -618,7 +621,7 @@ AI features are opt-in packs (ADR 0029). Mochi indexes, previews, and searches t
 |---|---|---|---|
 | Scene tags & search | SigLIP 2 ViT-B/16-256 image and text encoders | Scene and aurora tags, search by meaning | – |
 | Animal identification | Animal detector, BioCLIP 2 image encoder, trimmed species table | Animal, group, and species tags | Scene pack |
-| Descriptions | Bonsai (§6.1–6.6) | Description, tags, categories, question plugins | – |
+| Descriptions | Qwen3-VL 2B by default, or another pinned model (§6.1–6.6) | Description, tags, categories, question plugins | – |
 
 Turning a pack off hides its tags through the §6.5 projection and keeps its stored results, so turning it on again needs no re-run. **Remove** deletes its artifacts and results.
 

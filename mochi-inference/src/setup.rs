@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use crate::artifacts::{
-    self, ArtifactError, ArtifactKind, Backend, CATALOG, InstalledFile, PinnedArtifact,
+    self, ArtifactError, ArtifactKind, CATALOG, InstalledFile, MODELS, ModelPin, PinnedArtifact,
     RuntimeTarget,
 };
 use crate::service::{InstalledRuntime, runtime_directory};
@@ -46,16 +46,6 @@ impl<F: FnMut(&str, u64, u64)> SetupProgress for F {
     }
 }
 
-fn find(
-    found: &[FoundArtifact],
-    kind: ArtifactKind,
-    backend: Option<Backend>,
-) -> Option<&FoundArtifact> {
-    found
-        .iter()
-        .find(|item| item.artifact.kind == kind && item.artifact.backend == backend)
-}
-
 fn verified<'a>(
     item: &'a FoundArtifact,
     cancel: &AtomicBool,
@@ -68,24 +58,32 @@ fn verified<'a>(
     Ok(item)
 }
 
-/// Verify the model and projector, which stay where the user keeps them.
-pub fn verify_model(
+/// Verify each pinned model whose model and projector were both found. The
+/// files stay where the user keeps them.
+pub fn verify_models(
     found: &[FoundArtifact],
     cancel: &AtomicBool,
     progress: &mut dyn SetupProgress,
-) -> Result<Option<VerifiedModel>, ArtifactError> {
-    let (Some(model), Some(projector)) = (
-        find(found, ArtifactKind::Model, None),
-        find(found, ArtifactKind::Projector, None),
-    ) else {
-        return Ok(None);
-    };
-    let model = verified(model, cancel, progress)?;
-    let projector = verified(projector, cancel, progress)?;
-    Ok(Some(VerifiedModel {
-        model: model.path.clone(),
-        projector: projector.path.clone(),
-    }))
+) -> Result<Vec<(&'static ModelPin, VerifiedModel)>, ArtifactError> {
+    let mut verified_models = Vec::new();
+    for pin in &MODELS {
+        let [model_file, projector_file] = pin.files();
+        let by_id = |id: &str| found.iter().find(|item| item.artifact.id == id);
+        let (Some(model), Some(projector)) = (by_id(model_file.id), by_id(projector_file.id))
+        else {
+            continue;
+        };
+        let model = verified(model, cancel, progress)?;
+        let projector = verified(projector, cancel, progress)?;
+        verified_models.push((
+            pin,
+            VerifiedModel {
+                model: model.path.clone(),
+                projector: projector.path.clone(),
+            },
+        ));
+    }
+    Ok(verified_models)
 }
 
 /// Verify and install every complete runtime found, replacing none that is
@@ -170,5 +168,20 @@ mod tests {
         let found = discover(directory.path());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].artifact.id, CATALOG[0].id);
+    }
+
+    #[test]
+    fn only_models_with_both_files_are_verified() {
+        let directory = tempfile::tempdir().unwrap();
+        // The default model's file without its projector is not a model.
+        fs::write(directory.path().join(CATALOG[0].file_name), b"not really").unwrap();
+        let found = discover(directory.path());
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let models = super::verify_models(&found, &cancel, &mut |_: &str, _, _| {}).unwrap();
+        assert!(models.is_empty());
+        // With both, the wrong bytes fail verification instead of being recorded.
+        fs::write(directory.path().join(CATALOG[1].file_name), b"also not").unwrap();
+        let found = discover(directory.path());
+        assert!(super::verify_models(&found, &cancel, &mut |_: &str, _, _| {}).is_err());
     }
 }

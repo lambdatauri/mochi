@@ -16,6 +16,8 @@ A tile's right-click menu can now open the image, or the selection, in Lightroom
 
 Folders on disconnected disks are now detected at startup and every 5 seconds. They are shown as offline, their hashing waits, and they can be re-attached after a drive-letter change or located by hand (ADR 0015).
 
+Qwen3-VL 2B replaces Bonsai 27B as the default photo model (ADR 0037): about 15 times faster on CPU and 7 times on CUDA, with a third of the download. Qwen3-VL 4B and Bonsai stay selectable in Settings, each with its own **Download…**, and all run on the same pinned runtime. Measured on Linux only; existing Bonsai setups are not switched.
+
 Mochi is not complete. Remaining work includes app-level inference and user-scoped analysis, editing and search commands and UI, XMP import integration and safe opt-in write-back, cache limits, native platform containment, packaged end-to-end tests, and certified support rows. The detailed inventory and verification results below describe the earlier 2026-09-24 snapshot; read this update for later changes.
 
 ## Delivery order

@@ -9,7 +9,6 @@ use mochi_cache::PreviewCache;
 use mochi_core::plugins::PluginKind;
 use mochi_db::{DatabaseWriter, DbError, plugin_job_from_payload};
 use mochi_inference::RuntimeStatus;
-use mochi_inference::artifacts::BONSAI_MODEL_IDENTITY;
 use mochi_jobs::{JobContext, JobHandler, JobOutcome};
 
 use crate::analysis::{AiPaths, Analyzer, RuntimeMonitor, read_preview, retry_or_fail};
@@ -60,7 +59,10 @@ impl JobHandler for PluginJobHandler {
             let setup = paths.setup(db);
             let identity = setup
                 .as_ref()
-                .map_or(BONSAI_MODEL_IDENTITY, |(_, identity)| identity.as_str())
+                .map_or(
+                    crate::analysis::fallback_model_identity(),
+                    |(_, identity)| identity.as_str(),
+                )
                 .to_owned();
             let done = !db.plugin_applies(asset_id, plugin_id)?
                 || db.has_plugin_result(asset_id, plugin_id, &identity)?;

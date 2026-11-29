@@ -7,9 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mochi_app::analysis::{
-    AiPaths, AnalysisJobHandler, Analyzer, BONSAI_PROFILE_ID, RuntimeMonitor, files_json,
-};
+use mochi_app::analysis::{AiPaths, AnalysisJobHandler, Analyzer, RuntimeMonitor, files_json};
 use mochi_app::plugins::PluginJobHandler;
 use mochi_app::{IndexingConcurrency, indexing_runner, register_previews};
 use mochi_cache::PreviewCache;
@@ -223,7 +221,7 @@ impl Library {
     /// Record a verified model and CPU runtime, as setup would.
     async fn set_up_ai(&self) {
         let profile = ModelProfileRecord {
-            id: BONSAI_PROFILE_ID.to_owned(),
+            id: mochi_inference::DEFAULT_MODEL_PROFILE_ID.to_owned(),
             kind: "bonsai".to_owned(),
             model_identity: MODEL_IDENTITY.to_owned(),
             model_path_key: path_key(&self.model_file("model.gguf")).as_bytes().to_vec(),

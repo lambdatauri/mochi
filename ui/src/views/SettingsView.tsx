@@ -14,7 +14,7 @@ import type { StorageFolderDto } from "../bindings/StorageFolderDto";
 import type { StorageMovePlanDto } from "../bindings/StorageMovePlanDto";
 import type { StorageMoveStatusDto } from "../bindings/StorageMoveStatusDto";
 import type { SystemCapabilitiesDto } from "../bindings/SystemCapabilitiesDto";
-import { type AiDownload, DownloadProgress, useAiDownload } from "../components/AiDownload";
+import { type AiDownload, DownloadProgress, type ModelDownload, useAiDownload } from "../components/AiDownload";
 import { Dialog } from "../components/Dialog";
 import { useToast } from "../components/Toast";
 import { formatBytes, formatCount, plural } from "../format";
@@ -145,7 +145,7 @@ function SetupFeedback({ setup, origin }: { setup: AiSetup; origin: string }) {
   </>;
 }
 
-function ModelSection({ setup, download }: { setup: AiSetup; download: AiDownload }) {
+function ModelSection({ setup, download }: { setup: AiSetup; download: ModelDownload }) {
   const { showToast } = useToast();
   const { reload } = useSettings();
   const [profiles, setProfiles] = useState<ModelProfileDto[] | null>(null);
@@ -195,9 +195,11 @@ function ModelSection({ setup, download }: { setup: AiSetup; download: AiDownloa
               </div>
               <p className="muted">{profile.description}</p>
               <p className="muted">{formatBytes(profile.sizeBytes)} on disk</p>
-              {profile.state === "notInstalled" && (
+              {profile.state === "notInstalled" && <>
                 <RequiredFiles files={profile.requiredFiles} summary="Files needed" />
-              )}
+                <button type="button" disabled={setup.busy || downloading}
+                  onClick={() => download.reviewModel(profile.id)}>Download…</button>
+              </>}
               {profile.state === "installed" && (
                 <button type="button" disabled={busy} onClick={() => void activate(profile.id)}>Use this model</button>
               )}
@@ -219,7 +221,6 @@ function ModelSection({ setup, download }: { setup: AiSetup; download: AiDownloa
       </div>
       <DownloadProgress status={download.status} />
       <SetupFeedback setup={setup} origin="model" />
-      <p className="muted small">More models will be available later.</p>
     </section>
   );
 }

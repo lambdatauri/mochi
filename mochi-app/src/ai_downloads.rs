@@ -11,13 +11,14 @@ use std::time::{Duration, Instant};
 use mochi_db::{BackendPreference, DatabaseWriter, SettingsPatch};
 use mochi_inference::artifacts::ArtifactKind;
 use mochi_inference::{
-    Backend, DownloadError, Downloader, InferenceService, PinnedArtifact, Stage, catalog_for,
+    Backend, DEFAULT_MODEL_PROFILE_ID, DownloadError, Downloader, InferenceService, ModelPin,
+    PinnedArtifact, Stage, catalog_for, model_pin,
 };
 use mochi_platform::{NvidiaProbe, PlatformCapabilities};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::ai_commands::{self, set_up_from_folder};
-use crate::analysis::{BONSAI_PROFILE_ID, RuntimeMonitor};
+use crate::analysis::RuntimeMonitor;
 use crate::ipc::{AiDownloadStatusDto, DownloadItemDto, DownloadPlanDto};
 use crate::shell::{AppState, CommandResult, read};
 
@@ -84,12 +85,13 @@ fn purpose(artifact: &PinnedArtifact) -> &'static str {
     }
 }
 
-/// Which pinned files this machine still needs: runtimes built for its
-/// platform, with CUDA only when an NVIDIA GPU was detected and the system
-/// libraries that runtime loads are present (ADR 0018).
+/// Which pinned files this machine still needs: `model`'s files when it is
+/// to be set up, and runtimes built for its platform, with CUDA only when an
+/// NVIDIA GPU was detected and the system libraries that runtime loads are
+/// present (ADR 0018).
 pub(crate) fn needed_artifacts(
     capabilities: &PlatformCapabilities,
-    model_set_up: bool,
+    model: Option<&ModelPin>,
     installed: &[Backend],
     missing_cuda_libraries: &[String],
 ) -> (Vec<&'static PinnedArtifact>, Option<String>) {
@@ -98,7 +100,9 @@ pub(crate) fn needed_artifacts(
     let cuda_usable = nvidia && missing_cuda_libraries.is_empty();
     let needed = catalog_for(target)
         .filter(|artifact| match (artifact.kind, artifact.backend) {
-            (ArtifactKind::Model | ArtifactKind::Projector, _) => !model_set_up,
+            (ArtifactKind::Model | ArtifactKind::Projector, _) => {
+                model.is_some_and(|model| model.owns(artifact))
+            }
             (_, Some(Backend::Cpu)) => !installed.contains(&Backend::Cpu),
             (_, Some(Backend::Cuda)) => cuda_usable && !installed.contains(&Backend::Cuda),
             (_, None) => false,
@@ -152,31 +156,55 @@ pub(crate) fn plan_dto(
     }
 }
 
+/// The model a download sets up: the one asked for unless it is already set
+/// up, otherwise the default model while no pinned model is set up.
+fn model_to_download(
+    requested: Option<&str>,
+    set_up: &[&str],
+) -> CommandResult<Option<&'static ModelPin>> {
+    let pin = match requested {
+        Some(id) => model_pin(id).ok_or_else(|| "This model is not available.".to_owned())?,
+        None if set_up.iter().any(|id| model_pin(id).is_some()) => return Ok(None),
+        None => model_pin(DEFAULT_MODEL_PROFILE_ID)
+            .ok_or_else(|| "No default model is pinned.".to_owned())?,
+    };
+    Ok((!set_up.contains(&pin.profile_id)).then_some(pin))
+}
+
 async fn plan(
     state: &State<'_, AppState>,
-) -> CommandResult<(Vec<&'static PinnedArtifact>, DownloadPlanDto)> {
+    profile_id: Option<&str>,
+) -> CommandResult<(
+    Vec<&'static PinnedArtifact>,
+    DownloadPlanDto,
+    Option<&'static ModelPin>,
+)> {
     let capabilities = ai_commands::capabilities(state).await?;
     let (profiles, runtimes) = read(state, |reader| {
         Ok((reader.model_profiles()?, reader.installed_runtimes()?))
     })
     .await?;
-    let model_set_up = profiles
-        .iter()
-        .any(|profile| profile.id == BONSAI_PROFILE_ID);
+    let set_up: Vec<&str> = profiles.iter().map(|profile| profile.id.as_str()).collect();
+    let model = model_to_download(profile_id, &set_up)?;
     let installed: Vec<Backend> = runtimes
         .iter()
         .filter_map(|runtime| Backend::parse(&runtime.backend))
         .collect();
     let missing = ai_commands::missing_cuda_libraries(&capabilities).await;
-    let (needed, note) = needed_artifacts(&capabilities, model_set_up, &installed, &missing);
+    let (needed, note) = needed_artifacts(&capabilities, model, &installed, &missing);
     let dto = plan_dto(&needed, note.as_deref(), &state.ai_paths.models_dir);
-    Ok((needed, dto))
+    Ok((needed, dto, model))
 }
 
 /// What Mochi would download, how much space it needs, and where it goes.
+/// `profile_id` names a model to set up; without it, the default model is
+/// included until a model is set up.
 #[tauri::command]
-pub async fn get_download_plan(state: State<'_, AppState>) -> CommandResult<DownloadPlanDto> {
-    Ok(plan(&state).await?.1)
+pub async fn get_download_plan(
+    state: State<'_, AppState>,
+    profile_id: Option<String>,
+) -> CommandResult<DownloadPlanDto> {
+    Ok(plan(&state, profile_id.as_deref()).await?.1)
 }
 
 #[tauri::command]
@@ -200,8 +228,9 @@ pub async fn start_ai_download(
     app: AppHandle,
     state: State<'_, AppState>,
     artifact_ids: Vec<String>,
+    profile_id: Option<String>,
 ) -> CommandResult<()> {
-    let (needed, plan) = plan(&state).await?;
+    let (needed, plan, model) = plan(&state, profile_id.as_deref()).await?;
     let approved: Vec<&'static PinnedArtifact> = needed
         .into_iter()
         .filter(|artifact| artifact_ids.iter().any(|id| id == artifact.id))
@@ -229,6 +258,11 @@ pub async fn start_ai_download(
         monitor: state.monitor.clone(),
         models_dir: state.ai_paths.models_dir.clone(),
         cache_root: state.ai_paths.cache_root.clone(),
+        // A model the user picked becomes the one in use once it is set up.
+        activate: model
+            .filter(|model| approved.iter().any(|artifact| model.owns(artifact)))
+            .filter(|_| profile_id.is_some())
+            .map(|model| model.profile_id),
     };
     let spawned = std::thread::Builder::new()
         .name("ai-download".to_owned())
@@ -248,6 +282,7 @@ struct DownloadJob {
     monitor: Arc<RuntimeMonitor>,
     models_dir: PathBuf,
     cache_root: PathBuf,
+    activate: Option<&'static str>,
 }
 
 impl DownloadJob {
@@ -386,6 +421,25 @@ impl DownloadJob {
                     .installed_runtimes
                     .iter()
                     .any(|backend| matches!(backend, crate::ipc::BackendDto::Cuda));
+                let activate = self.activate.map(str::to_owned);
+                let activated = activate.is_some()
+                    && matches!(
+                        self.writer.call_blocking(move |db| {
+                            if !db
+                                .model_profiles()?
+                                .iter()
+                                .any(|profile| Some(&profile.id) == activate.as_ref())
+                            {
+                                return Ok(false);
+                            }
+                            db.update_settings(SettingsPatch {
+                                active_model_profile: Some(activate),
+                                ..SettingsPatch::default()
+                            })
+                            .map(|_| true)
+                        }),
+                        Ok(Ok(true))
+                    );
                 if cuda_ready {
                     // Use the GPU the user just set up; CPU remains the fallback.
                     let _ = self.writer.call_blocking(|db| {
@@ -394,6 +448,9 @@ impl DownloadJob {
                             ..SettingsPatch::default()
                         })
                     });
+                }
+                if cuda_ready || activated {
+                    // Restart on the new model or backend at the next analysis.
                     self.inference.stop();
                     self.monitor.set(mochi_inference::RuntimeStatus::Stopped);
                 }
@@ -447,15 +504,59 @@ mod tests {
         needed.iter().map(|artifact| artifact.id).collect()
     }
 
+    fn default() -> Option<&'static ModelPin> {
+        model_pin(DEFAULT_MODEL_PROFILE_ID)
+    }
+
+    #[test]
+    fn the_default_model_is_downloaded_until_a_model_is_set_up() {
+        let pick = |requested, set_up: &[&str]| {
+            model_to_download(requested, set_up).map(|pin| pin.map(|pin| pin.profile_id))
+        };
+        assert_eq!(pick(None, &[]), Ok(Some(DEFAULT_MODEL_PROFILE_ID)));
+        // An existing Bonsai setup is kept; nothing new is downloaded unasked.
+        assert_eq!(pick(None, &["bonsai-27b-q1_0"]), Ok(None));
+        assert_eq!(
+            pick(None, &["custom-gguf"]),
+            Ok(Some(DEFAULT_MODEL_PROFILE_ID))
+        );
+        assert_eq!(
+            pick(Some("qwen3vl-4b-q4_k_m"), &["bonsai-27b-q1_0"]),
+            Ok(Some("qwen3vl-4b-q4_k_m"))
+        );
+        assert_eq!(
+            pick(Some("qwen3vl-4b-q4_k_m"), &["qwen3vl-4b-q4_k_m"]),
+            Ok(None)
+        );
+        assert!(pick(Some("unknown"), &[]).is_err());
+    }
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn only_the_chosen_model_files_are_listed() {
+        let four = model_pin("qwen3vl-4b-q4_k_m");
+        let (needed, _) = needed_artifacts(
+            &host_with(OsFamily::Linux, false),
+            four,
+            &[Backend::Cpu],
+            &[],
+        );
+        assert_eq!(
+            ids(&needed),
+            ["qwen3vl-4b-q4_k_m", "qwen3vl-4b-mmproj-q8_0"]
+        );
+    }
+
     #[test]
     #[cfg(target_arch = "x86_64")]
     fn a_fresh_windows_gpu_machine_needs_everything_for_windows() {
-        let (needed, note) = needed_artifacts(&host_with(OsFamily::Windows, true), false, &[], &[]);
+        let (needed, note) =
+            needed_artifacts(&host_with(OsFamily::Windows, true), default(), &[], &[]);
         assert_eq!(
             ids(&needed),
             [
-                "bonsai-27b-q1_0",
-                "bonsai-27b-mmproj-q8_0",
+                "qwen3vl-2b-q4_k_m",
+                "qwen3vl-2b-mmproj-q8_0",
                 "prism-b10735-win-cpu-x64",
                 "prism-b10735-win-cuda-13.3-x64",
                 "cudart-win-cuda-13.3-x64"
@@ -467,11 +568,11 @@ mod tests {
     #[test]
     #[cfg(target_arch = "x86_64")]
     fn installed_parts_and_missing_gpus_are_skipped() {
-        let (needed, _) = needed_artifacts(&host_with(OsFamily::Windows, false), true, &[], &[]);
+        let (needed, _) = needed_artifacts(&host_with(OsFamily::Windows, false), None, &[], &[]);
         assert_eq!(ids(&needed), ["prism-b10735-win-cpu-x64"]);
         let (needed, _) = needed_artifacts(
             &host_with(OsFamily::Windows, true),
-            true,
+            None,
             &[Backend::Cpu],
             &[],
         );
@@ -479,15 +580,19 @@ mod tests {
             ids(&needed),
             ["prism-b10735-win-cuda-13.3-x64", "cudart-win-cuda-13.3-x64"]
         );
-        let (needed, note) = needed_artifacts(&host_with(OsFamily::Macos, true), false, &[], &[]);
-        assert_eq!(ids(&needed), ["bonsai-27b-q1_0", "bonsai-27b-mmproj-q8_0"]);
+        let (needed, note) =
+            needed_artifacts(&host_with(OsFamily::Macos, true), default(), &[], &[]);
+        assert_eq!(
+            ids(&needed),
+            ["qwen3vl-2b-q4_k_m", "qwen3vl-2b-mmproj-q8_0"]
+        );
         assert!(note.is_some());
     }
 
     #[test]
     #[cfg(target_arch = "x86_64")]
     fn linux_cuda_is_offered_only_with_the_system_toolkit() {
-        let (needed, note) = needed_artifacts(&host_with(OsFamily::Linux, true), true, &[], &[]);
+        let (needed, note) = needed_artifacts(&host_with(OsFamily::Linux, true), None, &[], &[]);
         assert_eq!(
             ids(&needed),
             [
@@ -498,18 +603,18 @@ mod tests {
         assert!(note.is_none());
         let missing = ["libcublas.so.13".to_owned()];
         let (needed, note) =
-            needed_artifacts(&host_with(OsFamily::Linux, true), true, &[], &missing);
+            needed_artifacts(&host_with(OsFamily::Linux, true), None, &[], &missing);
         assert_eq!(ids(&needed), ["prism-b10735-linux-cpu-x64"]);
         assert!(note.unwrap().contains("libcublas.so.13"));
         // Without an NVIDIA GPU the toolkit does not matter.
-        let (_, note) = needed_artifacts(&host_with(OsFamily::Linux, false), true, &[], &missing);
+        let (_, note) = needed_artifacts(&host_with(OsFamily::Linux, false), None, &[], &missing);
         assert!(note.is_none());
     }
 
     #[test]
     #[cfg(target_arch = "x86_64")]
     fn the_plan_reserves_room_for_extracted_runtimes() {
-        let (needed, _) = needed_artifacts(&host_with(OsFamily::Windows, true), true, &[], &[]);
+        let (needed, _) = needed_artifacts(&host_with(OsFamily::Windows, true), None, &[], &[]);
         let directory = tempfile::tempdir().unwrap();
         let plan = plan_dto(&needed, None, directory.path());
         let total: u64 = needed.iter().map(|artifact| artifact.byte_length).sum();

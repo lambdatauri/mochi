@@ -28,6 +28,8 @@ pub struct InstalledRuntime {
 pub struct InferenceSetup {
     pub model: PathBuf,
     pub projector: PathBuf,
+    /// The `--image-max-tokens` cap for this model.
+    pub image_max_tokens: u32,
     /// The user's preferred backend.
     pub preferred: Backend,
     pub runtimes: Vec<InstalledRuntime>,
@@ -222,6 +224,7 @@ impl InferenceService {
             server: runtime.directory.join(artifacts::server_file_name()),
             model: setup.model.clone(),
             projector: setup.projector.clone(),
+            image_max_tokens: setup.image_max_tokens,
             backend: runtime.backend,
             log_file: server::log_path(&setup.logs_dir, runtime.backend),
             startup_timeout: self.startup_timeout,
@@ -257,6 +260,7 @@ mod tests {
         let setup = InferenceSetup {
             model: "model.gguf".into(),
             projector: "mmproj.gguf".into(),
+            image_max_tokens: 512,
             preferred: Backend::Cuda,
             runtimes: Vec::new(),
             logs_dir: std::env::temp_dir(),
