@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 
 import { ToastProvider } from "../components/Toast";
 import { ThemeProvider } from "../useSettings";
+import { openedInEditorMessage } from "../useOpenInEditor";
 import { OnThisDayView, YEAR_PREVIEW, yearsAgo } from "./OnThisDayView";
 
 const invoke = vi.fn();
@@ -95,4 +96,28 @@ it("opens every photo of one year in the grid", async () => {
   expect(await screen.findByRole("heading", { name: /2024/ })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "← On this day" }));
   expect(await screen.findByRole("region", { name: "2024" })).toBeInTheDocument();
+});
+
+it("opens a photo in Photoshop or PhotoCraft from its right-click menu", async () => {
+  respond({
+    on_this_day: () => ({ month: 11, day: 28, years: [{ year: 2020, assetIds: ["a0", "a1"] }] }),
+    get_pixel_editors: () => ({ photoshop: true, photocraft: true }),
+    open_assets_in_editor: () => ({ opened: 1, skippedRaw: 0, offline: 0, missing: 0, unrepresentable: 0 }),
+  });
+  renderView();
+  const user = userEvent.setup();
+  const [first] = await screen.findAllByRole("button", { name: /Open photo/ });
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("get_pixel_editors", undefined));
+  await user.pointer({ keys: "[MouseRight]", target: first as HTMLElement });
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getByRole("menuitem", { name: "Open in PhotoCraft" })).toBeInTheDocument();
+  await user.click(within(menu).getByRole("menuitem", { name: "Open in Photoshop" }));
+  expect(invoke).toHaveBeenCalledWith("open_assets_in_editor", { ids: ["a0"], editor: "photoshop" });
+  expect(await screen.findByText("Opened 1 image in Photoshop.")).toBeInTheDocument();
+});
+
+it("explains what a pixel editor left out", () => {
+  expect(openedInEditorMessage("photocraft",
+    { opened: 2, skippedRaw: 3, offline: 1, missing: 0, unrepresentable: 0 }))
+    .toBe("Opened 2 images in PhotoCraft. 3 camera RAW files skipped; PhotoCraft cannot open RAW. 1 image not available.");
 });

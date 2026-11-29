@@ -5,7 +5,9 @@ import type { AssetTileDto } from "../bindings/AssetTileDto";
 import type { DayInYearDto } from "../bindings/DayInYearDto";
 import type { OnThisDayDto } from "../bindings/OnThisDayDto";
 import { AssetGrid } from "../components/AssetGrid";
+import { ContextMenu, type ContextMenuItem } from "../components/ContextMenu";
 import { plural } from "../format";
+import { useOpenInEditor } from "../useOpenInEditor";
 import { AssetPanel } from "./AssetPanel";
 
 /** Thumbnails shown per year before "Show all". */
@@ -40,6 +42,8 @@ export function OnThisDayView({ today = () => new Date() }: { today?: () => Date
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState<{ id: string; ids: string[] } | null>(null);
   const [expanded, setExpanded] = useState<DayInYearDto | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+  const openIn = useOpenInEditor();
 
   useEffect(() => {
     let current = true;
@@ -52,7 +56,7 @@ export function OnThisDayView({ today = () => new Date() }: { today?: () => Date
   }, [month, day]);
 
   if (expanded) return <YearDetail year={expanded} label={`${dayLabel(month, day)}, ${expanded.year}`}
-    onBack={() => setExpanded(null)} />;
+    openIn={openIn} onBack={() => setExpanded(null)} />;
 
   const todayDay = now.getDate();
   const years = result?.years ?? [];
@@ -86,7 +90,18 @@ export function OnThisDayView({ today = () => new Date() }: { today?: () => Date
               {year.assetIds.slice(0, YEAR_PREVIEW).map((id) =>
                 <button key={id} type="button" className={active?.id === id ? "day-thumb active" : "day-thumb"}
                   aria-label={`Open photo from ${year.year}`}
-                  onClick={() => setActive({ id, ids: year.assetIds })}>
+                  onClick={() => setActive({ id, ids: year.assetIds })}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    const tile = event.currentTarget.getBoundingClientRect();
+                    const fromKeyboard = event.clientX === 0 && event.clientY === 0;
+                    setMenu({
+                      x: fromKeyboard ? tile.left + tile.width / 2 : event.clientX,
+                      y: fromKeyboard ? tile.top + tile.height / 2 : event.clientY,
+                      items: [{ label: "Open details", onSelect: () => setActive({ id, ids: year.assetIds }) },
+                        ...openIn([id])],
+                    });
+                  }}>
                   <img src={imageUrl("thumb", id)} alt="" loading="lazy" />
                 </button>)}
             </div>
@@ -96,6 +111,7 @@ export function OnThisDayView({ today = () => new Date() }: { today?: () => Date
           </section>)}
         </>}
     </div>
+    {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     {active && <AssetPanel assetId={active.id} version={result} onClose={() => setActive(null)}
       navigation={{ ids: active.ids, total: active.ids.length, hasMore: false, loadMore: () => undefined,
         onOpen: (id) => setActive((current) => current && { ...current, id }) }} />}
@@ -104,7 +120,9 @@ export function OnThisDayView({ today = () => new Date() }: { today?: () => Date
 
 
 /** Every photo of one year's day, in the regular grid. */
-function YearDetail({ year, label, onBack }: { year: DayInYearDto; label: string; onBack: () => void }) {
+function YearDetail({ year, label, openIn, onBack }: {
+  year: DayInYearDto; label: string; openIn: (ids: string[]) => ContextMenuItem[]; onBack: () => void;
+}) {
   const [assets, setAssets] = useState<AssetTileDto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -137,7 +155,9 @@ function YearDetail({ year, label, onBack }: { year: DayInYearDto; label: string
       </div></header>
       {error && <p role="alert" className="notice">{error}</p>}
       <AssetGrid assets={assets} total={year.assetIds.length} hasMore={hasMore} loadMore={loadMore}
-        activeId={activeId} onOpen={setActiveId} empty={<p className="muted">No photos.</p>} />
+        activeId={activeId} onOpen={setActiveId} empty={<p className="muted">No photos.</p>}
+        contextMenu={(asset) => [{ label: "Open details", onSelect: () => setActiveId(asset.id) },
+          ...openIn([asset.id])]} />
     </div>
     {activeId && <AssetPanel assetId={activeId} version={year} onClose={() => setActiveId(null)}
       navigation={{ ids: assets.map((asset) => asset.id), total: year.assetIds.length, hasMore, loadMore,

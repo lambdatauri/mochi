@@ -10,6 +10,7 @@ pub mod analysis;
 mod animal_pack;
 mod commands;
 mod duplicates;
+mod editors;
 mod hashing;
 pub mod ipc;
 mod legacy_folders;

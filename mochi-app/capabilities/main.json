@@ -32,6 +32,8 @@
     "allow-get-sequence",
     "allow-list-assets-by-id",
     "allow-on-this-day",
+    "allow-get-pixel-editors",
+    "allow-open-assets-in-editor",
     "allow-create-group",
     "allow-rename-group",
     "allow-delete-group",

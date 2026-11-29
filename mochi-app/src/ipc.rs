@@ -1664,6 +1664,34 @@ dto! {
 }
 
 dto! {
+    /// Pixel editors installed here (ADR 0039).
+    pub struct PixelEditorsDto {
+        pub photoshop: bool,
+        pub photocraft: bool,
+    }
+}
+
+dto! {
+    /// Images opened in a pixel editor. Images left out are counted.
+    pub struct OpenedInEditorDto {
+        #[ts(type = "number")]
+        pub opened: u64,
+        /// Camera RAW files the editor cannot open.
+        #[ts(type = "number")]
+        pub skipped_raw: u64,
+        /// Images whose copies are all in offline folders.
+        #[ts(type = "number")]
+        pub offline: u64,
+        /// Images with no file left.
+        #[ts(type = "number")]
+        pub missing: u64,
+        /// Images whose path cannot be named on this system.
+        #[ts(type = "number")]
+        pub unrepresentable: u64,
+    }
+}
+
+dto! {
     /// A group added to LightCraft. Images left out are counted.
     pub struct OpenedInLightcraftDto {
         /// Photos LightCraft added in place.

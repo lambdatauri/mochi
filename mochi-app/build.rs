@@ -32,6 +32,8 @@ const COMMANDS: &[&str] = &[
     "get_sequence",
     "list_assets_by_id",
     "on_this_day",
+    "get_pixel_editors",
+    "open_assets_in_editor",
     "list_jobs",
     "get_settings",
     "update_settings",
