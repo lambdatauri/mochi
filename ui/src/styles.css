@@ -171,6 +171,11 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .hash { font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 20px; }
 .settings-section { padding: 18px 0 24px; border-bottom: 1px solid var(--line); }
 .settings-section h2 { margin-top: 0; }
+.settings-section h3 { margin: 18px 0 6px; font-size: 1rem; }
+.about-section p { max-width: 68ch; }
+.about-brand { display: flex; align-items: flex-start; gap: 14px; }
+.about-brand p { margin-top: 0; }
+.about-mark { width: 56px; height: 56px; flex: none; }
 .theme-segments { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .theme-segment { position: relative; cursor: pointer; }
 .theme-segment input { position: absolute; opacity: 0; }

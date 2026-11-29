@@ -41,8 +41,8 @@ pub use ai::{
 mod annotations;
 mod settings;
 pub use settings::{
-    BackendPreference, LightroomWine, MovedModelProfile, Settings, SettingsPatch, StorageKind,
-    Theme,
+    BackendPreference, Language, LightroomWine, MovedModelProfile, Settings, SettingsPatch,
+    StorageKind, Theme,
 };
 mod groups;
 pub use groups::{

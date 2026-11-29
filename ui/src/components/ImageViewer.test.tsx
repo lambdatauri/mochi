@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
+import { applyLanguage } from "../i18n";
 import { ImageViewer } from "./ImageViewer";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -58,4 +59,11 @@ it("closes with Escape, the close button, or a click outside the image", async (
   fireEvent.click(screen.getByRole("img"));
   expect(onClose).toHaveBeenCalledTimes(3);
   document.removeEventListener("keydown", behind);
+});
+
+it("renders the viewer controls and position in Spanish", () => {
+  applyLanguage("es");
+  render(<Harness pages={[["a", "b"]]} />);
+  expect(screen.getByRole("button", { name: "Cerrar imagen" })).toBeInTheDocument();
+  expect(screen.getByText("a.arw · 1 de 2")).toBeInTheDocument();
 });

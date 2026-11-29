@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 
+import { applyLanguage } from "../i18n";
 import { openedInLightcraftMessage } from "./lightcraft";
 
 const nothingLeftOut = {
@@ -16,4 +17,10 @@ it("says what LightCraft added and what was left out", () => {
     .toBe("Nothing new was added to LightCraft. Left out: 1 image no longer on disk.");
   expect(openedInLightcraftMessage({ ...nothingLeftOut, added: 5, alreadyThere: 0, cancelled: true }))
     .toBe("Stopped. LightCraft album updated: added 5 images.");
+});
+
+it("reports the handoff result in Spanish", () => {
+  applyLanguage("es");
+  expect(openedInLightcraftMessage({ ...nothingLeftOut, added: 3, alreadyThere: 0 }))
+    .toBe("Álbum de LightCraft actualizado: se agregaron 3 imágenes.");
 });

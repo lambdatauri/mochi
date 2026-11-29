@@ -2,6 +2,32 @@
 
 import type { HashingSpeedDto } from "./bindings/HashingSpeedDto";
 import type { IndexingProgressDto } from "./bindings/IndexingProgressDto";
+import { activeLanguage, defineMessages, LOCALES } from "./i18n";
+
+const messages = defineMessages({
+  en: {
+    days: (days: number) => `${days} days`,
+    justNow: "just now",
+    ago: (duration: string) => `${duration} ago`,
+    scanning: "Scanning…",
+    indexed: (hashed: string, total: string, percent: number) => `${hashed} of ${total} files indexed (${percent}%)`,
+    left: (bytes: string) => `${bytes} left`,
+    lessThanMinuteLeft: "less than a minute left",
+    aboutLeft: (duration: string) => `about ${duration} left`,
+  },
+  es: {
+    days: (days: number) => `${days} días`,
+    justNow: "justo ahora",
+    ago: (duration: string) => `hace ${duration}`,
+    scanning: "Buscando archivos…",
+    indexed: (hashed: string, total: string, percent: number) => `${hashed} de ${total} archivos indexados (${percent}%)`,
+    left: (bytes: string) => `faltan ${bytes}`,
+    lessThanMinuteLeft: "falta menos de un minuto",
+    aboutLeft: (duration: string) => `faltan unos ${duration}`,
+  },
+});
+
+const t = () => messages[activeLanguage()];
 
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
 
@@ -13,18 +39,27 @@ export function formatBytes(bytes: number): string {
     unit += 1;
   }
   const digits = unit === 0 || value >= 100 ? 0 : 1;
-  return `${value.toFixed(digits)} ${UNITS[unit]}`;
+  const number = value.toLocaleString(LOCALES[activeLanguage()], {
+    minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false,
+  });
+  return `${number} ${UNITS[unit]}`;
 }
 
 export function formatCount(value: number): string {
-  return value.toLocaleString("en-US");
+  return value.toLocaleString(LOCALES[activeLanguage()]);
 }
 
-const compactCount = new Intl.NumberFormat("en-US", { notation: "compact" });
+const compactCounts = new Map<string, Intl.NumberFormat>();
 
 /** A short count such as "123K" for tight spaces. */
 export function formatCompactCount(value: number): string {
-  return compactCount.format(value);
+  const locale = LOCALES[activeLanguage()];
+  let format = compactCounts.get(locale);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(locale, { notation: "compact" });
+    compactCounts.set(locale, format);
+  }
+  return format.format(value);
 }
 
 export function formatShutter(seconds: number | null): string | null {
@@ -52,6 +87,7 @@ export function formatCaptureTime(seconds: number | null): string | null {
   );
 }
 
+/** A count and noun, such as "3 images". Callers pass words in the current language. */
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${formatCount(count)} ${count === 1 ? one : many}`;
 }
@@ -63,15 +99,15 @@ export function formatDuration(seconds: number): string {
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
-  return `${Math.round(hours / 24)} days`;
+  return t().days(Math.round(hours / 24));
 }
 
 /** Time since an ISO timestamp, such as "5 min ago". */
 export function formatAgo(iso: string, now = Date.now()): string {
   const seconds = (now - Date.parse(iso)) / 1000;
   if (!Number.isFinite(seconds)) return "";
-  if (seconds < 45) return "just now";
-  return `${formatDuration(seconds)} ago`;
+  if (seconds < 45) return t().justNow;
+  return t().ago(formatDuration(seconds));
 }
 
 /** Time elapsed since an ISO timestamp, such as "3 min". */
@@ -101,9 +137,8 @@ export function indexingPercent(progress: IndexingProgressDto): number {
 
 /** "120 of 400 files indexed (30%)", or "Scanning…" before any file is found. */
 export function formatIndexing(progress: IndexingProgressDto): string {
-  if (progress.total === 0) return "Scanning…";
-  return `${formatCount(progress.hashed)} of ${formatCount(progress.total)} files indexed ` +
-    `(${indexingPercent(progress)}%)`;
+  if (progress.total === 0) return t().scanning;
+  return t().indexed(formatCount(progress.hashed), formatCount(progress.total), indexingPercent(progress));
 }
 
 /** "85 MB/s · 28 GB left · about 12 min left"; parts not yet known are left out. */
@@ -111,10 +146,10 @@ export function formatHashing(speed: HashingSpeedDto | null, progress: IndexingP
   const parts = [
     speed === null ? null : `${formatBytes(speed.bytesPerSecond)}/s`,
     progress.remainingBytes == null || progress.remainingBytes === 0
-      ? null : `${formatBytes(progress.remainingBytes)} left`,
+      ? null : t().left(formatBytes(progress.remainingBytes)),
     speed?.secondsLeft == null ? null
-      : speed.secondsLeft < 60 ? "less than a minute left"
-      : `about ${formatDuration(speed.secondsLeft)} left`,
+      : speed.secondsLeft < 60 ? t().lessThanMinuteLeft
+      : t().aboutLeft(formatDuration(speed.secondsLeft)),
   ].filter((part) => part !== null);
   return parts.length === 0 ? null : parts.join(" · ");
 }

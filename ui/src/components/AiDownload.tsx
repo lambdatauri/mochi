@@ -5,16 +5,65 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { api, errorMessage, onAiDownloadProgress } from "../api";
 import type { AiDownloadStatusDto } from "../bindings/AiDownloadStatusDto";
 import type { DownloadPlanDto } from "../bindings/DownloadPlanDto";
-import { formatBytes } from "../format";
+import { formatBytes, formatCount } from "../format";
+import { defineMessages, useMessages } from "../i18n";
 import { Dialog } from "./Dialog";
 import { useToast } from "./Toast";
 
-const PURPOSES: Record<string, string> = { model: "AI model", cpu: "CPU runtime", cuda: "GPU runtime" };
-const STAGES: Record<string, string> = {
-  downloading: "Downloading",
-  verifying: "Checking",
-  installing: "Setting up",
-};
+const messages = defineMessages({
+  en: {
+    title: "Download and set up AI",
+    startingDownload: "Starting download",
+    ready: "Everything this computer can use is already set up.",
+    close: "Close",
+    download: "Download",
+    destination: "Saved to",
+    free: "Free space",
+    unknown: "Unknown",
+    cancel: "Cancel",
+    starting: "Starting…",
+    working: "Working",
+    cancelling: "Cancelling…",
+    currentFile: "Current file",
+    itemDetail: (purpose: string, size: string, source: string) => ` · ${purpose} · ${size} from ${source}`,
+    downloadSize: (size: string, hosts: string[]) => `${size}${hosts.length > 0 ? ` from ${hosts.join(" and ")}` : ""}`,
+    spaceNeeded: (size: string) => ` · about ${size} is needed`,
+    downloadButton: (size: string) => `Download ${size}`,
+    stage: (label: string, description: string) => `${label}: ${description}`,
+    progress: (done: string, total: string, percent: string) => `${done} of ${total} · ${percent}%`,
+    intro: "Mochi will download these pinned files, check each against its expected checksum, and set them "
+      + "up. Your photos are never uploaded.",
+    purposes: { model: "AI model", cpu: "CPU runtime", cuda: "GPU runtime" },
+    stages: { downloading: "Downloading", verifying: "Checking", installing: "Setting up" },
+  },
+  es: {
+    title: "Descargar y configurar la IA",
+    startingDownload: "Iniciando la descarga",
+    ready: "Ya está configurado todo lo que esta computadora puede usar.",
+    close: "Cerrar",
+    download: "Descarga",
+    destination: "Destino",
+    free: "Espacio libre",
+    unknown: "Desconocido",
+    cancel: "Cancelar",
+    starting: "Iniciando…",
+    working: "En curso",
+    cancelling: "Cancelando…",
+    currentFile: "Archivo actual",
+    itemDetail: (purpose: string, size: string, source: string) => ` · ${purpose} · ${size} desde ${source}`,
+    downloadSize: (size: string, hosts: string[]) => `${size}${hosts.length > 0 ? ` desde ${hosts.join(", ")}` : ""}`,
+    spaceNeeded: (size: string) => ` · se necesitan unos ${size}`,
+    downloadButton: (size: string) => `Descargar ${size}`,
+    stage: (label: string, description: string) => `${label}: ${description}`,
+    progress: (done: string, total: string, percent: string) => `${done} de ${total} · ${percent}%`,
+    intro: "Mochi descargará estas versiones de los archivos, comprobará sus sumas de verificación "
+      + "y los configurará. Tus fotos se quedan en esta computadora.",
+    purposes: {
+      model: "Modelo de IA", cpu: "Entorno de ejecución para CPU", cuda: "Entorno de ejecución para GPU",
+    },
+    stages: { downloading: "Descargando", verifying: "Verificando", installing: "Configurando" },
+  },
+});
 
 export type AiDownload = {
   status: AiDownloadStatusDto | null;
@@ -43,18 +92,19 @@ export type DownloadSource = {
 
 /** Mochi downloads, verifies, and sets up the pinned AI files after approval. */
 export function useAiDownload(onFinished: () => void): ModelDownload {
+  const t = useMessages(messages);
   // The model the next review is for; `null` means the default setup.
   const profile = useRef<string | null>(null);
   const source = useMemo<DownloadSource>(() => ({
-    title: "Download and set up AI",
-    intro: "Mochi will download these pinned files, check each against its expected checksum, and set them up. Your photos are never uploaded.",
+    title: t.title,
+    intro: t.intro,
     allOrNothing: false,
     plan: () => api.downloadPlan(profile.current),
     status: api.downloadStatus,
     start: (artifactIds) => api.startAiDownload(artifactIds, profile.current),
     cancel: api.cancelAiDownload,
     onProgress: onAiDownloadProgress,
-  }), []);
+  }), [t]);
   const download = useDownload(source, onFinished);
   return {
     ...download,
@@ -65,6 +115,8 @@ export function useAiDownload(onFinished: () => void): ModelDownload {
 
 /** Review, approve, and follow the download of `source`'s pinned files. */
 export function useDownload(source: DownloadSource, onFinished: () => void): AiDownload {
+  const t = useMessages(messages);
+  const purposes: Record<string, string> = t.purposes;
   const { showToast } = useToast();
   const [status, setStatus] = useState<AiDownloadStatusDto | null>(null);
   const [plan, setPlan] = useState<DownloadPlanDto | null>(null);
@@ -105,7 +157,7 @@ export function useDownload(source: DownloadSource, onFinished: () => void): AiD
     setError(null);
     try {
       await source.start(plan.items.filter((item) => chosen.has(item.artifactId)).map((item) => item.artifactId));
-      setStatus({ running: true, artifactId: null, description: "Starting download", stage: "downloading",
+      setStatus({ running: true, artifactId: null, description: t.startingDownload, stage: "downloading",
         done: 0, total: 0, overallDone: 0, overallTotal: 0, message: null, result: null });
       setPlan(null);
     } catch (reason) {
@@ -122,8 +174,8 @@ export function useDownload(source: DownloadSource, onFinished: () => void): AiD
   const dialog = plan && (
     <Dialog title={source.title} onClose={() => { if (!pending) setPlan(null); }}>
       {plan.items.length === 0 ? <>
-        <p>Everything this computer can use is already set up.</p>
-        <div className="dialog-actions"><button type="button" onClick={() => setPlan(null)}>Close</button></div>
+        <p>{t.ready}</p>
+        <div className="dialog-actions"><button type="button" onClick={() => setPlan(null)}>{t.close}</button></div>
       </> : <>
         <p>{source.intro}</p>
         <ul className="download-list">
@@ -136,25 +188,28 @@ export function useDownload(source: DownloadSource, onFinished: () => void): AiD
                 return next;
               })} />
               <span><strong>{item.description}</strong>
-                <span className="muted"> · {PURPOSES[item.purpose] ?? item.purpose} · {formatBytes(item.sizeBytes)} from {item.source}</span></span>
+                <span className="muted">
+                  {t.itemDetail(purposes[item.purpose] ?? item.purpose, formatBytes(item.sizeBytes), item.source)}
+                </span>
+              </span>
             </label>
           </li>)}
         </ul>
         <dl className="facts">
-          <dt>Download</dt><dd>{formatBytes(selectedBytes)}{hosts.length > 0 && ` from ${hosts.join(" and ")}`}</dd>
-          <dt>Saved to</dt><dd className="location-path">{plan.destination}</dd>
-          <dt>Free space</dt><dd className={plan.enoughSpace ? "" : "warn"}>
-            {plan.freeBytes === null ? "Unknown" : formatBytes(plan.freeBytes)}
-            {!plan.enoughSpace && ` · about ${formatBytes(plan.requiredBytes)} is needed`}
+          <dt>{t.download}</dt><dd>{t.downloadSize(formatBytes(selectedBytes), hosts)}</dd>
+          <dt>{t.destination}</dt><dd className="location-path">{plan.destination}</dd>
+          <dt>{t.free}</dt><dd className={plan.enoughSpace ? "" : "warn"}>
+            {plan.freeBytes === null ? t.unknown : formatBytes(plan.freeBytes)}
+            {!plan.enoughSpace && t.spaceNeeded(formatBytes(plan.requiredBytes))}
           </dd>
         </dl>
         {plan.note !== null && <p className="muted small">{plan.note}</p>}
         {error !== null && <p className="form-error" role="alert">{error}</p>}
         <div className="dialog-actions">
-          <button type="button" onClick={() => setPlan(null)} disabled={pending}>Cancel</button>
+          <button type="button" onClick={() => setPlan(null)} disabled={pending}>{t.cancel}</button>
           <button type="button" className="primary" disabled={pending || selected.length === 0 || !plan.enoughSpace}
             onClick={() => void start()}>
-            {pending ? "Starting…" : `Download ${formatBytes(selectedBytes)}`}
+            {pending ? t.starting : t.downloadButton(formatBytes(selectedBytes))}
           </button>
         </div>
       </>}
@@ -177,20 +232,24 @@ function RunningDownload({ status, onCancel }: {
   status: AiDownloadStatusDto;
   onCancel: () => Promise<unknown>;
 }) {
+  const t = useMessages(messages);
+  const stages: Record<string, string> = t.stages;
   const [cancelling, setCancelling] = useState(false);
   const overall = status.overallTotal > 0 ? status.overallDone / status.overallTotal : 0;
   return (
     <div className="download-progress" aria-live="polite">
       <div className="download-progress-header">
-        <strong>{STAGES[status.stage] ?? "Working"}: {status.description}</strong>
+        <strong>{t.stage(stages[status.stage] ?? t.working, status.description)}</strong>
         <button type="button" disabled={cancelling} onClick={() => {
           setCancelling(true);
           void onCancel();
-        }}>{cancelling ? "Cancelling…" : "Cancel"}</button>
+        }}>{cancelling ? t.cancelling : t.cancel}</button>
       </div>
-      {status.total > 0 && <progress aria-label="Current file" max={status.total} value={status.done} />}
+      {status.total > 0 && <progress aria-label={t.currentFile} max={status.total} value={status.done} />}
       <span className="muted small">
-        {status.overallTotal > 0 && `${formatBytes(status.overallDone)} of ${formatBytes(status.overallTotal)} · ${Math.floor(overall * 100)}%`}
+        {status.overallTotal > 0 && t.progress(
+          formatBytes(status.overallDone), formatBytes(status.overallTotal), formatCount(Math.floor(overall * 100))
+        )}
       </span>
     </div>
   );

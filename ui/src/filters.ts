@@ -1,6 +1,20 @@
 import type { LibraryFacetsDto } from "./bindings/LibraryFacetsDto";
 import type { LibraryFilterDto } from "./bindings/LibraryFilterDto";
 import type { MediaKindDto } from "./bindings/MediaKindDto";
+import { activeLanguage, defineMessages } from "./i18n";
+
+const messages = defineMessages({
+  en: {
+    orphans: "Including orphaned files",
+    search: (query: string) => `Search: ${query}`,
+    group: (name: string) => `Group: ${name}`,
+  },
+  es: {
+    orphans: "Incluye archivos huérfanos",
+    search: (query: string) => `Búsqueda: ${query}`,
+    group: (name: string) => `Grupo: ${name}`,
+  },
+});
 
 export type FilterField = Exclude<keyof LibraryFilterDto, "kind" | "query" | "groupId" | "includeOrphaned">;
 /** No filter within a library section; `null` spans every section (ADR 0034). */
@@ -27,11 +41,12 @@ export type FilterChip = {
 
 export function filterChips(filter: LibraryFilterDto, facets: LibraryFacetsDto | null,
   groupName?: string): FilterChip[] {
+  const t = messages[activeLanguage()];
   const chips: FilterChip[] = [];
-  if (filter.query) chips.push({ key: "query", label: `Search: ${filter.query}`, field: "query", value: filter.query });
-  if (filter.includeOrphaned) chips.push({ key: "includeOrphaned", label: "Including orphaned files",
+  if (filter.query) chips.push({ key: "query", label: t.search(filter.query), field: "query", value: filter.query });
+  if (filter.includeOrphaned) chips.push({ key: "includeOrphaned", label: t.orphans,
     field: "includeOrphaned", value: "true" });
-  if (filter.groupId) chips.push({ key: "groupId", label: `Group: ${groupName ?? filter.groupId}`, field: "groupId", value: filter.groupId });
+  if (filter.groupId) chips.push({ key: "groupId", label: t.group(groupName ?? filter.groupId), field: "groupId", value: filter.groupId });
   const facetKeys: Record<FilterField, Exclude<keyof LibraryFacetsDto, "stale">> = {
     years: "years", months: "months", cameraModels: "cameraModels", lenses: "lenses",
     iso: "iso", apertures: "apertures", focalLengths: "focalLengths",

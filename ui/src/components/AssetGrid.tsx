@@ -7,6 +7,24 @@ import type { AssetTileDto } from "../bindings/AssetTileDto";
 import { TILE_SIZE } from "../layout";
 import { marqueeSelection, rectFrom, tilesInRect, type Point, type Rect } from "../marquee";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
+import { defineMessages, useMessages } from "../i18n";
+
+const messages = defineMessages({
+  en: {
+    noPreview: "No preview",
+    orphanedTitle: "The original folder is no longer available",
+    orphaned: "orphaned",
+    offline: "offline",
+    select: (name: string) => `Select ${name}`,
+  },
+  es: {
+    noPreview: "Sin vista previa",
+    orphanedTitle: "La carpeta original ya no está disponible",
+    orphaned: "huérfana",
+    offline: "sin conexión",
+    select: (name: string) => `Seleccionar ${name}`,
+  },
+});
 
 const GAP = 8;
 /** Caption row height under each tile image. */
@@ -72,6 +90,7 @@ function Tile({ asset, active, selected, showSelection, onOpen, onToggleSelect, 
   onContextMenu?: ((asset: AssetTileDto, event: MouseEvent<HTMLDivElement>) => void) | undefined;
 }) {
   const className = ["tile", active && "selected", selected && "checked"].filter(Boolean).join(" ");
+  const t = useMessages(messages);
   return (
     <div className={className} title={asset.displayPath}
       onContextMenu={onContextMenu && ((event) => onContextMenu(asset, event))}
@@ -83,7 +102,7 @@ function Tile({ asset, active, selected, showSelection, onOpen, onToggleSelect, 
       }}>
       {onToggleSelect && (
         <input className={showSelection ? "tile-check visible" : "tile-check"}
-          type="checkbox" aria-label={`Select ${asset.name}`} checked={selected}
+          type="checkbox" aria-label={t.select(asset.name)} checked={selected}
           onChange={() => undefined}
           onClick={(event) => onToggleSelect(asset.id, { shiftKey: event.shiftKey })} />
       )}
@@ -92,14 +111,14 @@ function Tile({ asset, active, selected, showSelection, onOpen, onToggleSelect, 
           {asset.preview === "ready" ? (
             <img src={imageUrl("thumb", asset.id)} alt="" loading="lazy" decoding="async" draggable={false} />
           ) : (
-            <span className="tile-placeholder">{asset.preview === "failed" ? "No preview" : "…"}</span>
+            <span className="tile-placeholder">{asset.preview === "failed" ? t.noPreview : "…"}</span>
           )}
         </div>
         <div className="tile-caption">
           <span className="tile-name">{asset.name}</span>
           {asset.fileCopies > 1 && <span className="badge">×{asset.fileCopies}</span>}
-          {asset.orphaned ? <span className="badge offline" title="The original folder is no longer available">orphaned</span>
-            : !asset.online && <span className="badge offline">offline</span>}
+          {asset.orphaned ? <span className="badge offline" title={t.orphanedTitle}>{t.orphaned}</span>
+            : !asset.online && <span className="badge offline">{t.offline}</span>}
         </div>
       </button>
     </div>

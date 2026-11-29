@@ -3,6 +3,28 @@ import { createPortal } from "react-dom";
 
 import { imageUrl } from "../api";
 import { formatCount } from "../format";
+import { defineMessages, useMessages } from "../i18n";
+
+const messages = defineMessages({
+  en: {
+    image: "Image",
+    close: "Close image",
+    previous: "Previous image",
+    next: "Next image",
+    unavailable: "No preview is available for this image.",
+    preview: "Preview",
+    position: (current: string, total: string) => `${current} of ${total}`,
+  },
+  es: {
+    image: "Imagen",
+    close: "Cerrar imagen",
+    previous: "Imagen anterior",
+    next: "Imagen siguiente",
+    unavailable: "La vista previa de esta imagen no está disponible.",
+    preview: "Vista previa",
+    position: (current: string, total: string) => `${current} de ${total}`,
+  },
+});
 
 /** The images around the open one, in the order the current view shows them. */
 export interface ViewerNavigation {
@@ -28,6 +50,7 @@ export function ImageViewer({ assetId, title, navigation, onClose }: {
   onClose: () => void;
 }) {
   const closeButton = useRef<HTMLButtonElement>(null);
+  const t = useMessages(messages);
   const [failed, setFailed] = useState<string | null>(null);
   // The image Next was pressed on when it had to load more first.
   const [waitingFrom, setWaitingFrom] = useState<string | null>(null);
@@ -94,24 +117,24 @@ export function ImageViewer({ assetId, title, navigation, onClose }: {
 
   const total = navigation?.total ?? (navigation?.hasMore ? null : ids.length);
   const position = index < 0 ? null
-    : `${formatCount(index + 1)} of ${total === null ? `${formatCount(ids.length)}+` : formatCount(total)}`;
+    : t.position(formatCount(index + 1), total === null ? `${formatCount(ids.length)}+` : formatCount(total));
 
   return createPortal(
     <div className="viewer-backdrop" onClick={(event) => {
       if (event.target === event.currentTarget) onClose();
     }}>
-      <div className="viewer" role="dialog" aria-modal="true" aria-label={title ?? "Image"}
+      <div className="viewer" role="dialog" aria-modal="true" aria-label={title ?? t.image}
         onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-        <button type="button" className="viewer-close" ref={closeButton} aria-label="Close image"
+        <button type="button" className="viewer-close" ref={closeButton} aria-label={t.close}
           onClick={onClose}>×</button>
         {navigation !== undefined && <button type="button" className="viewer-nav viewer-previous"
-          aria-label="Previous image" disabled={previous === undefined} onClick={goPrevious}>‹</button>}
+          aria-label={t.previous} disabled={previous === undefined} onClick={goPrevious}>‹</button>}
         {failed === assetId
-          ? <p className="viewer-message">No preview is available for this image.</p>
+          ? <p className="viewer-message">{t.unavailable}</p>
           : <img className="viewer-image" key={assetId} src={imageUrl("preview", assetId)}
-            alt={title ?? "Preview"} onError={() => setFailed(assetId)} />}
+            alt={title ?? t.preview} onError={() => setFailed(assetId)} />}
         {navigation !== undefined && <button type="button" className="viewer-nav viewer-next"
-          aria-label="Next image" disabled={next === undefined && !canLoadMore} onClick={goNext}>
+          aria-label={t.next} disabled={next === undefined && !canLoadMore} onClick={goNext}>
           {loading ? "…" : "›"}
         </button>}
         <p className="viewer-caption">

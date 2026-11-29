@@ -54,6 +54,16 @@ import type { StorageMoveStatusDto } from "./bindings/StorageMoveStatusDto";
 import type { SystemAccentDto } from "./bindings/SystemAccentDto";
 import type { SystemCapabilitiesDto } from "./bindings/SystemCapabilitiesDto";
 import type { SettingsDto } from "./types/settings";
+import { activeLanguage, defineMessages } from "./i18n";
+
+const messages = defineMessages({
+  en: {
+    unexpected: "Something went wrong.",
+  },
+  es: {
+    unexpected: "Ocurrió un error.",
+  },
+});
 
 export const PAGE_SIZE = 200;
 
@@ -117,6 +127,8 @@ export const api = {
   onThisDay: (month: number, day: number) => invoke<OnThisDayDto>("on_this_day", { month, day }),
   getSettings: () => invoke<SettingsDto>("get_settings"),
   updateSettings: (settings: SettingsDto) => invoke<SettingsDto>("update_settings", { settings }),
+  /** Open the author's Ko-fi page in the default browser; Rust holds the address. */
+  openSupportPage: () => invoke<null>("open_support_page"),
   hashingSettings: () => invoke<HashingSettingsDto>("get_hashing_settings"),
   /** `null` sizes hashing for this computer. */
   setHashStreams: (streams: number | null) => invoke<HashingSettingsDto>("set_hash_streams", { streams }),
@@ -205,7 +217,7 @@ export const onFacetsReady = (callback: () => void): Promise<UnlistenFn> =>
   listen("facets-ready", () => callback());
 
 export const errorMessage = (error: unknown): string =>
-  typeof error === "string" ? error : "Something went wrong.";
+  typeof error === "string" ? error : messages[activeLanguage()].unexpected;
 
 export const onAiDownloadProgress = (
   callback: (status: AiDownloadStatusDto) => void,

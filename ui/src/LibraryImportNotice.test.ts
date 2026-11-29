@@ -1,3 +1,4 @@
+import { applyLanguage } from "./i18n";
 import { libraryImportedMessage } from "./LibraryImportNotice";
 
 const imported = { failed: false, folders: 2, otherSystem: true, unconvertiblePaths: 0, missingPreviews: 0 };
@@ -11,4 +12,10 @@ it("tells what to do after an import from another system", () => {
     + " 1 file cannot be named on this system and will show as missing.");
   expect(libraryImportedMessage({ ...imported, failed: true })).toBe(
     "The library could not be imported. Your previous library is still in use.");
+});
+
+it("explains a library import in Spanish", () => {
+  applyLanguage("es");
+  expect(libraryImportedMessage({ ...imported, missingPreviews: 2 })).toContain(
+    "Las vistas previas de 2 imágenes se regeneran al escanear las carpetas.");
 });

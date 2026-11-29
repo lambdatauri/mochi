@@ -13,6 +13,16 @@ pub enum Theme {
     Dark,
 }
 
+/// The interface language; `System` follows the operating system.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    System,
+    En,
+    Es,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BackendPreference {
@@ -24,6 +34,7 @@ pub enum BackendPreference {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Settings {
     pub theme: Theme,
+    pub language: Language,
     pub backend: BackendPreference,
     pub active_model_profile: Option<String>,
     pub analysis_paused: bool,
@@ -35,6 +46,7 @@ pub struct Settings {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SettingsPatch {
     pub theme: Option<Theme>,
+    pub language: Option<Language>,
     pub backend: Option<BackendPreference>,
     pub active_model_profile: Option<Option<String>>,
     pub analysis_paused: Option<bool>,
@@ -124,6 +136,7 @@ fn setting<T: serde::de::DeserializeOwned>(
 pub(crate) fn read_settings(connection: &Connection) -> Result<Settings, DbError> {
     Ok(Settings {
         theme: setting(connection, "theme", Theme::System)?,
+        language: setting(connection, "language", Language::System)?,
         backend: setting(connection, "backend", BackendPreference::Cpu)?,
         active_model_profile: setting(connection, "active_model_profile", None::<String>)?,
         analysis_paused: setting(connection, "analysis_paused", false)?,
@@ -144,6 +157,9 @@ impl Database {
         };
         if let Some(value) = patch.theme {
             put("theme", serde_json::to_value(value)?)?;
+        }
+        if let Some(value) = patch.language {
+            put("language", serde_json::to_value(value)?)?;
         }
         if let Some(value) = patch.backend {
             put("backend", serde_json::to_value(value)?)?;
@@ -340,6 +356,7 @@ mod tests {
         assert_eq!(db.settings().unwrap(), Settings::default());
         db.update_settings(SettingsPatch {
             theme: Some(Theme::Dark),
+            language: Some(Language::Es),
             backend: Some(BackendPreference::Cuda),
             active_model_profile: Some(Some("bonsai".into())),
             analysis_paused: Some(true),
@@ -350,6 +367,7 @@ mod tests {
             db.settings().unwrap(),
             Settings {
                 theme: Theme::Dark,
+                language: Language::Es,
                 backend: BackendPreference::Cuda,
                 active_model_profile: Some("bonsai".into()),
                 analysis_paused: true,
@@ -369,6 +387,13 @@ mod tests {
             )
             .unwrap();
         assert_eq!(db.settings().unwrap().theme, Theme::System);
+        db.connection
+            .execute(
+                "UPDATE settings SET value = '\"fr\"' WHERE key = 'language'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(db.settings().unwrap().language, Language::System);
     }
 
     fn profile(db: &mut Database, id: &str, model: &[u8]) {
