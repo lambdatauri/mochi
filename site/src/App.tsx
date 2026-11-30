@@ -21,7 +21,7 @@ const OS_LABEL: Record<Os, string> = { windows: "Windows", macos: "macOS", linux
 const OS_REQUIREMENT: Record<Os, string> = {
   windows: "Windows 11 x64 · per-user install",
   macos: "Apple silicon and Intel",
-  linux: "x64 AppImage",
+  linux: "x64 AppImage · Ubuntu 22.04 or newer (glibc 2.35+)",
 };
 
 export function App() {

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "externalBin": [
+      "binaries/mochi-preview-worker",
+      "binaries/mochi-vision-worker"
+    ],
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false,
+        "files": {
+          "/usr/share/doc/mochi/LICENSE": "../LICENSE",
+          "/usr/share/doc/mochi/NOTICE": "../NOTICE",
+          "/usr/share/doc/mochi/THIRD-PARTY-NOTICES.md": "../THIRD-PARTY-NOTICES.md",
+          "/usr/share/doc/mochi/libraw/LICENSE.CDDL": "../mochi-preview-worker/libraw/LICENSE.CDDL",
+          "/usr/share/doc/mochi/libraw/COPYRIGHT": "../mochi-preview-worker/libraw/COPYRIGHT"
+        }
+      }
+    }
+  }
+}

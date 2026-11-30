@@ -1,0 +1,66 @@
+# Build the Linux x64 AppImage in an Ubuntu 22.04 container on the shared
+# self-hosted Linux runner and attach it to a draft prerelease, like the
+# Windows installer workflow. Manual only.
+name: Linux AppImage
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    name: AppImage (Linux x64)
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Build the AppImage
+        run: bash scripts/build-linux-appimage.sh
+
+      # A draft release creates no tag until it is published. Uses only the
+      # Python standard library: the self-hosted runner may not have gh.
+      - name: Attach to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python3 {0}
+        run: |
+          import glob, json, os, urllib.parse, urllib.request
+
+          api = os.environ["GITHUB_API_URL"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          run_number = os.environ["GITHUB_RUN_NUMBER"]
+          headers = {
+              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+              "Accept": "application/vnd.github+json",
+          }
+
+          def call(url, data, content_type):
+              request = urllib.request.Request(url, data=data, method="POST",
+                                               headers={**headers, "Content-Type": content_type})
+              with urllib.request.urlopen(request) as response:
+                  return json.load(response)
+
+          appimage = max(glob.glob("target/linux-appimage/release/bundle/appimage/*.AppImage"),
+                         key=os.path.getmtime)
+          release = call(f"{api}/repos/{repo}/releases", json.dumps({
+              "tag_name": f"linux-build-{run_number}",
+              "target_commitish": sha,
+              "name": f"Linux build {run_number} ({sha[:7]})",
+              "body": (f"Unsigned x64 AppImage built on Ubuntu 22.04 from {sha} by run "
+                       f"{os.environ['GITHUB_RUN_ID']}. Needs glibc 2.35 or later."),
+              "draft": True,
+              "prerelease": True,
+          }).encode(), "application/json")
+          upload = release["upload_url"].split("{")[0]
+          for path in (appimage, appimage + ".sha256"):
+              with open(path, "rb") as file:
+                  name = urllib.parse.quote(os.path.basename(path))
+                  call(f"{upload}?name={name}", file.read(), "application/octet-stream")
+          print(f"Draft release: {release['html_url']}")
