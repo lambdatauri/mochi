@@ -37,7 +37,7 @@ Mochi is a desktop photography library manager built with Rust, Tauri, and React
 
 ## Project status
 
-Mochi is under active development. The current application version is **0.5.0**, and Windows 11 x64 is the first release target. Native Windows installer scripts are included; macOS and Linux packaging remain later milestones.
+Mochi is under active development. The current application version is **0.5.0**, and Windows 11 x64 is the first release target. Native Windows installer scripts are included, and a Linux x64 AppImage can be built in a container (ADR 0043); Linux is not yet certified, and macOS packaging remains a later milestone.
 
 Packaging and end-to-end smoke tests are required before a platform or inference backend is certified. CUDA feasibility results apply to the tested configuration; CPU remains a quality-unverified fallback. The original inference quality gate used JPEG previews, so the newer WebP pipeline needs a quality recheck before release certification.
 
@@ -88,6 +88,16 @@ bash scripts/build-windows-installer.sh
 ```
 
 It builds the frontend in WSL and invokes native Windows tools for packaging. WSL tests alone do not establish Windows support.
+
+## Build the Linux AppImage
+
+With Docker installed, from a checkout that includes the LibRaw submodule:
+
+```sh
+bash scripts/build-linux-appimage.sh
+```
+
+The script builds in an Ubuntu 22.04 container, so the AppImage runs on distributions with glibc 2.35 or later and WebKitGTK 4.1. It writes `target/linux-appimage/release/bundle/appimage/Mochi_<version>_amd64.AppImage` and a `.sha256` file next to it.
 
 ## Checks
 
