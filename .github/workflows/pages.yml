@@ -45,6 +45,10 @@ jobs:
 
       - name: Build
         run: pnpm --dir site build
+        env:
+          # Cloudflare Web Analytics site token (public, cookie-free beacon).
+          # Unset: the site builds without analytics.
+          CF_WEB_ANALYTICS_TOKEN: ${{ vars.CF_WEB_ANALYTICS_TOKEN }}
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
