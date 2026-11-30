@@ -3,16 +3,69 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      Link previews (WhatsApp, Slack, X, LinkedIn, Facebook, Discord) read these
+      static tags without running JavaScript, so they are in English and use
+      absolute URLs. The page itself switches language at runtime (src/i18n.ts).
+      og-image.jpg is 1200x630 JPEG: some crawlers still reject WebP.
+    -->
     <title>Mochi — find and organize your RAW photos with local AI</title>
     <meta
       name="description"
-      content="Mochi is a desktop photo library for RAW and DNG files. It indexes, previews, and describes your photos with AI that runs on your own computer, without changing the originals."
+      content="Free, open-source companion for your RAW and DNG library. Search, group, and describe photos with AI that runs on your computer. Originals are never moved or modified; open picks in Lightroom Classic or LightCraft."
     />
-    <meta property="og:title" content="Mochi" />
-    <meta property="og:description" content="Find and organize your RAW photos with local AI." />
-    <meta property="og:image" content="screenshots/sequences.webp" />
+    <link rel="canonical" href="https://mochi.lambdatauri.dev/" />
+    <meta name="theme-color" content="#6e4321" />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="mochi.svg" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Mochi" />
+    <meta property="og:url" content="https://mochi.lambdatauri.dev/" />
+    <meta property="og:title" content="Mochi — find any RAW photo in seconds, with AI that never leaves your computer" />
+    <meta
+      property="og:description"
+      content="Search and group your RAW library by what's in each photo. Your files stay exactly where they are, untouched. Free and open source; opens selections in Lightroom Classic and LightCraft."
+    />
+    <meta property="og:image" content="https://mochi.lambdatauri.dev/og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Mochi app showing night-sky and aurora sequences, next to: originals never moved or modified, AI runs on your computer, open picks in Lightroom or LightCraft."
+    />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="es_LA" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Mochi — find any RAW photo in seconds, with AI that never leaves your computer" />
+    <meta
+      name="twitter:description"
+      content="Search and group your RAW library by what's in each photo. Files stay where they are, untouched. Free and open source."
+    />
+    <meta name="twitter:image" content="https://mochi.lambdatauri.dev/og-image.jpg" />
+    <meta
+      name="twitter:image:alt"
+      content="Mochi app showing night-sky and aurora sequences, next to its key promises."
+    />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Mochi",
+        "url": "https://mochi.lambdatauri.dev/",
+        "image": "https://mochi.lambdatauri.dev/og-image.jpg",
+        "description": "Desktop companion for RAW and DNG photo libraries: local AI descriptions, search, groups, duplicates, and sequences, without moving or modifying originals.",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Windows 11",
+        "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+        "inLanguage": ["en", "es"],
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "author": { "@type": "Person", "url": "https://v1nceent.com" }
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

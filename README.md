@@ -143,7 +143,7 @@ Rust owns domain rules, persistence, background jobs, filesystem access, and inf
 
 ## Documentation
 
-- [Website](https://lambdatauri.github.io/mochi/) — landing page and installer downloads (source in `site/`).
+- [Website](https://mochi.lambdatauri.dev/) — landing page and installer downloads (source in `site/`).
 - [Implementation plan](docs/implementation-plan.md) — approved product and technical specification, including planned features.
 - [Architecture decisions](docs/decisions/) — implementation decisions and release-gate evidence.
 - [Feasibility gate](docs/feasibility-gate.md) — inference validation procedure.
