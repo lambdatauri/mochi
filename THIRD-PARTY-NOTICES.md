@@ -25,7 +25,9 @@ constrain Mochi's own licence. Development-only tools, such as `caniuse-lite`
 
 Models and runtimes are not part of the repository or the installer. Mochi
 downloads them only after the user approves, verifies each file by size and
-SHA-256, and keeps the licence files that come with them.
+SHA-256, and keeps the licence files that come with them. The animal pack's
+files, licence texts, and NOTICE are published in the `animal-pack-v1` release
+of `lambdatauri/mochi-models` (licence review: ADR 0029, gate 3).
 
 | Artifact | Licence |
 |---|---|
@@ -34,8 +36,10 @@ SHA-256, and keeps the licence files that come with them.
 | [Qwen3-VL](https://huggingface.co/Qwen) 2B and 4B GGUF models | Apache-2.0 |
 | [PrismML Bonsai 27B](https://huggingface.co/prism-ml/Bonsai-27B-gguf) GGUF model | See the model card |
 | [ONNX Runtime](https://onnxruntime.ai/) 1.31.1 CPU, unmodified archives mirrored in the `onnxruntime-1.31.1` release of `lambdatauri/mochi-models` | MIT, with Microsoft's `ThirdPartyNotices.txt` |
-| SigLIP 2 scene pack (ONNX conversion) | Apache-2.0 |
-| Animal pack: MegaDetector v6 `MDV6-apa-rtdetr-c`, BioCLIP 2, TreeOfLife-200M species table | Apache-2.0 / CC-BY-4.0, MIT, CC0; attributions published with the `animal-pack-v1` release (ADR 0029) |
+| SigLIP 2 ViT-B/16-256 scene pack, ONNX conversion by [onnx-community](https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX) of [Google's model](https://huggingface.co/google/siglip2-base-patch16-256) | Apache-2.0 (Google's model card; Google's SigLIP 2 materials are otherwise CC-BY-4.0). Copyright 2025 Google LLC. The conversion states no terms of its own. |
+| Animal pack detector: MegaDetector v6 `MDV6-apa-rtdetr-c`, Microsoft AI for Good Lab ([Zenodo 10.5281/zenodo.15398270](https://doi.org/10.5281/zenodo.15398270)), with RT-DETRv2 code by Wenyu Lv et al. | Apache-2.0 (MegaDetector model zoo) and CC-BY-4.0 (Zenodo record); RT-DETRv2 code Apache-2.0 |
+| Animal pack classifier: [BioCLIP 2](https://huggingface.co/imageomics/bioclip-2), Imageomics Institute (doi:10.57967/hf/5765) | MIT |
+| Animal pack species table: names and BioCLIP 2 text embeddings from [TreeOfLife-200M](https://huggingface.co/datasets/imageomics/TreeOfLife-200M) (doi:10.57967/hf/8980); common names from the GBIF Backbone Taxonomy, GBIF Secretariat (2023), [doi:10.15468/39omei](https://doi.org/10.15468/39omei) | CC0 (TreeOfLife-200M compilation); common names CC-BY-4.0 (GBIF Backbone Taxonomy) |
 
 ## Test fixtures
 
