@@ -53,3 +53,7 @@ Desktop.ini
 /playwright-report/
 __pycache__/
 *.pyc
+
+# Landing page (site/)
+/site/node_modules/
+/site/dist/
