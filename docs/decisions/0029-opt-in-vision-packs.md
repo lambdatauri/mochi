@@ -202,6 +202,7 @@ The download is about 0.82 GB, inside the 1 GB estimate.
 
 First code for the scene pack (`mochi-vision-worker`, migration 0017, `mochi-core::scene`):
 
+- **Runtime hosting.** Microsoft's release URLs for ONNX Runtime 1.31.1 stopped resolving on 2026-11-29 (the `microsoft/onnxruntime` repository returns 404), which broke scene pack setup on every platform. The unmodified Linux and Windows x64 archives are mirrored in the immutable release `onnxruntime-1.31.1` of `lambdatauri/mochi-models`, with the same sizes and SHA-256, so verification is unchanged.
 - **Worker.** `ort` 2.0.0-rc.14 with `load-dynamic`: no ONNX Runtime binary is fetched or linked at build time, and the worker loads the verified library at start. Previews are decoded and resized in pure Rust (`image`, `fast_image_resize` Catmull-Rom), with no `unsafe` code in Mochi. The worker matches open_clip with PyTorch at cosine 0.9996 or better on public test photographs.
 - **Speed.** An optimized worker embeds a 1536-pixel preview in about 0.13 s on 4 threads. An unoptimized debug build is about 6 times slower, because of the image resize; development launches use a release worker.
 - **Storage.** Embeddings are stored as half-precision floats keyed by the model identity above. Prompt vectors for the 18 prompts are exported once from the text encoder (`scripts/export_scene_concepts.py`) and embedded in Mochi, so tags need no text model at run time. Rust scores match the Python reference to within 0.1%.

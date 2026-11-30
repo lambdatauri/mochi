@@ -33,7 +33,7 @@ SHA-256, and keeps the licence files that come with them.
 | NVIDIA CUDA runtime libraries (CUDA runtime builds) | NVIDIA CUDA Toolkit EULA, redistributable components |
 | [Qwen3-VL](https://huggingface.co/Qwen) 2B and 4B GGUF models | Apache-2.0 |
 | [PrismML Bonsai 27B](https://huggingface.co/prism-ml/Bonsai-27B-gguf) GGUF model | See the model card |
-| [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.31.1 CPU | MIT, with Microsoft's `ThirdPartyNotices.txt` |
+| [ONNX Runtime](https://onnxruntime.ai/) 1.31.1 CPU, unmodified archives mirrored in the `onnxruntime-1.31.1` release of `lambdatauri/mochi-models` | MIT, with Microsoft's `ThirdPartyNotices.txt` |
 | SigLIP 2 scene pack (ONNX conversion) | Apache-2.0 |
 | Animal pack: MegaDetector v6 `MDV6-apa-rtdetr-c`, BioCLIP 2, TreeOfLife-200M species table | Apache-2.0 / CC-BY-4.0, MIT, CC0; attributions published with the `animal-pack-v1` release (ADR 0029) |
 

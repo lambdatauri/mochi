@@ -351,6 +351,9 @@ pub const SCENE_CATALOG: [PinnedArtifact; 3] = [
         description: "SigLIP 2 scene model (ONNX)",
         url: "https://huggingface.co/onnx-community/siglip2-base-patch16-256-ONNX/resolve/d1114256522a37ffa257a0a58017348ab0058db2/onnx/vision_model.onnx",
     },
+    // Microsoft's release URLs for ONNX Runtime stopped resolving in November
+    // 2026; these are byte-identical mirrors (same size and SHA-256) in the
+    // immutable `onnxruntime-1.31.1` release of lambdatauri/mochi-models.
     PinnedArtifact {
         id: "onnxruntime-1.31.1-win-x64",
         kind: ArtifactKind::Runtime,
@@ -361,7 +364,7 @@ pub const SCENE_CATALOG: [PinnedArtifact; 3] = [
         byte_length: 82_929_944,
         sha256: "5869e26bb25314375f2d5ef1877e3ea06b1543d6c710e6e4a1ec2f7177ab4b2c",
         description: "ONNX Runtime for CPU",
-        url: "https://github.com/microsoft/onnxruntime/releases/download/v1.31.1/onnxruntime-win-x64-1.31.1.zip",
+        url: "https://github.com/lambdatauri/mochi-models/releases/download/onnxruntime-1.31.1/onnxruntime-win-x64-1.31.1.zip",
     },
     PinnedArtifact {
         id: "onnxruntime-1.31.1-linux-x64",
@@ -373,7 +376,7 @@ pub const SCENE_CATALOG: [PinnedArtifact; 3] = [
         byte_length: 11_413_655,
         sha256: "c849e36a1ef3e22d4ff217b9d1ce4a3cf5b9467b975610913ae959ad5b16bdc9",
         description: "ONNX Runtime for CPU",
-        url: "https://github.com/microsoft/onnxruntime/releases/download/v1.31.1/onnxruntime-linux-x64-1.31.1.tgz",
+        url: "https://github.com/lambdatauri/mochi-models/releases/download/onnxruntime-1.31.1/onnxruntime-linux-x64-1.31.1.tgz",
     },
 ];
 
