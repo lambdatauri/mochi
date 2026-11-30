@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { DownloadPlanDto } from "../bindings/DownloadPlanDto";
 import type { ScenePackDto } from "../bindings/ScenePackDto";
 import { ToastProvider } from "../components/Toast";
+import { applyLanguage } from "../i18n";
 import { ScenePackSection } from "./ScenePackSection";
 
 const invoke = vi.fn();
@@ -109,4 +110,13 @@ test("a tag rebuild in progress is shown", async () => {
   respond(pack({ installed: true, active: true, enabled: false, embedded: 1200, updating: 800 }));
   renderSection();
   expect(await screen.findByRole("status")).toHaveTextContent("Updating tags on 800 images…");
+});
+
+test("shows the section heading in Spanish", async () => {
+  applyLanguage("es");
+  respond(pack({}));
+  renderSection();
+  expect(screen.getByRole("heading", { name: "Etiquetas de escena" })).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole("button", { name: "Descargar y configurar…" }));
+  expect(await screen.findByRole("dialog", { name: "Configurar etiquetas de escena" })).toBeInTheDocument();
 });

@@ -15,6 +15,7 @@ repository-level summary.
 | [SQLite](https://sqlite.org/) via `rusqlite` (bundled) | `mochi-db` | Public domain |
 | Rust crates (see `Cargo.lock`) | all crates | MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, Unicode-3.0, CDLA-Permissive-2.0, BSL-1.0, Unlicense, and MPL-2.0 (unmodified `cssparser`, `selectors`, `dtoa-short`, `option-ext`) |
 | npm packages shipped in the UI bundle (see `ui/pnpm-lock.yaml`) | `ui` | MIT, Apache-2.0 |
+| Extinct-taxon lists from the [Paleobiology Database](https://paleobiodb.org/) (taxa API, retrieved 2026-11-29), used to choose the animal species excluded in `mochi-core/src/animals/species-curation-v1.json` | `mochi-core` | CC-BY-4.0; data courtesy of the Paleobiology Database |
 
 No dependency is under the GPL, the AGPL, or another licence that would
 constrain Mochi's own licence. Development-only tools, such as `caniuse-lite`
@@ -32,7 +33,7 @@ SHA-256, and keeps the licence files that come with them.
 | NVIDIA CUDA runtime libraries (CUDA runtime builds) | NVIDIA CUDA Toolkit EULA, redistributable components |
 | [Qwen3-VL](https://huggingface.co/Qwen) 2B and 4B GGUF models | Apache-2.0 |
 | [PrismML Bonsai 27B](https://huggingface.co/prism-ml/Bonsai-27B-gguf) GGUF model | See the model card |
-| [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.31.1 CPU | MIT, with Microsoft's `ThirdPartyNotices.txt` |
+| [ONNX Runtime](https://onnxruntime.ai/) 1.31.1 CPU, unmodified archives mirrored in the `onnxruntime-1.31.1` release of `lambdatauri/mochi-models` | MIT, with Microsoft's `ThirdPartyNotices.txt` |
 | SigLIP 2 scene pack (ONNX conversion) | Apache-2.0 |
 | Animal pack: MegaDetector v6 `MDV6-apa-rtdetr-c`, BioCLIP 2, TreeOfLife-200M species table | Apache-2.0 / CC-BY-4.0, MIT, CC0; attributions published with the `animal-pack-v1` release (ADR 0029) |
 

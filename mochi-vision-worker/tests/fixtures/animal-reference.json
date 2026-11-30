@@ -1,5 +1,6 @@
 {
  "identity": "lambdatauri/mochi-models@animal-pack-v1",
+ "curation": 1,
  "images": {
   "astronaut": [],
   "chelsea": [
@@ -12,7 +13,7 @@
     ],
     "confidence": 0.8693310022354126,
     "top_species": "Felis catus",
-    "top_probability": 0.36670616269111633,
+    "top_probability": 0.3742329776287079,
     "tags": [
      "cat",
      "carnivore",

@@ -106,41 +106,80 @@ pub const CONCEPTS: [Concept; 14] = [
     },
 ];
 
-/// Prompts of the animal pack's trigger, in the row order of
-/// `scene/animal-trigger-v1.f32`.
-pub const ANIMAL_TRIGGER_PROMPTS: [&str; 23] = [
-    "a photo of an animal.",
-    "a photo of a bird.",
-    "a photo of a mammal.",
-    "a photo of a dog.",
-    "a photo of a cat.",
-    "a photo of a deer.",
-    "a photo of a horse.",
-    "a photo of a cow.",
-    "a photo of a squirrel.",
-    "a photo of a bear.",
-    "a photo of a monkey.",
-    "a photo of a snake.",
-    "a photo of a lizard.",
-    "a photo of a turtle.",
-    "a photo of a frog.",
-    "a photo of an insect.",
-    "a photo of a butterfly.",
-    "a photo of a spider.",
-    "a photo of a fish.",
-    "a photo of a duck.",
-    "a photo of a wild animal.",
-    "a photo of a zoo animal.",
-    "a photo of a pet.",
+/// Default trigger cutoff: an image goes to the animal detector when any
+/// prompt's probability reaches its cutoff.
+pub const ANIMAL_TRIGGER_MIN: f32 = 0.005;
+/// Lower cutoff for prompts SigLIP scores low when the animal shares a busy
+/// scene (dogs, cats, and horses with people, indoors, or in traffic).
+pub const ANIMAL_TRIGGER_LOW: f32 = 0.000_5;
+
+/// Bump with the prompts, their cutoffs, or `animal-trigger-v*.f32`; the
+/// migration that ships a new version clears every stored candidate flag.
+pub const ANIMAL_TRIGGER_VERSION: u32 = 2;
+
+/// The animal pack's trigger prompts and cutoffs, in the row order of
+/// `scene/animal-trigger-v2.f32`. Recall-oriented, unlike the tag cutoffs.
+/// On COCO val2017 (ADR 0029) the set finds 76% of images with an animal
+/// covering at least 1% of the frame (the detector alone finds 84%) while
+/// sending 0.35% of animal-free images to the detector; version 1 found
+/// 46%. On the owner's library it selects about 6% of images.
+pub const ANIMAL_TRIGGER_PROMPTS: [(&str, f32); 53] = [
+    ("a photo of an animal.", ANIMAL_TRIGGER_LOW),
+    ("a photo of a bird.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a mammal.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a dog.", ANIMAL_TRIGGER_LOW),
+    ("a photo of a cat.", ANIMAL_TRIGGER_LOW),
+    ("a photo of a deer.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a horse.", ANIMAL_TRIGGER_LOW),
+    ("a photo of a cow.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a squirrel.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a bear.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a monkey.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a snake.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a lizard.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a turtle.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a frog.", ANIMAL_TRIGGER_MIN),
+    ("a photo of an insect.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a butterfly.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a spider.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a fish.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a duck.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a wild animal.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a zoo animal.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a pet.", ANIMAL_TRIGGER_LOW),
+    ("a photo of a sheep.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a goat.", ANIMAL_TRIGGER_MIN),
+    ("a photo of an elephant.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a giraffe.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a zebra.", ANIMAL_TRIGGER_MIN),
+    ("a photo of farm animals.", ANIMAL_TRIGGER_MIN),
+    ("a photo of livestock.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a pig.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a chicken.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a rabbit.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a rodent.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a donkey.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a camel.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a llama.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a kangaroo.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a lion.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a tiger.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a fox.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a wolf.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a moose.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a seal.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a whale.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a dolphin.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a penguin.", ANIMAL_TRIGGER_MIN),
+    ("a photo of an owl.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a goose.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a seagull.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a crab.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a bee.", ANIMAL_TRIGGER_MIN),
+    ("a photo of a dragonfly.", ANIMAL_TRIGGER_MIN),
 ];
 
-/// An image goes to the animal detector when any trigger prompt's
-/// probability reaches this. Recall-oriented, unlike the tag cutoffs: on
-/// the owner's library it selects about 5% of images and 98% of those the
-/// detector confirmed as animals (ADR 0029).
-pub const ANIMAL_TRIGGER_MIN: f32 = 0.005;
-
-static TRIGGER_VECTORS: &[u8] = include_bytes!("scene/animal-trigger-v1.f32");
+static TRIGGER_VECTORS: &[u8] = include_bytes!("scene/animal-trigger-v2.f32");
 
 /// Whether the animal pack should look at an image, from its scene
 /// embedding.
@@ -151,7 +190,8 @@ pub fn animal_candidate(embedding: &[f32]) -> bool {
     }
     TRIGGER_VECTORS
         .chunks_exact(VISION_EMBEDDING_DIMS * 4)
-        .any(|row| {
+        .zip(ANIMAL_TRIGGER_PROMPTS)
+        .any(|(row, (_, cutoff))| {
             let cosine: f32 = row
                 .chunks_exact(4)
                 .zip(embedding)
@@ -160,7 +200,7 @@ pub fn animal_candidate(embedding: &[f32]) -> bool {
                 })
                 .sum();
             let probability = 1.0 / (1.0 + (-(LOGIT_SCALE * cosine + LOGIT_BIAS)).exp());
-            probability >= ANIMAL_TRIGGER_MIN
+            probability >= cutoff
         })
 }
 
@@ -323,7 +363,7 @@ mod tests {
     }
 
     /// Python with the same vectors: chelsea (a cat) scores 0.140 on "a
-    /// photo of a cat."; the others stay below 0.0001.
+    /// photo of a cat."; the others stay below 0.000001 on every prompt.
     #[test]
     fn only_the_cat_reaches_the_animal_detector() {
         assert_eq!(
@@ -334,5 +374,18 @@ mod tests {
         for image in ["astronaut", "rocket", "coffee"] {
             assert!(!animal_candidate(&fixture(image)), "{image}");
         }
+    }
+
+    #[test]
+    fn trigger_prompts_are_unique_with_valid_cutoffs() {
+        let mut prompts: Vec<_> = ANIMAL_TRIGGER_PROMPTS.iter().map(|(p, _)| *p).collect();
+        prompts.sort_unstable();
+        prompts.dedup();
+        assert_eq!(prompts.len(), ANIMAL_TRIGGER_PROMPTS.len());
+        assert!(
+            ANIMAL_TRIGGER_PROMPTS
+                .iter()
+                .all(|(p, c)| p.starts_with("a photo of ") && (0.0..1.0).contains(c) && *c > 0.0)
+        );
     }
 }

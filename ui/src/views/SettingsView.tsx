@@ -22,6 +22,8 @@ import { defineMessages, useMessages, type LanguagePreference } from "../i18n";
 import type { Theme } from "../types/settings";
 import { useSettings } from "../useSettings";
 import { LightroomSection } from "./LightroomSection";
+import { AnimalPackSection } from "./AnimalPackSection";
+import { ScenePackSection } from "./ScenePackSection";
 
 /** The author's support page; Rust opens this same fixed address. */
 export const SUPPORT_PAGE = "ko-fi.com/v1nceent";
@@ -1019,7 +1021,8 @@ export function SettingsView() {
   return <section className="page settings-page">
     <h1>{t.title}</h1>
     <Appearance />
-    {/* Vision packs parked; see issue #11. ScenePackSection and AnimalPackSection stay tested. */}
+    <ScenePackSection />
+    <AnimalPackSection />
     <ModelSection setup={setup} download={download} />
     <HardwareSection setup={setup} download={download} />
     <PluginsSection />

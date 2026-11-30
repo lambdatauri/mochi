@@ -31,7 +31,8 @@ const ANIMAL_DETECTIONS_MIGRATION: &str = include_str!("../migrations/0018_anima
 const LOCATION_AVAILABILITY_INDEX_MIGRATION: &str =
     include_str!("../migrations/0019_location_availability_index.sql");
 const PROCESSED_IMAGES_MIGRATION: &str = include_str!("../migrations/0020_processed_images.sql");
-const SCHEMA_VERSION: i64 = 20;
+const ANIMAL_TRIGGER_V2_MIGRATION: &str = include_str!("../migrations/0021_animal_trigger_v2.sql");
+const SCHEMA_VERSION: i64 = 21;
 
 mod ai;
 pub use ai::{
@@ -268,6 +269,7 @@ impl Database {
             (18, ANIMAL_DETECTIONS_MIGRATION),
             (19, LOCATION_AVAILABILITY_INDEX_MIGRATION),
             (20, PROCESSED_IMAGES_MIGRATION),
+            (21, ANIMAL_TRIGGER_V2_MIGRATION),
         ] {
             if target_version <= version {
                 continue;

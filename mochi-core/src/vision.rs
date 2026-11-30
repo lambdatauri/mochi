@@ -113,7 +113,9 @@ pub const ANIMAL_MODEL_IDENTITY: &str = "lambdatauri/mochi-models@animal-pack-v1
 /// clamped to the image, squashed to 224×224 (bilinear, antialiased) and
 /// normalised with the CLIP mean and deviation for BioCLIP 2, as pybioclip
 /// does.
-pub const ANIMAL_PREPROCESS_VERSION: u32 = 1;
+/// Version 2: the same transforms, with the species table curated
+/// ([`crate::animals::SPECIES_CURATION_VERSION`] 1) before naming.
+pub const ANIMAL_PREPROCESS_VERSION: u32 = 2;
 
 /// Side of the square image the animal detector reads.
 pub const DETECTOR_IMAGE_SIZE: u32 = 640;

@@ -499,7 +499,7 @@ mod tests {
     }
 
     fn cat() -> Vec<f32> {
-        let bytes = include_bytes!("../../mochi-core/src/scene/animal-trigger-v1.f32");
+        let bytes = include_bytes!("../../mochi-core/src/scene/animal-trigger-v2.f32"); // row 4: "a photo of a cat."
         let dims = mochi_core::vision::VISION_EMBEDDING_DIMS;
         bytes[4 * dims * 4..5 * dims * 4]
             .chunks_exact(4)
@@ -559,6 +559,20 @@ mod tests {
         db.connection
             .execute("UPDATE asset_embeddings SET animal_candidate=NULL", [])
             .unwrap();
+    }
+
+    #[test]
+    fn trigger_v2_migration_clears_candidate_flags_and_keeps_results() {
+        let (mut db, first, _) = library();
+        scene(&mut db, first, &cat());
+        assert_eq!(flag(&db, first), Some(true));
+        db.connection
+            .execute_batch("DELETE FROM schema_migrations WHERE version>=21;")
+            .unwrap();
+        let mut db = Database::from_connection(db.connection).unwrap();
+        assert_eq!(flag(&db, first), None);
+        assert_eq!(db.fill_animal_candidates(10).unwrap(), 1);
+        assert_eq!(flag(&db, first), Some(true));
     }
 
     #[test]
