@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/version-0.5.0-informational" alt="Version 0.5.0">
   <img src="https://img.shields.io/badge/platform-Windows%2011%20x64-0078D6" alt="Platform: Windows 11 x64">
   <img src="https://img.shields.io/badge/status-in%20development-orange" alt="Status: in development">
@@ -152,6 +152,6 @@ Rust owns domain rules, persistence, background jobs, filesystem access, and inf
 
 ## License
 
-Mochi is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Jose Paradas; see [NOTICE](NOTICE).
+Mochi is licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). Copyright 2026 Jose Paradas; see [NOTICE](NOTICE). Versions published before this change remain available under Apache-2.0 (ADR 0044).
 
-Third-party components keep their own licenses. LibRaw is used under CDDL-1.0, and models and runtimes are downloaded only after you approve them; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Third-party components keep their own licenses. LibRaw is used under LGPL-2.1, and models and runtimes are downloaded only after you approve them; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -190,7 +190,7 @@ const messages = defineMessages({
       + "birds that see clearly in the dark and miss nothing from their perch. Like a mochuelo, Mochi keeps a "
       + "quiet watch over your photos and notices what is in each one, so you can find it again when you need it.",
     support: "Support Mochi",
-    supportText: "Mochi is free and open source under the Apache-2.0 license. If it saves you time, you can "
+    supportText: "Mochi is free and open source under the GNU AGPL-3.0 license. If it saves you time, you can "
       + "buy me a coffee on Ko-fi.",
     supportButton: "Support on Ko-fi",
   },
@@ -352,7 +352,7 @@ const messages = defineMessages({
       + "vigila tus fotos en silencio y se fija en lo que hay en cada una, para que la encuentres cuando la "
       + "necesites.",
     support: "Apoya a Mochi",
-    supportText: "Mochi es libre y de código abierto bajo la licencia Apache-2.0. Si te ahorra tiempo, puedes "
+    supportText: "Mochi es libre y de código abierto bajo la licencia GNU AGPL-3.0. Si te ahorra tiempo, puedes "
       + "invitarme un café en Ko-fi.",
     supportButton: "Apoyar en Ko-fi",
   },

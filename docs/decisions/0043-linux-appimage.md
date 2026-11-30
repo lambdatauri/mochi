@@ -9,7 +9,7 @@ The landing page lists installers from GitHub Releases, and Linux had none. The 
 ## Decision
 
 - `scripts/build-linux-appimage.sh` builds in an Ubuntu 22.04 container (`scripts/linux-appimage/Dockerfile`). Tauri 2 needs WebKitGTK 4.1, which first ships in 22.04 (glibc 2.35); the pinned llama.cpp Linux runtimes need glibc 2.34 (ADR 0018). Rust 1.93.1, rustup-init and Node.js 24.22.1 are pinned by SHA-256; pnpm 12.20.0 and tauri-cli 2.11.2 by version. The container runs as the host user and writes only to `target/linux-appimage/`.
-- `mochi-app/tauri.appimage.conf.json` is passed with `--config` only by this build. It bundles `mochi-preview-worker` and `mochi-vision-worker` into `usr/bin` beside `mochi`, where the app looks for them, and ships `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.md`, and LibRaw's `LICENSE.CDDL` and `COPYRIGHT` under `usr/share/doc/mochi/` (ADR 0040). As `tauri.linux.conf.json` it would make every host build of `mochi-app` require the sidecar binaries.
+- `mochi-app/tauri.appimage.conf.json` is passed with `--config` only by this build. It bundles `mochi-preview-worker` and `mochi-vision-worker` into `usr/bin` beside `mochi`, where the app looks for them, and ships `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.md`, and LibRaw's `LICENSE.LGPL` and `COPYRIGHT` under `usr/share/doc/mochi/` (ADR 0040, 0044). As `tauri.linux.conf.json` it would make every host build of `mochi-app` require the sidecar binaries.
 - GStreamer is not bundled (`bundleMediaFramework: false`); Mochi plays no media.
 - `.github/workflows/linux-appimage.yml` runs the script on the self-hosted Linux runner and attaches the AppImage and its `.sha256` to a draft prerelease, like the Windows workflow.
 

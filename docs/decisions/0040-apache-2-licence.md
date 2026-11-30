@@ -1,6 +1,6 @@
 # ADR 0040: Apache-2.0 project licence
 
-Status: accepted (owner decision, 2026-11-29). Amends plan §8.
+Status: superseded by ADR 0044 (AGPL-3.0) on 2026-11-30. Accepted (owner decision, 2026-11-29). Amends plan §8.
 
 ## Context
 
