@@ -231,6 +231,6 @@ First code for the scene pack (`mochi-vision-worker`, migration 0017, `mochi-cor
 - Two runtimes and a second worker process to package, sign, and supervise.
 - Download sizes, as built: the scene pack 372 MB of model plus the ONNX Runtime library, the animal pack about 0.82 GB.
 - Open questions:
-  - Whether Bonsai tags and categories stay visible when the scene pack is on, and whether categories come from the scene pack.
-  - The regional name table.
+  - Whether categories come from the scene pack. Decided 2026-11-30 for tags: while the scene pack is on, an image it has embedded takes its AI tags from the vision packs and plugins only; the description model keeps its description and categories, and its hidden tags still trigger plugins. Images not yet embedded keep the model's tags.
+  - ~~The regional name table.~~ Done by the species curation (gate 2).
   - How to raise recall for the low-recall tags. Classifiers trained on these labels come from the owner's photos, and whether they generalise to other libraries is untested.

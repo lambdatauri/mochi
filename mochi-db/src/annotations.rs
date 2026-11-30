@@ -342,10 +342,18 @@ pub(crate) fn load_layers(
                 "SELECT k.normalized FROM analysis_tags t JOIN keywords k ON k.id = t.keyword_id \
                  WHERE t.analysis_id = ?1 ORDER BY t.position",
             )?;
-            layers.ai_tags = tags
+            let model_tags: Vec<String> = tags
                 .query_map([&current.id], |row| row.get(0))?
-                .collect::<Result<Vec<String>, _>>()?;
-            for tag in crate::plugins::plugin_tags(connection, asset, &layers.ai_tags)? {
+                .collect::<Result<_, _>>()?;
+            let plugin_tags = crate::plugins::plugin_tags(connection, asset, &model_tags)?;
+            // While the vision packs are on, an image they have looked at
+            // takes its tags from them; the description model keeps its
+            // description and categories (ADR 0029). Its tags still trigger
+            // plugins.
+            if !crate::vision::scene_pack_tags_asset(connection, asset)? {
+                layers.ai_tags = model_tags;
+            }
+            for tag in plugin_tags {
                 if !layers.ai_tags.contains(&tag) {
                     layers.ai_tags.push(tag);
                 }

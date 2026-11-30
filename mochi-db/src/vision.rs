@@ -206,6 +206,13 @@ pub(crate) fn scene_pack_enabled(connection: &Connection) -> Result<bool, DbErro
     Ok(stored.as_deref() == Some("true"))
 }
 
+/// Whether the scene pack is on and has an embedding of this asset for this
+/// build's scene model, so the vision packs, not the description model,
+/// supply its tags.
+pub(crate) fn scene_pack_tags_asset(connection: &Connection, asset: &str) -> Result<bool, DbError> {
+    Ok(scene_pack_enabled(connection)? && embedded(connection, asset, SCENE_MODEL)?)
+}
+
 /// The scene tags of an asset's embedding for this build's scene model, or
 /// none while the scene pack is off.
 pub(crate) fn scene_tags_for(
@@ -859,6 +866,34 @@ mod tests {
     }
 
     #[test]
+    fn the_packs_replace_the_description_models_tags_on_images_they_tagged() {
+        let (mut db, first, second) = library();
+        for asset in [first, second] {
+            crate::test_support::analyze(&mut db, asset, &["sky", "fireworks show"], &["nature"]);
+        }
+        scene(&mut db, first, "a photo of fireworks.");
+        // Off: the model's tags show.
+        assert!(ai_tags(&mut db, first).contains(&"sky".to_owned()));
+
+        db.set_scene_pack_enabled(true).unwrap();
+        let tags = ai_tags(&mut db, first);
+        assert!(tags.contains(&"fireworks".to_owned()), "{tags:?}");
+        assert!(!tags.contains(&"sky".to_owned()), "{tags:?}");
+        assert!(!tags.contains(&"fireworks show".to_owned()), "{tags:?}");
+        // Not embedded yet: the model's tags stay until the pack looks at it.
+        assert!(ai_tags(&mut db, second).contains(&"sky".to_owned()));
+        scene(&mut db, second, "a photo of a baseball game.");
+        let tags = ai_tags(&mut db, second);
+        assert!(
+            tags.contains(&"baseball".to_owned()) && !tags.contains(&"sky".to_owned()),
+            "{tags:?}"
+        );
+
+        db.set_scene_pack_enabled(false).unwrap();
+        assert!(ai_tags(&mut db, first).contains(&"sky".to_owned()));
+    }
+
+    #[test]
     fn user_edits_win_over_scene_tags() {
         let (mut db, first, _) = library();
         db.set_scene_pack_enabled(true).unwrap();
@@ -919,8 +954,8 @@ mod tests {
         db.set_scene_pack_enabled(true).unwrap();
         let tags = ai_tags(&mut db, first);
         assert!(!tags.iter().any(|tag| tag.ends_with(" aurora")), "{tags:?}");
-        // Bonsai's own tags stay.
-        assert!(tags.contains(&"aurora borealis".to_owned()));
+        // The description model's own tags are hidden while the packs tag the image.
+        assert!(!tags.contains(&"aurora borealis".to_owned()), "{tags:?}");
 
         // Off again: the plugin's tags return without a new model run.
         db.set_scene_pack_enabled(false).unwrap();
