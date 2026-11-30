@@ -2,8 +2,16 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "externalBin": [
-      "binaries/mochi-preview-worker"
+      "binaries/mochi-preview-worker",
+      "binaries/mochi-vision-worker"
     ],
+    "resources": {
+      "../LICENSE": "licenses/LICENSE",
+      "../NOTICE": "licenses/NOTICE",
+      "../THIRD-PARTY-NOTICES.md": "licenses/THIRD-PARTY-NOTICES.md",
+      "../mochi-preview-worker/libraw/LICENSE.CDDL": "licenses/libraw/LICENSE.CDDL",
+      "../mochi-preview-worker/libraw/COPYRIGHT": "licenses/libraw/COPYRIGHT"
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser",
