@@ -1,13 +1,22 @@
 Mochi
 Copyright 2026 Jose Paradas
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+Mochi is free software: you can redistribute it and/or modify it under the
+terms of the GNU Affero General Public License, version 3, as published by
+the Free Software Foundation (see LICENSE). It is distributed WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. Its complete source code is available from
+https://github.com/lambdatauri/mochi.
+
+Versions published before the change to AGPL-3.0 (up to and including the
+0.5.0 Windows build of 2026-11-26) remain available under the Apache
+License, Version 2.0.
 
 The Mochi preview worker includes LibRaw (https://www.libraw.org/),
-Copyright (C) 2008-2025 LibRaw LLC, used under the Common Development and
-Distribution License (CDDL) Version 1.0. LibRaw contains code from dcraw by
-Dave Coffin, DCB and FBDD by Jacek Gozdz, the X3F library by Roland Karlsson,
-and the Adobe DNG SDK 1.4. Its unmodified source code is available from
+Copyright (C) 2008-2025 LibRaw LLC, used under the GNU Lesser General Public
+License, version 2.1. LibRaw contains code from dcraw by Dave Coffin, DCB and
+FBDD by Jacek Gozdz, the X3F library by Roland Karlsson, and the Adobe DNG
+SDK 1.4. Its unmodified source code is available from
 https://github.com/LibRaw/LibRaw at the commit recorded in this repository's
 mochi-preview-worker/libraw submodule.
 

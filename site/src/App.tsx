@@ -58,7 +58,7 @@ export function App() {
               </a>
             </div>
             <p className="mt-4 text-xs text-ink-800/60 dark:text-cream-100/50">
-              Free and open source · Apache-2.0 · Early preview for Windows 11
+              Free and open source · AGPL-3.0 · Early preview for Windows 11
             </p>
           </div>
           {hero && (
@@ -332,7 +332,7 @@ function Footer() {
       <div className="mx-auto flex max-w-6xl flex-col items-center gap-4 px-4 sm:flex-row sm:px-6">
         <div className="flex items-center gap-2">
           <img src="mochi.svg" alt="" width={20} height={20} className="rounded" />
-          <span>Mochi · Apache License 2.0</span>
+          <span>Mochi · GNU AGPL v3.0</span>
         </div>
         <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 sm:ml-auto">
           <a href={REPO_URL} className="hover:text-bark-700 dark:hover:text-honey-300">

@@ -12,7 +12,7 @@
           "/usr/share/doc/mochi/LICENSE": "../LICENSE",
           "/usr/share/doc/mochi/NOTICE": "../NOTICE",
           "/usr/share/doc/mochi/THIRD-PARTY-NOTICES.md": "../THIRD-PARTY-NOTICES.md",
-          "/usr/share/doc/mochi/libraw/LICENSE.CDDL": "../mochi-preview-worker/libraw/LICENSE.CDDL",
+          "/usr/share/doc/mochi/libraw/LICENSE.LGPL": "../mochi-preview-worker/libraw/LICENSE.LGPL",
           "/usr/share/doc/mochi/libraw/COPYRIGHT": "../mochi-preview-worker/libraw/COPYRIGHT"
         }
       }

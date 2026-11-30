@@ -9,7 +9,7 @@
       "../LICENSE": "licenses/LICENSE",
       "../NOTICE": "licenses/NOTICE",
       "../THIRD-PARTY-NOTICES.md": "licenses/THIRD-PARTY-NOTICES.md",
-      "../mochi-preview-worker/libraw/LICENSE.CDDL": "licenses/libraw/LICENSE.CDDL",
+      "../mochi-preview-worker/libraw/LICENSE.LGPL": "licenses/libraw/LICENSE.LGPL",
       "../mochi-preview-worker/libraw/COPYRIGHT": "licenses/libraw/COPYRIGHT"
     },
     "windows": {
