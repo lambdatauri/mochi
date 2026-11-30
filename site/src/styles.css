@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+/* Palette taken from the Mochi owl (docs/brand/mochi.svg) and the app's accent. */
+@theme {
+  --color-cream-50: #fdf8f1;
+  --color-cream-100: #f9efe1;
+  --color-cream-200: #f7e1c3;
+  --color-bark-400: #a87449;
+  --color-bark-500: #8a5631;
+  --color-bark-600: #7c4c2a;
+  --color-bark-700: #6e4321;
+  --color-bark-900: #2e1d10;
+  --color-honey-300: #f3ca77;
+  --color-honey-700: #765315;
+  --color-ink-800: #1d1f23;
+  --color-ink-900: #141518;
+  --color-ink-950: #0d0e10;
+
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, ui-serif, serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans", Roboto, sans-serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

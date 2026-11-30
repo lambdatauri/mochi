@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Mochi">
+  <title>Mochi</title>
+  <rect width="512" height="512" rx="112" fill="#F7E1C3"/>
+  <!-- wings -->
+  <path d="M130 250 C 88 300 80 380 112 440 L 122 418 L 130 446 L 142 420 L 152 444 L 160 410 C 156 350 160 300 170 262 Z" fill="#6E4321"/>
+  <path d="M382 250 C 424 300 432 380 400 440 L 390 418 L 382 446 L 370 420 L 360 444 L 352 410 C 356 350 352 300 342 262 Z" fill="#6E4321"/>
+  <!-- ears -->
+  <path d="M150 196 L 160 92 C 168 80 182 82 190 92 L 236 148 Z" fill="#6E4321"/>
+  <path d="M362 196 L 352 92 C 344 80 330 82 322 92 L 276 148 Z" fill="#6E4321"/>
+  <!-- body -->
+  <ellipse cx="256" cy="300" rx="138" ry="150" fill="#8A5631"/>
+  <path d="M256 150 C 332 150 394 216 394 300 C 394 384 332 450 256 450 Z" fill="#7C4C2A"/>
+  <!-- tuft -->
+  <path d="M232 152 C 236 136 244 130 246 142 C 250 124 262 124 266 142 C 268 130 276 136 280 152 Z" fill="#6E4321"/>
+  <!-- chest feathers -->
+  <g fill="#6E4321">
+    <path d="M200 350 l14 0 l-7 14 z"/>
+    <path d="M242 340 l14 0 l-7 14 z"/>
+    <path d="M284 340 l14 0 l-7 14 z"/>
+    <path d="M222 382 l14 0 l-7 14 z"/>
+    <path d="M264 380 l14 0 l-7 14 z"/>
+    <path d="M306 376 l14 0 l-7 14 z"/>
+    <path d="M244 414 l14 0 l-7 14 z"/>
+  </g>
+  <!-- glasses -->
+  <rect x="96" y="214" width="320" height="12" rx="6" fill="#231F20"/>
+  <circle cx="188" cy="220" r="78" fill="#FFFFFF"/>
+  <circle cx="324" cy="220" r="78" fill="#FFFFFF"/>
+  <circle cx="188" cy="220" r="70" fill="#231F20"/>
+  <circle cx="324" cy="220" r="70" fill="#231F20"/>
+  <circle cx="188" cy="220" r="56" fill="#E3F1FA"/>
+  <circle cx="324" cy="220" r="56" fill="#E3F1FA"/>
+  <!-- eyes -->
+  <circle cx="188" cy="220" r="46" fill="#1F2F3A"/>
+  <circle cx="324" cy="220" r="46" fill="#1F2F3A"/>
+  <ellipse cx="188" cy="194" rx="26" ry="9" fill="#3D4F5A"/>
+  <ellipse cx="324" cy="194" rx="26" ry="9" fill="#3D4F5A"/>
+  <circle cx="204" cy="238" r="9" fill="#FFFFFF"/>
+  <circle cx="340" cy="238" r="9" fill="#FFFFFF"/>
+  <!-- beak -->
+  <path d="M220 284 L 292 284 L 256 336 Z" fill="#F7D13A"/>
+  <path d="M256 284 L 292 284 L 256 336 Z" fill="#EDBE24"/>
+  <!-- feet -->
+  <g fill="#F28C1E">
+    <path d="M196 438 C 196 428 228 428 228 438 L 228 452 C 222 446 218 452 212 446 C 206 452 202 446 196 452 Z"/>
+    <path d="M284 438 C 284 428 316 428 316 438 L 316 452 C 310 446 306 452 300 446 C 294 452 290 446 284 452 Z"/>
+  </g>
+</svg>
