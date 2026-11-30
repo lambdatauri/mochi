@@ -633,6 +633,7 @@ Turning a pack off hides its tags through the §6.5 projection and keeps its sto
 - Each logical asset is embedded once per model from its preview and stored in `asset_embeddings`. Clearing or regenerating a preview does not invalidate it.
 - A versioned, built-in concept set lists each tag's text prompt and cutoff. Scores are the model's sigmoid of the image–text similarity. Tags are derived in the §6.5 projection with the AI origin, so changing a prompt or cutoff re-scores stored embeddings without running the image model.
 - `aurora`, `green aurora`, and `red aurora` are concepts, replacing the Bonsai question plugin (§6.6).
+- While the scene pack is on, an image it has embedded takes its AI tags from the vision packs and plugins only: the description model's own tags are hidden, its description and categories stay, and its tags still trigger plugins. Images not yet embedded keep the model's tags. Turning the pack on or off re-projects the embedded images; no model runs again.
 - Search by meaning encodes the query text in the worker and ranks assets by similarity in memory, combined with the existing filters. No vector database is used.
 
 **Animal pack.**
