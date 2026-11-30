@@ -652,7 +652,7 @@ Turning a pack off hides its tags through the §6.5 projection and keeps its sto
 2. Labelled quality sets that fix the concept and species cutoffs: owner-labelled for the scene concepts and aurora; public labelled datasets (COCO val2017) for the animal pack, whose cutoffs must hold for any library rather than fit the owner's.
 3. A licence review of every model and table. In particular, the detector is MegaDetector v6 `MDV6-apa-rtdetr-c` (Apache-2.0, replacing v5's AGPL-3.0 YOLOv5 lineage; ADR 0029), and the BioCLIP 2 species table comes from TreeOfLife-200M (CC0 as a compilation; the pack uses its taxonomy, common names, and text embeddings, not its images, which carry mixed licences).
 
-On 2026-11-29 the owner chose to show both packs in Settings with gate 2 met for the animal pack on public data and the licence review still open (ADR 0029). The review must finish before a release that offers them.
+On 2026-11-29 the owner chose to show both packs in Settings, with gate 2 met for the animal pack on public data. The licence review passed on 2026-11-30 (ADR 0029); it found that the species table's common names are CC-BY-4.0 (GBIF Backbone Taxonomy) and need attribution.
 
 ## 7. Persistent jobs and user interface
 
